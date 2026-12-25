@@ -17,7 +17,7 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 ### Java-проверки
 
-Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. В GitHub Actions этот набор временно запускается только вручную. Инструкция запуска, примеры HTTP-тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).
+Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. Для ручного запуска из PR добавь метку `run-java-http-checks` и открой вкладку **Checks**. Запуск из Actions, примеры HTTP-тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).
 
 Gatling запускается вручную через [workflow](../.github/workflows/imageboard-load.yml) или командой `./scripts/test-java.ps1 -Suite Load`. Параметры запуска на изолированном стенде и путь к отчёту описаны в [Load](../tests/Load/README.md).
 

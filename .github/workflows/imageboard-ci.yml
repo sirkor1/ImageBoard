@@ -1,0 +1,39 @@
+name: ImageBoard CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: '10.0.x'
+          dotnet-quality: ga
+          skip-lts-prepass: true
+
+      - name: Restore dependencies
+        run: dotnet restore ImageBoard.slnx
+
+      - name: Build the solution
+        run: dotnet build ImageBoard.slnx --configuration Release --no-restore
+
+      - name: Run architecture and integration tests
+        run: dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console;verbosity=normal"
+
+      - name: Check Markdown links
+        shell: pwsh
+        run: ./scripts/check-docs.ps1

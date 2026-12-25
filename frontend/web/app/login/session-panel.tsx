@@ -132,6 +132,7 @@ export function SessionPanel() {
         <h1 id="session-title">Вы вошли</h1>
         <p><strong><AuthorLink userId={session.userId}
           displayName={author?.userId === session.userId ? author.displayName : session.username} /></strong></p>
+        <p><Link href="/communities/new">Создать сообщество</Link></p>
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" onClick={signOut} disabled={pending}>{pending ? "Выходим…" : "Выйти"}</button>
       </section>

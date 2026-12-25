@@ -2,24 +2,25 @@
 
 Площадка с сообществами, общей лентой, публикациями, ветками комментариев и голосованием. Вторая цель проекта — на одних и тех же сценариях сравнивать инженерные решения и способы работы с агентами.
 
-**Состояние проекта** — этап 1. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Продуктовых таблиц и веб-клиента пока нет.
+**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Первый сценарий MVP — [регистрация учётной записи](docs/specifications/0005-account-registration.md).
 
 ## Локальный запуск
 
-Нужны .NET SDK 10 с `dnx`, Docker с Linux-контейнерами и доверенный сертификат разработки HTTPS для панели Aspire. Для первого запуска нужен доступ к NuGet и Docker Hub. AppHost запускает закреплённую версию CLI через [DnxPinned](https://aspire.dev/get-started/aspire-sdk/). Устанавливать Aspire и PostgreSQL отдельно не требуется.
+Нужны .NET SDK 10 с `dnx`, Go 1.26 или новее в `PATH`, Docker с Linux-контейнерами и доверенный сертификат разработки HTTPS для панели Aspire. Для первого запуска нужен доступ к NuGet, модулям Go и Docker Hub. AppHost запускает закреплённую версию CLI через [DnxPinned](https://aspire.dev/get-started/aspire-sdk/).
 
 Выполни команды из корня репозитория. Если проверка сертификата не пройдёт, настрой сертификат разработки командой `dotnet dev-certs https --trust` и повтори проверку.
 
 ```powershell
 docker version
+go version
 dotnet dev-certs https --check --trust
 dotnet build ImageBoard.slnx
 dotnet run --project src/AppHost
 ```
 
-AppHost запускает контейнер `postgres:18`, создаёт базу `imageboard` и передаёт API строку подключения через `ConnectionStrings__imageboard`. API стартует после готовности базы. Данные контейнера рассчитаны на один сеанс.
+AppHost запускает `postgres:18` и создаёт базу `imageboard`. После готовности PostgreSQL отдельный процесс `migrator` применяет SQL-миграции goose и выдаёт локальной роли API права на данные. API стартует после успешного завершения мигратора. Данные контейнера рассчитаны на один сеанс.
 
-Открой ссылку входа в панель из вывода AppHost. Она содержит токен текущего сеанса, не публикуй её. В разделе **Resources / Ресурсы** дождись состояния `Running` и `Healthy` у `postgres`, `imageboard` и `api`. Скопируй HTTP-адрес API. Профили запуска задают порты [API](src/Api/Properties/launchSettings.json) и [панели, приёмника телеметрии и службы ресурсов](src/AppHost/Properties/launchSettings.json).
+Открой ссылку входа в панель из вывода AppHost. Она содержит токен текущего сеанса, не публикуй её. В разделе **Resources / Ресурсы** проверь, что `migrator` завершился с кодом `0`, а API находится в состоянии `Running` и `Healthy`. Скопируй HTTP-адрес API. Профили запуска задают порты [API](src/Api/Properties/launchSettings.json) и [панели, приёмника телеметрии и службы ресурсов](src/AppHost/Properties/launchSettings.json).
 
 В другом терминале PowerShell 7 проверь API. Если адрес в панели отличается, подставь его в первую строку.
 
@@ -52,14 +53,21 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 
 Для остановки API, PostgreSQL и панели нажми **Ctrl+C** в терминале AppHost. При отдельном запуске `dotnet run --project src/Api` без строки подключения живость доступна, а готовность возвращает `503 Unhealthy`.
 
+## Регистрация
+
+Запусти AppHost по инструкции выше. В другом терминале запусти [веб-клиент](frontend/web/README.md) и открой `/register`. Возьми HTTP-адрес API из панели Aspire, если он отличается от `http://localhost:5208`.
+
+Для отдельного запуска API сначала примени [SQL-миграции](database/README.md), затем задай `ConnectionStrings__imageboard` для роли приложения.
+
 ## Проверки
 
-[GitHub Actions](.github/workflows/imageboard-ci.yml) запускает проверки на каждый запрос на слияние. Для такого же прогона локально нужны .NET SDK 10, PowerShell 7 и запущенный Docker в режиме Linux-контейнеров. Тесты запускают API в памяти и поднимают PostgreSQL через Testcontainers.
+[GitHub Actions](.github/workflows/imageboard-ci.yml) запускает проверки на каждый запрос на слияние. Для такого же прогона локально нужны .NET SDK 10, Go, PowerShell 7, goose CLI и запущенный Docker в режиме Linux-контейнеров. Тесты применяют миграции в PostgreSQL через Testcontainers и запускают API в памяти.
 
 ```powershell
 dotnet restore ImageBoard.slnx
 dotnet build ImageBoard.slnx --configuration Release --no-restore
 dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console;verbosity=normal"
+./scripts/check-migrations.ps1
 ./scripts/check-docs.ps1
 ```
 
@@ -81,6 +89,7 @@ dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console
 | [services/](services/) | Отдельные сервисы на Go для медиа и аналитики |
 | [frontend/web/](frontend/web/) | Веб-клиент на Next.js и TypeScript |
 | [contracts/](contracts/) | Публичный HTTP API, события и будущие gRPC-контракты |
+| [database/](database/) | Мигратор goose, общий bootstrap PostgreSQL и инструкция по обновлению |
 | [tests/](tests/) | Архитектурные, интеграционные, сквозные и нагрузочные проверки |
 | [infrastructure/](infrastructure/) | Локальное окружение, наблюдаемость и будущие эксперименты с развёртыванием |
 | [scripts/](scripts/) | Воспроизводимые локальные проверки |

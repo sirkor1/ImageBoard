@@ -1,0 +1,206 @@
+using Npgsql;
+using Testcontainers.PostgreSql;
+using Xunit;
+
+namespace ImageBoard.IntegrationTests;
+
+[Trait("Category", "Docker")]
+public sealed class IdentityMigrationTests : IAsyncLifetime
+{
+    private const long InitialVersion = 20261225190000;
+    private const string ApiPassword = "Test database API password";
+    private const string PriorIdentity = """
+        CREATE SCHEMA identity;
+        CREATE TABLE identity."__EFMigrationsHistory" (
+            "MigrationId" varchar(150) PRIMARY KEY,
+            "ProductVersion" varchar(32) NOT NULL);
+        INSERT INTO identity."__EFMigrationsHistory" VALUES ('20261225183631_InitialIdentity', '10.0.16');
+        CREATE TABLE identity.accounts (
+            id uuid NOT NULL, username varchar(32) NOT NULL,
+            normalized_username varchar(32) COLLATE "C" NOT NULL, password_hash text NOT NULL,
+            CONSTRAINT pk_accounts PRIMARY KEY (id));
+        CREATE UNIQUE INDEX ux_accounts_normalized_username ON identity.accounts (normalized_username);
+        INSERT INTO identity.accounts VALUES ('2b717705-8fab-4a1f-a99d-46e58926686e', 'Reader', 'READER', 'old_hash');
+        """;
+
+    private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18").WithDatabase("imageboard").Build();
+    private string ConnectionString => postgres.GetConnectionString();
+
+    public async Task InitializeAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await postgres.StartAsync(timeout.Token);
+    }
+
+    public async Task DisposeAsync() => await postgres.DisposeAsync();
+
+    [Fact]
+    public async Task ConcurrentAndRepeatedRunsApplyEachVersionOnlyOnce()
+    {
+        var first = GooseTestDatabase.MigrateAsync(ConnectionString);
+        var second = GooseTestDatabase.MigrateAsync(ConnectionString);
+        await Task.WhenAll(first, second);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        await using var connection = await OpenAsync();
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
+    }
+
+    [Fact]
+    public async Task AdoptsLegacyIdentityAndPreservesAccountAndUniqueness()
+    {
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, PriorIdentity);
+
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        Assert.Equal("2b717705-8fab-4a1f-a99d-46e58926686e|Reader|READER|old_hash",
+            await ScalarAsync<string>(connection, "SELECT id || '|' || username || '|' || normalized_username || '|' || password_hash FROM identity.accounts"));
+        var duplicate = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, """
+            INSERT INTO identity.accounts VALUES ('94963573-393f-46a1-bfd2-236bb6c3e9a1', 'READER', 'READER', 'test_hash')
+            """));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, duplicate.SqlState);
+    }
+
+    [Fact]
+    public async Task RejectsMismatchedLegacyIndexAndRetriesAfterRepair()
+    {
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, PriorIdentity + """
+
+            DROP INDEX identity.ux_accounts_normalized_username;
+            CREATE UNIQUE INDEX ux_accounts_normalized_username ON identity.accounts (normalized_username)
+                WHERE normalized_username <> 'READER';
+            """);
+
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("ux_accounts_normalized_username", output);
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
+        Assert.Equal(0L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
+
+        await ExecuteAsync(connection, """
+            DROP INDEX identity.ux_accounts_normalized_username;
+            CREATE UNIQUE INDEX ux_accounts_normalized_username ON identity.accounts (normalized_username);
+            """);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
+    }
+
+    [Fact]
+    public async Task AcceptsInternalForeignKeyAndRejectsCrossModuleForeignKey()
+    {
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            CREATE TABLE identity.sessions (account_id uuid REFERENCES identity.accounts (id));
+            CREATE SCHEMA posts;
+            """);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        await ExecuteAsync(connection, """
+            CREATE TABLE posts.posts (
+                author_id uuid CONSTRAINT fk_cross_owner REFERENCES identity.accounts (id));
+            """);
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("fk_cross_owner", output);
+        Assert.Contains("posts → identity", output);
+    }
+
+    [Fact]
+    public async Task LocalApiRoleCanRegisterWithoutSchemaOrMigrationHistoryWriteAccess()
+    {
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
+        Assert.True(exitCode == 0, output);
+
+        var settings = new NpgsqlConnectionStringBuilder(ConnectionString)
+        {
+            Username = "imageboard_api",
+            Password = ApiPassword
+        };
+        await using var connection = new NpgsqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        await ExecuteAsync(connection, """
+            INSERT INTO identity.accounts VALUES ('d06910f7-6306-4f4e-b9a2-7f9b887b3fa5', 'reader', 'READER', 'test_hash');
+            """);
+        var ddl = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "CREATE TABLE identity.unexpected (id int)"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, ddl.SqlState);
+        var history = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM identity.goose_db_version"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, history.SqlState);
+    }
+
+    [Fact]
+    public async Task ModuleRoleRejectsForeignDdlAndRollsBackFailedMigration()
+    {
+        var (bootstrapCode, bootstrapOutput) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(bootstrapCode == 0, bootstrapOutput);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            CREATE SCHEMA posts;
+            CREATE ROLE test_identity_migrator LOGIN PASSWORD 'Temp role for migration tests';
+            GRANT USAGE, CREATE ON SCHEMA identity TO test_identity_migrator;
+            """);
+        var settings = new NpgsqlConnectionStringBuilder(ConnectionString)
+        {
+            Username = "test_identity_migrator",
+            Password = "Temp role for migration tests"
+        };
+        var tempRoot = Directory.CreateTempSubdirectory("imageboard-migration-test-");
+        try
+        {
+            var migrations = Directory.CreateDirectory(Path.Combine(tempRoot.FullName,
+                "src", "Modules", "Identity", "Persistence", "Migrations"));
+            await File.WriteAllTextAsync(Path.Combine(migrations.FullName, "20261225190000_foreign_ddl.sql"), """
+                -- +goose Up
+                CREATE TABLE identity.uncommitted (id int);
+                CREATE TABLE posts.forbidden (id int);
+                """);
+            var (badCode, output) = await GooseTestDatabase.RunAsync(settings.ConnectionString,
+                phase: "identity", sqlRoot: tempRoot.FullName);
+
+            Assert.NotEqual(0, badCode);
+            Assert.Contains("permission denied for schema posts", output);
+            Assert.True(await ScalarAsync<bool>(connection,
+                "SELECT to_regclass('identity.uncommitted') IS NULL AND to_regclass('posts.forbidden') IS NULL"));
+            Assert.Equal(0L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
+
+        var (retryCode, retryOutput) = await GooseTestDatabase.RunAsync(settings.ConnectionString, phase: "identity");
+        Assert.True(retryCode == 0, retryOutput);
+        Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync()
+    {
+        var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    private static async Task<long> AppliedVersionCountAsync(NpgsqlConnection connection, string table) =>
+        await ScalarAsync<long>(connection, $"SELECT count(*) FROM {table} WHERE version_id = {InitialVersion} AND is_applied");
+
+    private static async Task<T> ScalarAsync<T>(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        return Assert.IsType<T>(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+}

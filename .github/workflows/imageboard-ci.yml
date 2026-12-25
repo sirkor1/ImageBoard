@@ -15,6 +15,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -27,6 +28,20 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore ImageBoard.slnx
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: database/migrator/go.mod
+          cache-dependency-path: database/migrator/go.sum
+
+      - name: Validate PostgreSQL migrations
+        shell: pwsh
+        run: |
+          go install -tags 'no_mysql,no_mssql,no_clickhouse,no_sqlite3,no_libsql,no_vertica,no_ydb' github.com/pressly/goose/v3/cmd/goose@v3.27.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = (Join-Path (go env GOPATH) bin) + [IO.Path]::PathSeparator + $env:PATH
+          ./scripts/check-migrations.ps1 -BaseRef HEAD^1
 
       - name: Build the solution
         run: dotnet build ImageBoard.slnx --configuration Release --no-restore

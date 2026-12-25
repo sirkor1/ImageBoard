@@ -1,0 +1,73 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #172033;
+  background: #f3f5f9;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.site-header {
+  padding: 1.15rem clamp(1.25rem, 5vw, 4rem);
+  background: #fff;
+  border-bottom: 1px solid #dce1ea;
+  font-size: 1.125rem;
+  font-weight: 750;
+}
+
+.registration {
+  display: grid;
+  justify-items: center;
+  padding: clamp(2rem, 8vw, 5rem) 1rem;
+}
+
+.card {
+  width: min(100%, 30rem);
+  padding: clamp(1.25rem, 5vw, 2.5rem);
+  border: 1px solid #dce1ea;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+h1 {
+  font-size: clamp(1.45rem, 4vw, 1.8rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 1.5rem;
+}
+
+form { display: grid; gap: 1.25rem; }
+.field { display: grid; gap: 0.4rem; }
+label { font-weight: 650; }
+
+input, button {
+  min-height: 2.8rem;
+  border-radius: 0.5rem;
+  font: inherit;
+}
+
+input {
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #8793a7;
+  color: inherit;
+  background: #fff;
+}
+
+input[aria-invalid="true"] { border-color: #9c252a; }
+:focus-visible { outline: 2px solid #214ab5; outline-offset: 3px; }
+.hint, .error { margin: 0; font-size: 0.875rem; line-height: 1.45; }
+.hint { color: #47556d; }
+.error { color: #9c252a; }
+
+button {
+  padding: 0.65rem 1rem;
+  border: 1px solid transparent;
+  color: #fff;
+  background: #2048a8;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+button:not(:disabled):hover { background: #183980; }
+button:disabled { background: #576984; cursor: wait; }

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -47,6 +49,41 @@ public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
         Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task RegistrationWithoutDatabaseReturnsServiceUnavailable()
+    {
+        using var api = factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:imageboard", string.Empty));
+        using var client = api.CreateClient(new() { AllowAutoRedirect = false });
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "test_reader",
+            password = "Sparrows over snow 27"
+        });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal(503, problem?.Status);
+    }
+
+    [Theory]
+    [InlineData("{", "application/json", HttpStatusCode.BadRequest)]
+    [InlineData("null", "application/json", HttpStatusCode.BadRequest)]
+    [InlineData("{}", "text/plain", HttpStatusCode.UnsupportedMediaType)]
+    public async Task RegistrationRejectsInvalidRequestBody(string body, string contentType, HttpStatusCode status)
+    {
+        using var api = factory.WithWebHostBuilder(builder => builder.UseEnvironment(Environments.Production));
+        using var client = api.CreateClient(new() { AllowAutoRedirect = false });
+        using var content = new StringContent(body, Encoding.UTF8, contentType);
+        using var response = await client.PostAsync("/api/identity/accounts", content);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal((int)status, problem.GetProperty("status").GetInt32());
+        Assert.False(problem.TryGetProperty("errors", out _));
     }
 
     [Theory]

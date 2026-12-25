@@ -1,0 +1,83 @@
+openapi: 3.0.3
+info:
+  title: Учётные записи ImageBoard
+  version: 1.0.0
+paths:
+  /api/identity/accounts:
+    post:
+      operationId: registerAccount
+      summary: Зарегистрировать учётную запись
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 32
+                  pattern: '^[A-Za-z0-9_]{3,32}$'
+                  description: Имя пользователя. Регистр букв не влияет на уникальность.
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 15
+                  maxLength: 128
+                  description: Длина считается по символам Unicode. Пароль не может состоять только из пробельных символов.
+      responses:
+        '201':
+          description: Учётная запись создана
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [userId]
+                properties:
+                  userId:
+                    type: string
+                    format: uuid
+        '400':
+          description: Невалидные поля или некорректный JSON
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ProblemDetails'
+                  - type: object
+                    properties:
+                      errors:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items:
+                            type: string
+        '409':
+          description: Имя пользователя уже занято
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '415':
+          description: Тело запроса имеет неподдерживаемый тип содержимого
+        '503':
+          description: Подключение модуля к базе данных не настроено
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+components:
+  schemas:
+    ProblemDetails:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer

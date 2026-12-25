@@ -1,0 +1,15 @@
+name: ImageBoard Java HTTP
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java-request:
+    name: Java HTTP request
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-java-http-checks'
+    uses: ./.github/workflows/java-http-checks.yml

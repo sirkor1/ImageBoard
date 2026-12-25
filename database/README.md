@@ -4,9 +4,9 @@
 
 ## Порядок запуска
 
-Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схему `identity` и ведут историю в `public.goose_db_version`. Затем [миграции Identity](../src/Modules/Identity/Persistence/Migrations/) применяются с историей `identity.goose_db_version`. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.
+Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схемы `identity` и `users` и ведут историю в `public.goose_db_version`. Затем последовательно применяются [миграции Identity](../src/Modules/Identity/Persistence/Migrations/) и [миграции Users](../src/Modules/Users/Persistence/Migrations/) с отдельной историей `goose_db_version` в каждой схеме. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.
 
-При запуске через Aspire ресурс `migrator` выполняет обе группы после готовности базы. Он готовит локальную роль `imageboard_api`, а API получает её сгенерированный пароль через `PGPASSWORD`. Роль получает `USAGE` в схеме `identity`, `SELECT` и `INSERT` для `identity.accounts`, а также `SELECT`, `INSERT` и `DELETE` для `identity.sessions`. При ненулевом коде мигратора Aspire оставляет API в ожидании.
+При запуске через Aspire ресурс `migrator` выполняет все группы после готовности базы. Он готовит локальную роль `imageboard_api`, а API получает её сгенерированный пароль через `PGPASSWORD`. Права роли совпадают с правами для развёртывания ниже. При ненулевом коде мигратора Aspire оставляет API в ожидании.
 
 ## Развёртывание
 
@@ -14,9 +14,10 @@
 
 1. Выполни `imageboard-migrator -root <каталог-поставки> -phase bootstrap` от имени владельца базы. История bootstrap и создание схем требуют его привилегий.
 2. Выдай мигратору Identity `USAGE` и `CREATE` в схеме `identity`. Для существующих объектов передай этой роли владение таблицей Identity после сверки структуры на копии. Выполни `imageboard-migrator -root <каталог-поставки> -phase identity` с её подключением.
-3. Выдай `imageboard_api` права `USAGE` в `identity`, `SELECT` и `INSERT` для `identity.accounts`, а также `SELECT`, `INSERT` и `DELETE` для `identity.sessions`. Запусти API с `ConnectionStrings__imageboard` для этой роли.
+3. Выдай мигратору Users `USAGE` и `CREATE` в схеме `users`. Выполни `imageboard-migrator -root <каталог-поставки> -phase users` с её подключением.
+4. Выдай `imageboard_api` права `USAGE` в `identity` и `users`, `SELECT` и `INSERT` для `identity.accounts`, `SELECT`, `INSERT` и `DELETE` для `identity.sessions`, а также `SELECT`, `INSERT` и `UPDATE` для `users.profiles`. Запусти API с `ConnectionStrings__imageboard` для этой роли.
 
-Продолжай выкладку только после кода `0` обеих фаз. Каждый запуск проверяет внешние ключи между Identity и соседними схемами. Тесты сверяют каталоги PostgreSQL с отображением EF и проверяют поведение на PostgreSQL 18.
+Продолжай выкладку после кода `0` всех фаз. При применении миграций модулей проверяются внешние ключи между Identity или Users и соседними схемами. Тесты сверяют каталоги PostgreSQL с отображением EF и проверяют поведение на PostgreSQL 18.
 
 ## Переход с EF и восстановление
 

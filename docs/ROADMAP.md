@@ -21,7 +21,7 @@
 
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск быстрых HTTP-проверок и Gatling.
 
-1. Identity и Users — [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) реализованы. Профиль запланирован.
+1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
 2. Communities и Posts — создание сообщества, членство, текстовая публикация и страница поста.
 3. Feed и веб-клиент — «Свежее» с курсором, затем «Горячее» с зафиксированной формулой рейтинга после появления голосов.
 4. Comments и Voting — порционная загрузка веток, ответ, установка, изменение и отмена голоса.

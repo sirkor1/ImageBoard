@@ -11,6 +11,8 @@ npm run dev
 
 После регистрации открой `/login` и войди. Обнови страницу, чтобы проверить восстановление сессии, затем нажми «Выйти». При запуске за HTTPS-прокси API в окружении Production выдаёт cookie с атрибутом `Secure`.
 
+После входа нажми на имя пользователя. На странице профиля измени отображаемое имя и описание, сохрани и обнови страницу. Ту же ссылку можно открыть без входа.
+
 ```powershell
 npm run typecheck
 npm run build
@@ -18,4 +20,4 @@ npx playwright install chromium
 npm test
 ```
 
-Playwright проверяет регистрацию и сессию в мобильном и широком окнах с подменой ответов API. Интеграционные тесты на PostgreSQL описаны в спецификациях [регистрации](../../docs/specifications/0005-account-registration.md) и [сессии](../../docs/specifications/0006-identity-session.md).
+Playwright проверяет регистрацию, сессию и профиль в мобильном и широком окнах с подменой ответов API. Интеграционные тесты на PostgreSQL описаны в спецификациях [регистрации](../../docs/specifications/0005-account-registration.md), [сессии](../../docs/specifications/0006-identity-session.md) и [профиля](../../docs/specifications/0008-user-profile.md).

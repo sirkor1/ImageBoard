@@ -40,18 +40,28 @@ form { display: grid; gap: 1.25rem; }
 .field { display: grid; gap: 0.4rem; }
 label { font-weight: 650; }
 
-input, button {
+input, textarea, button {
   min-height: 2.8rem;
   border-radius: 0.5rem;
   font: inherit;
 }
 
-input {
+input, textarea {
   width: 100%;
   padding: 0.6rem 0.8rem;
   border: 1px solid #8793a7;
   color: inherit;
   background: #fff;
+}
+
+textarea { resize: vertical; }
+.profile h1 { margin-bottom: 0.35rem; }
+.profile { overflow-wrap: anywhere; }
+.profile-bio { white-space: pre-wrap; }
+.profile-editor {
+  border-top: 1px solid #dce1ea;
+  padding-top: 1.25rem;
+  margin-top: 1.25rem;
 }
 
 input[aria-invalid="true"] { border-color: #9c252a; }

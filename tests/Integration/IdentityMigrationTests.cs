@@ -45,6 +45,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await using var connection = await OpenAsync();
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM users.goose_db_version WHERE version_id = 20261225210000 AND is_applied"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }
@@ -139,6 +141,10 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, ddl.SqlState);
         var history = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM identity.goose_db_version"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, history.SqlState);
+        var profiles = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM users.profiles"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, profiles.SqlState);
+        var usersHistory = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM users.goose_db_version"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, usersHistory.SqlState);
     }
 
     [Fact]

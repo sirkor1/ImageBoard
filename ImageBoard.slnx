@@ -19,6 +19,7 @@
   <Folder Name="/src/BuildingBlocks/" />
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />
+    <Project Path="src/Modules/Users/ImageBoard.Modules.Users.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <File Path="tests/AGENTS.md" />

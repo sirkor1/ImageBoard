@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Identity;
 using ImageBoard.ServiceDefaults;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -6,7 +7,9 @@ builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
 
 const string DatabaseName = "imageboard";
-if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString(DatabaseName)))
+var connectionString = builder.Configuration.GetConnectionString(DatabaseName);
+builder.Services.AddIdentityModule(connectionString);
+if (string.IsNullOrWhiteSpace(connectionString))
 {
     builder.Services.AddHealthChecks().AddCheck(DatabaseName, () =>
         HealthCheckResult.Unhealthy("Не задана строка подключения к PostgreSQL."));
@@ -24,9 +27,15 @@ else
 }
 
 var app = builder.Build();
+if (app.Configuration.GetValue<bool>("Identity:MigrateOnStartup"))
+{
+    await app.Services.MigrateIdentityAsync(app.Lifetime.ApplicationStopping);
+}
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapDefaultEndpoints();
+app.MapIdentityEndpoints();
 
 app.Run();
 

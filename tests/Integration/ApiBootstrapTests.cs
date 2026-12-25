@@ -49,6 +49,23 @@ public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
         Assert.Equal(0, calls);
     }
 
+    [Fact]
+    public async Task RegistrationWithoutDatabaseReturnsServiceUnavailable()
+    {
+        using var api = factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:imageboard", string.Empty));
+        using var client = api.CreateClient(new() { AllowAutoRedirect = false });
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "test_reader",
+            password = "Sparrows over snow 27"
+        });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal(503, problem?.Status);
+    }
+
     [Theory]
     [InlineData("/missing")]
     [InlineData("/health/live/unknown")]

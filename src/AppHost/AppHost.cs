@@ -6,6 +6,7 @@ var database = builder.AddPostgres("postgres")
 
 builder.AddDotnetProject("api", "../Api/ImageBoard.Api.csproj")
     .WithReference(database)
+    .WithEnvironment("Identity__MigrateOnStartup", "true")
     .WaitFor(database)
     .WithHttpHealthCheck("/health/ready");
 

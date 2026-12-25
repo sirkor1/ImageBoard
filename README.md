@@ -2,7 +2,7 @@
 
 Площадка с сообществами, общей лентой, публикациями, ветками комментариев и голосованием. Вторая цель проекта — на одних и тех же сценариях сравнивать инженерные решения и способы работы с агентами.
 
-**Состояние проекта** — этап 1. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Продуктовых таблиц и веб-клиента пока нет.
+**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Первый сценарий MVP — [регистрация учётной записи](docs/specifications/0005-account-registration.md).
 
 ## Локальный запуск
 
@@ -51,6 +51,12 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 ```
 
 Для остановки API, PostgreSQL и панели нажми **Ctrl+C** в терминале AppHost. При отдельном запуске `dotnet run --project src/Api` без строки подключения живость доступна, а готовность возвращает `503 Unhealthy`.
+
+## Регистрация
+
+Запусти AppHost по инструкции выше. Aspire запускает API после готовности PostgreSQL и включает применение миграций Identity. В другом терминале запусти [веб-клиент](frontend/web/README.md) и открой `/register`. Возьми HTTP-адрес API из панели Aspire, если он отличается от `http://localhost:5208`.
+
+При отдельном запуске API для локальной разработки задай `ConnectionStrings__imageboard` и `Identity__MigrateOnStartup=true`. Миграция создаст таблицу учётных записей в схеме `identity`.
 
 ## Проверки
 

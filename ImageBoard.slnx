@@ -17,7 +17,9 @@
     <Project Path="src/ServiceDefaults/ImageBoard.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/src/BuildingBlocks/" />
-  <Folder Name="/src/Modules/" />
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <File Path="tests/AGENTS.md" />
     <Project Path="tests/Architecture/ImageBoard.ArchitectureTests.csproj" />

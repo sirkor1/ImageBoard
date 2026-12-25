@@ -1,6 +1,8 @@
 using ImageBoard.Modules.Identity.Persistence;
+using ImageBoard.Observability;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Identity.Features.Sessions;
 
@@ -20,21 +22,26 @@ internal sealed class AccountSessions(
     IPasswordHasher<Account> passwordHasher,
     UnknownAccount unknownAccount,
     SignInRateLimiter signInRateLimiter,
+    SignInMetrics metrics,
+    OperationObserver observer,
+    ILogger<AccountSessions> logger,
     TimeProvider clock) : IAccountSessions
 {
     public bool IsConfigured => !string.IsNullOrWhiteSpace(database.Database.GetConnectionString());
 
     public async Task<StartSessionResult> StartAsync(string? username, string? password, CancellationToken cancellationToken)
     {
+        using var operation = observer.Start(IdentityOperation.SignIn.TelemetryName());
         if (!AccountCredentials.IsValidUsername(username) || !AccountCredentials.IsValidPassword(password))
         {
-            return default;
+            return Reject(IdentityRejection.InvalidCredentials);
         }
 
         var normalizedUsername = username.ToUpperInvariant();
         if (signInRateLimiter.AcquireOrGetRetryAfter(normalizedUsername) is { } retryAfter)
         {
-            return new StartSessionResult(RetryAfter: retryAfter);
+            metrics.RetryAfter.Record(retryAfter.TotalSeconds);
+            return Reject(IdentityRejection.RateLimited, retryAfter);
         }
 
         var account = await database.Accounts.AsNoTracking().SingleOrDefaultAsync(
@@ -43,7 +50,7 @@ internal sealed class AccountSessions(
         var verified = passwordHasher.VerifyHashedPassword(candidate, candidate.PasswordHash, password);
         if (account is null || verified == PasswordVerificationResult.Failed)
         {
-            return default;
+            return Reject(IdentityRejection.InvalidCredentials);
         }
 
         var session = new AccountSession
@@ -54,7 +61,17 @@ internal sealed class AccountSessions(
         };
         database.Sessions.Add(session);
         await database.SaveChangesAsync(cancellationToken);
+        operation.Success();
+        logger.SignedIn();
         return new StartSessionResult(new StartedSession(session.Id, account.Id, account.Username, session.ExpiresAt));
+
+        StartSessionResult Reject(IdentityRejection rejection, TimeSpan? delay = null)
+        {
+            var reason = rejection.TelemetryName();
+            operation.Rejected(reason);
+            logger.SignInRejected(reason);
+            return new StartSessionResult(RetryAfter: delay);
+        }
     }
 
     public Task<bool> IsActiveAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken)
@@ -65,9 +82,14 @@ internal sealed class AccountSessions(
             cancellationToken);
     }
 
-    public Task EndAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken) =>
-        database.Sessions.Where(session => session.Id == sessionId && session.AccountId == userId)
+    public async Task EndAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(IdentityOperation.SignOut.TelemetryName());
+        await database.Sessions.Where(session => session.Id == sessionId && session.AccountId == userId)
             .ExecuteDeleteAsync(cancellationToken);
+        operation.Success();
+        logger.SignedOut();
+    }
 }
 
 internal sealed class UnknownAccount

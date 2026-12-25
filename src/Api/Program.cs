@@ -1,3 +1,4 @@
+using ImageBoard.Api.Middleware;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Users;
@@ -26,16 +27,26 @@ else
 {
     // Источник используется только для проверки готовности.
     builder.AddNpgsqlDataSource(DatabaseName,
-        configureSettings: settings => settings.DisableTracing = true,
+        configureSettings: settings =>
+        {
+            settings.DisableTracing = true;
+            settings.DisableMetrics = true;
+        },
         configureDataSourceBuilder: source =>
         {
             source.ConnectionStringBuilder.Timeout = 1;
             source.ConnectionStringBuilder.CommandTimeout = 1;
+            // Подписка на Npgsql общая для процесса. Пробы не должны порождать дочерние span.
+            source.ConfigureTracing(tracing => tracing
+                .EnablePhysicalOpenTracing(false)
+                .ConfigureCommandFilter(_ => false)
+                .ConfigureBatchFilter(_ => false));
         });
 }
 
 var app = builder.Build();
-app.UseExceptionHandler();
+app.UseExceptionHandler(new ExceptionHandlerOptions { SuppressDiagnosticsCallback = _ => true });
+app.UseMiddleware<RequestExceptionTelemetry>();
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();

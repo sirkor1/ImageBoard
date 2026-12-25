@@ -7,6 +7,7 @@ using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
+[Collection("Telemetry")]
 [Trait("Category", "Docker")]
 public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
@@ -21,6 +22,8 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         using var replayClient = fixture.CreateClient(handleCookies: false);
         var (userId, username) = await RegisterAsync(browser);
 
+        var signals = fixture.Telemetry;
+        signals.Clear();
         using var login = await LoginAsync(browser, username.ToUpperInvariant());
         await AssertUserAsync(login, userId, username);
         var cookie = ReadCookie(login);
@@ -44,6 +47,11 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.Unauthorized, replayed.StatusCode);
         using var stillCurrent = await otherBrowser.GetAsync(SessionPath);
         await AssertUserAsync(stillCurrent, userId, username);
+        signals.AssertOperations("identity.signin", "success", "success");
+        signals.AssertOperations("identity.signout", "success");
+        Assert.Equal(2, signals.Logs.Count(l => l.Id.Id == 3003 && l.Id.Name == "SignedIn"));
+        Assert.Single(signals.Logs, l => l.Id.Id == 3005 && l.Id.Name == "SignedOut");
+        signals.AssertNoLeaks(username, Password, cookie.Value.ToString(), "ImageBoard.Session", "db.query.text");
     }
 
     [Fact]
@@ -104,6 +112,8 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         var (otherUserId, otherUsername) = await RegisterAsync(browser);
         var username = accountExists ? (await RegisterAsync(browser)).Username : $"unknown_{Guid.NewGuid():N}"[..26];
         const string incorrectPassword = "An incorrect password 27";
+        var signals = fixture.Telemetry;
+        signals.Clear();
 
         for (var attempt = 0; attempt < 15; attempt++)
         {
@@ -116,6 +126,15 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.False(throttled.Headers.Contains("Set-Cookie"));
         Assert.NotNull(throttled.Headers.RetryAfter?.Delta);
         Assert.InRange(throttled.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
+        signals.AssertOperations("identity.signin",
+            [.. Enumerable.Repeat("rejected/invalid_credentials", 15), "rejected/rate_limited"]);
+        var delay = Assert.Single(signals.Points, p => p.Name == "imageboard.identity.signin.retry_after");
+        Assert.Equal("s", delay.Unit);
+        Assert.Empty(delay.Tags);
+        Assert.Equal(throttled.Headers.RetryAfter.Delta.Value.TotalSeconds, Math.Ceiling(delay.Value));
+        var limited = Assert.Single(signals.Logs, l => Equals(l.Fields.GetValueOrDefault("Reason"), "rate_limited"));
+        Assert.Equal((3004, "SignInRejected"), (limited.Id.Id, limited.Id.Name));
+        signals.AssertNoLeaks(username, incorrectPassword, Password);
 
         using var otherLogin = await LoginAsync(browser, otherUsername);
         await AssertUserAsync(otherLogin, otherUserId, otherUsername);

@@ -16,6 +16,49 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost, сетевые порты и приём трассировок панелью проверь отдельно по [инструкции запуска](../README.md).
 
+### Телеметрия операций
+
+Для [DVP-75](specifications/0010-operation-telemetry.md) запусти из корня `dotnet test tests/Integration -c Release`. Нужны Docker и Go. Без контейнеров доступны [тесты наблюдателя](../tests/Integration/OperationObserverTests.cs) и [обработки ошибок HTTP](../tests/Integration/RequestTelemetryTests.cs). Они проверяют ранний выход, повторное освобождение, отсутствие трассировок, параллельную работу, отмену и сбои при отправке ответа.
+
+[Тесты сообществ](../tests/Integration/CommunityTests.cs) с PostgreSQL проверяют конкурентное создание, откат при запрете записи роли и фильтрацию текста ошибки БД. [Регистрация](../tests/Integration/AccountRegistrationTests.cs), [вход и выход](../tests/Integration/AccountSessionTests.cs) и [профиль](../tests/Integration/UserProfileTests.cs) проверяют метки, идентификаторы событий и отсутствие данных формы. Принудительный сбой воспроизводи тестом `MembershipInsertFailureRollsBackCommunityAndAllowsRetry` только на изолированной тестовой базе.
+
+#### Проверка в Aspire
+
+1. Запусти [AppHost](../README.md#локальный-запуск). В PowerShell 7 укажи адрес API из панели и выполни команды ниже. Для cookie по HTTP нужен профиль разработки.
+
+   ```powershell
+   $api = 'http://localhost:5208'
+   $suffix = [guid]::NewGuid().ToString('N').Substring(0, 12)
+   $credentials = @{ username = "reader_$suffix"; password = 'Synthetic telemetry demo 281' } | ConvertTo-Json
+   $community = @{ name = "Клуб $suffix"; rules = 'Тестовые правила' } | ConvertTo-Json
+   $options = @{
+       Method = 'Post'
+       ContentType = 'application/json'
+       WebSession = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+       SkipHttpErrorCheck = $true
+   }
+   (Invoke-WebRequest "$api/api/identity/accounts" @options -Body $credentials).StatusCode
+   (Invoke-WebRequest "$api/api/identity/session" @options -Body $credentials).StatusCode
+   1..2 | ForEach-Object { (Invoke-WebRequest "$api/api/communities" @options -Body $community).StatusCode }
+   ```
+
+2. Ожидаются `201`, `200`, `201`, `409`. В трассировках ресурса `api` найди оба запроса создания. В дочерних `communities.create` видны `success` и `rejected` с `imageboard.reason=name_taken`. Найди по каждому TraceId структурированный лог `CommunityCreated` или `CommunityNameTaken`. Убедись, что в логах и атрибутах нет значения `$suffix`, пароля и текста правил.
+3. Дождись экспорта метрик. В группе `ImageBoard` для `operation=communities.create` счётчик `imageboard.operations` увеличился на два, гистограмма `imageboard.operation.duration` получила два измерения. Успех и отказ различимы по метке `outcome`.
+
+#### Проверка без AppHost
+
+Подготовь отдельную локальную БД по [инструкции мигратора](../database/README.md), задай подключение API и запусти приёмник OTLP с HTTP/protobuf. В отдельном терминале настрой процесс API, подставив адрес своего приёмника.
+
+```powershell
+$env:OTEL_SERVICE_NAME = 'imageboard-api'
+$env:OTEL_RESOURCE_ATTRIBUTES = 'service.version=local,deployment.environment.name=development'
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318'
+$env:OTEL_EXPORTER_OTLP_PROTOCOL = 'http/protobuf'
+dotnet run --project src/Api
+```
+
+Повтори запросы из предыдущего раздела. У приёмника проверь `/v1/logs`, `/v1/traces` и `/v1/metrics`, соответствие TraceId и те же метки. Для проверки без экспорта останови процесс, удали из окружения терминала `OTEL_EXPORTER_OTLP_ENDPOINT` и запусти API заново. С новым суффиксом ожидаются те же HTTP-статусы.
+
 ### Java-проверки
 
 Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. Для ручного запуска из PR добавь метку `run-java-http-checks` и открой вкладку **Checks**. Запуск из Actions, примеры HTTP-тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).

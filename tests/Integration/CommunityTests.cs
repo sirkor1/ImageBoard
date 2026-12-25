@@ -1,15 +1,39 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
+[Collection("Telemetry")]
 [Trait("Category", "Docker")]
 public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Path = "/api/communities";
+
+    [Fact]
+    public async Task ReadinessIsExcludedAndPostgresExceptionDetailsStayOutOfTelemetry()
+    {
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        using var ready = await fixture.Client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        Assert.Empty(signals.Spans);
+
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("DO $$ BEGIN RAISE EXCEPTION 'PrivateMarker'; END $$", connection);
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+        Assert.Equal("PrivateMarker", exception.MessageText);
+        var span = Assert.Single(signals.Spans, s => s.DisplayName == "postgresql.command");
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal("P0001", span.GetTagItem("error.type"));
+        Assert.Null(span.StatusDescription);
+        signals.AssertNoLeaks("PrivateMarker", "Host=", "db.query.text", "db.npgsql.data_source");
+    }
 
     [Fact]
     public async Task CreationAssignsSessionOwnerAndReturnsPublicLocation()
@@ -47,11 +71,35 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
         await using var command = connection.CreateCommand();
         command.CommandText = "REVOKE INSERT ON communities.memberships FROM imageboard_api";
         await command.ExecuteNonQueryAsync();
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        ActivityTraceId failedTrace;
         try
         {
             using var failed = await owner.PostAsJsonAsync(Path, request);
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
             Assert.Equal("application/problem+json", failed.Content.Headers.ContentType?.MediaType);
+            signals.AssertOperations("communities.create", "incomplete");
+            var operation = Assert.Single(signals.Spans, s => s.DisplayName == "communities.create");
+            Assert.Equal("incomplete", operation.GetTagItem("imageboard.outcome"));
+            Assert.Null(operation.GetTagItem("error.type"));
+            Assert.Equal(ActivityStatusCode.Unset, operation.Status);
+            var http = Assert.Single(signals.Spans, s => s.Kind == ActivityKind.Server);
+            failedTrace = http.TraceId;
+            Assert.NotEqual(default, failedTrace);
+            Assert.Equal(failedTrace, operation.TraceId);
+            Assert.Equal(http.SpanId, operation.ParentSpanId);
+            Assert.Equal(ActivityStatusCode.Error, http.Status);
+            const string type = "Microsoft.EntityFrameworkCore.DbUpdateException";
+            Assert.Equal(type, http.GetTagItem("error.type"));
+            var error = Assert.Single(http.Events, e => e.Name == "exception");
+            Assert.Equal(new KeyValuePair<string, object?>("exception.type", type), Assert.Single(error.Tags));
+            var log = Assert.Single(signals.Logs, l => l.Level == LogLevel.Error);
+            Assert.Equal((4001, "RequestFailed", failedTrace), (log.Id.Id, log.Id.Name, log.TraceId));
+            Assert.Null(log.Exception);
+            Assert.Equal(type, log.Fields["ExceptionType"]);
+            Assert.Contains("CommunityService.CreateAsync", Assert.IsType<string>(log.Fields["StackTrace"]));
+            signals.AssertNoLeaks(request.name, request.rules, ".cs:", "permission denied", "Host=", "db.query.text");
             command.CommandText = "SELECT count(*) FROM communities.communities WHERE name = @name";
             command.Parameters.AddWithValue("name", request.name);
             Assert.Equal(0L, await command.ExecuteScalarAsync());
@@ -64,11 +112,17 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
 
         using var retry = await owner.PostAsJsonAsync(Path, request);
         await AssertOnlyOwnerAsync(await ReadIdAsync(retry), userId);
+        signals.AssertOperations("communities.create", "incomplete", "success");
+        var success = Assert.Single(signals.Spans, s => s.DisplayName == "communities.create"
+            && Equals(s.GetTagItem("imageboard.outcome"), "success"));
+        Assert.NotEqual(failedTrace, success.TraceId);
+        Assert.Null(success.GetTagItem("error.type"));
     }
 
     [Fact]
     public async Task AnonymousOrInvalidRequestsLeaveBothTablesUnchanged()
     {
+        fixture.Telemetry.Clear();
         using var client = fixture.CreateClient();
         var before = await CountsAsync();
         using var anonymous = await client.PostAsJsonAsync(Path, new { name = "Клуб", rules = "Правила" });
@@ -94,6 +148,7 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
             Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         }
         Assert.Equal(before, await CountsAsync());
+        fixture.Telemetry.AssertOperations("communities.create");
     }
 
     [Fact]
@@ -154,6 +209,8 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
         var before = await CountsAsync();
         var request = new { name = "Кофейня", rules = "Без рекламы." };
         var otherRequest = new { name = "  КОФЕИ\u0306НЯ ", rules = "Другие правила." };
+        var signals = fixture.Telemetry;
+        signals.Clear();
         var responses = await Task.WhenAll(
             client.PostAsJsonAsync(Path, request),
             otherClient.PostAsJsonAsync(Path, otherRequest));
@@ -170,16 +227,50 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
         await AssertOnlyOwnerAsync(id, created == first ? userId : otherUserId);
         var saved = await client.GetFromJsonAsync<JsonElement>($"{Path}/{id}");
         Assert.Equal(created == first ? request.rules : otherRequest.rules, saved.GetProperty("rules").GetString());
+        signals.AssertOperations("communities.create", "success", "rejected/name_taken", "rejected/name_taken");
+        signals.AssertOperations("communities.get", "success");
+        var operations = signals.Spans.Where(s => s.DisplayName == "communities.create").ToArray();
+        Assert.Equal(3, operations.Length);
+        Assert.Equal(3, operations.Select(s => s.TraceId).Distinct().Count());
+        Assert.DoesNotContain(signals.Logs, l => l.Level == LogLevel.Error);
+        foreach (var operation in operations)
+        {
+            Assert.Equal("communities.membership_prepared", Assert.Single(operation.Events).Name);
+            var http = Assert.Single(signals.Spans, s => s.Kind == ActivityKind.Server && s.TraceId == operation.TraceId);
+            Assert.NotEqual(ActivityStatusCode.Error, http.Status);
+            var log = Assert.Single(signals.Logs, l => l.TraceId == operation.TraceId && l.Id.Id is 1001 or 1002);
+            Assert.Equal(LogLevel.Information, log.Level);
+            if (Equals(http.GetTagItem("http.response.status_code"), 201))
+            {
+                Assert.Equal("success", operation.GetTagItem("imageboard.outcome"));
+                Assert.Equal((1001, "CommunityCreated"), (log.Id.Id, log.Id.Name));
+                Assert.Equal(id, log.Fields["CommunityId"]);
+            }
+            else
+            {
+                Assert.Equal(409, http.GetTagItem("http.response.status_code"));
+                Assert.Equal("rejected", operation.GetTagItem("imageboard.outcome"));
+                Assert.Equal("name_taken", operation.GetTagItem("imageboard.reason"));
+                Assert.Equal((1002, "CommunityNameTaken"), (log.Id.Id, log.Id.Name));
+                Assert.Equal("name_taken", log.Fields["Reason"]);
+            }
+        }
+
+        var read = Assert.Single(signals.Spans, s => s.DisplayName == "communities.get");
+        Assert.Single(signals.Spans, s => s.ParentSpanId == read.SpanId && s.DisplayName == "postgresql.command");
+        signals.AssertNoLeaks(request.name, request.rules, otherRequest.rules, "db.query.text", "Host=", "23505:");
     }
 
     [Fact]
     public async Task UnknownAndMalformedIdsReturnNotFound()
     {
+        fixture.Telemetry.Clear();
         using var guest = fixture.CreateClient();
         using var missing = await guest.GetAsync($"{Path}/{Guid.NewGuid()}");
         using var malformed = await guest.GetAsync($"{Path}/not-a-uuid");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, malformed.StatusCode);
+        fixture.Telemetry.AssertOperations("communities.get", "rejected/not_found");
     }
 
     private static async Task<Guid> SignInAsync(HttpClient client)

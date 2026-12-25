@@ -18,6 +18,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
     public string ConnectionString => postgres.GetConnectionString();
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => api!.Services;
+    internal TelemetryCapture Telemetry { get; } = new();
 
     public async Task InitializeAsync()
     {
@@ -34,6 +35,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
+            Telemetry.Configure(builder);
         });
         Client = CreateClient();
     }
@@ -57,6 +59,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
             await api.DisposeAsync();
         }
 
+        Telemetry.Dispose();
         await postgres.DisposeAsync();
     }
 }

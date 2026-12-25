@@ -1,7 +1,9 @@
 using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Users.Contracts;
 using ImageBoard.Modules.Users.Persistence;
+using ImageBoard.Observability;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Users.Features.Profiles;
 
@@ -9,30 +11,40 @@ public sealed class UserProfiles : IPublicProfiles
 {
     private readonly UsersDbContext database;
     private readonly IAccountDirectory accounts;
+    private readonly OperationObserver observer;
+    private readonly ILogger<UserProfiles> logger;
 
-    internal UserProfiles(UsersDbContext database, IAccountDirectory accounts)
+    internal UserProfiles(UsersDbContext database, IAccountDirectory accounts, OperationObserver observer,
+        ILogger<UserProfiles> logger)
     {
         this.database = database;
         this.accounts = accounts;
+        this.observer = observer;
+        this.logger = logger;
     }
 
     public async Task<PublicProfile?> GetAsync(Guid userId, CancellationToken cancellationToken)
     {
+        using var operation = observer.Start(ProfileOperation.Get.TelemetryName());
         if (await accounts.GetUsernameAsync(userId, cancellationToken) is not { } username)
         {
+            operation.Rejected(ProfileRejection.NotFound.TelemetryName());
             return null;
         }
 
         var profile = await database.Profiles.AsNoTracking()
             .SingleOrDefaultAsync(row => row.UserId == userId, cancellationToken);
+        operation.Success();
         return new(userId, username, profile?.DisplayName ?? username, profile?.Bio);
     }
 
     internal async Task<PublicProfile?> UpdateAsync(Guid userId, string? displayName, string? bio,
         CancellationToken cancellationToken)
     {
+        using var operation = observer.Start(ProfileOperation.Update.TelemetryName());
         if (await accounts.GetUsernameAsync(userId, cancellationToken) is not { } username)
         {
+            operation.Rejected(ProfileRejection.NotFound.TelemetryName());
             return null;
         }
 
@@ -44,6 +56,8 @@ public sealed class UserProfiles : IPublicProfiles
             ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, bio = EXCLUDED.bio
             """, cancellationToken);
 
+        operation.Success();
+        logger.ProfileUpdated();
         return new(userId, username, trimmedDisplayName.Length == 0 ? username : trimmedDisplayName,
             trimmedBio.Length == 0 ? null : trimmedBio);
     }

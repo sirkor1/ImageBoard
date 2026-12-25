@@ -1,6 +1,8 @@
 using ImageBoard.Modules.Identity.Persistence;
+using ImageBoard.Observability;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace ImageBoard.Modules.Identity.Features.RegisterAccount;
@@ -9,18 +11,26 @@ public sealed class AccountRegistration
 {
     private readonly IdentityDbContext database;
     private readonly IPasswordHasher<Account> passwordHasher;
+    private readonly OperationObserver observer;
+    private readonly ILogger<AccountRegistration> logger;
 
-    internal AccountRegistration(IdentityDbContext database, IPasswordHasher<Account> passwordHasher)
+    internal AccountRegistration(IdentityDbContext database, IPasswordHasher<Account> passwordHasher,
+        OperationObserver observer, ILogger<AccountRegistration> logger)
     {
         this.database = database;
         this.passwordHasher = passwordHasher;
+        this.observer = observer;
+        this.logger = logger;
     }
 
     internal async Task<AccountRegistrationResult> RegisterAsync(
         string username, string password, CancellationToken cancellationToken)
     {
+        using var operation = observer.Start(IdentityOperation.Register.TelemetryName());
         if (string.IsNullOrWhiteSpace(database.Database.GetConnectionString()))
         {
+            operation.Failure();
+            logger.RegistrationUnavailable();
             return new(AccountRegistrationStatus.DatabaseUnavailable);
         }
 
@@ -43,9 +53,14 @@ public sealed class AccountRegistration
             ConstraintName: IdentityDbContext.UniqueUsernameIndex
         })
         {
+            var reason = IdentityRejection.UsernameTaken.TelemetryName();
+            operation.Rejected(reason);
+            logger.UsernameTaken(reason);
             return new(AccountRegistrationStatus.UsernameTaken);
         }
 
+        operation.Success();
+        logger.AccountRegistered();
         return new(AccountRegistrationStatus.Created, account.Id);
     }
 }

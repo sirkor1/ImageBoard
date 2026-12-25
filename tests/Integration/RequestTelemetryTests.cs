@@ -1,0 +1,139 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using ImageBoard.Observability;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace ImageBoard.IntegrationTests;
+
+[Collection("Telemetry")]
+public sealed class RequestTelemetryTests : IDisposable
+{
+    private readonly TelemetryCapture capture = new();
+    private readonly WebApplicationFactory<Program> api;
+    private readonly HttpClient client;
+
+    public RequestTelemetryTests()
+    {
+        api = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Production);
+            builder.UseSetting("ConnectionStrings:imageboard", "");
+            builder.ConfigureServices(services =>
+                services.AddControllers().AddApplicationPart(typeof(TelemetryTestController).Assembly));
+            capture.Configure(builder);
+        });
+        client = api.CreateClient();
+    }
+
+    [Fact]
+    public async Task AbortedRequestDoesNotCountAsAServerError()
+    {
+        using var response = await client.GetAsync("/telemetry-test/abort");
+        Assert.Equal(499, (int)response.StatusCode);
+        capture.AssertOperations("test.abort", "incomplete");
+        var http = Assert.Single(capture.Spans, span => span.Kind == ActivityKind.Server);
+        Assert.NotEqual(ActivityStatusCode.Error, http.Status);
+        Assert.Null(http.GetTagItem("error.type"));
+        Assert.Empty(http.Events);
+        Assert.DoesNotContain(capture.Logs, log => log.Level >= LogLevel.Error);
+        capture.AssertNoLeaks("PrivateMarker");
+    }
+
+    [Fact]
+    public async Task FailureAfterResponseStartsIsRecordedOnceWithoutReplacingTheResponse()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/telemetry-test/started");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Assert.ThrowsAsync<HttpRequestException>(() => response.Content.ReadAsStringAsync());
+        var log = Assert.Single(capture.Logs, l => l.Level == LogLevel.Error);
+        Assert.Equal("RequestFailed", log.Id.Name);
+        Assert.Equal("System.InvalidOperationException", log.Fields["ExceptionType"]);
+        capture.AssertNoLeaks("PrivateMarker");
+    }
+
+    [Fact]
+    public async Task SerializationFailureLeavesCompletedOperationIntactAndRedactsAutomaticSignals()
+    {
+        client.DefaultRequestHeaders.Add("Cookie", "test=PrivateMarker");
+        client.DefaultRequestHeaders.Add("User-Agent", "PrivateMarker");
+        using var response = await client.GetAsync("/telemetry-test/serialize?PrivateMarker=value");
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal(500, problem?.Status);
+        capture.AssertOperations("test.save", "success");
+        var saved = Assert.Single(capture.Spans, span => span.DisplayName == "test.save");
+        Assert.Null(saved.GetTagItem("error.type"));
+        var error = Assert.Single(capture.Logs, log => log.Level == LogLevel.Error);
+        Assert.Equal(saved.TraceId, error.TraceId);
+        Assert.Equal("System.InvalidOperationException", error.Fields["ExceptionType"]);
+        capture.AssertNoLeaks("PrivateMarker", "exception.message", ".cs:");
+    }
+
+    [Fact]
+    public async Task MissingConfigurationIsAnExplicitFailureAndHealthProbesAreNotTraced()
+    {
+        using var live = await client.GetAsync("/health/live");
+        using var ready = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+        Assert.Empty(capture.Spans);
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "PrivateMarker", password = "PrivateMarker password"
+        });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        capture.AssertOperations("identity.register", "failed");
+        var unavailable = Assert.Single(capture.Logs, log => log.Id.Id == 3006);
+        Assert.Equal(("RegistrationUnavailable", LogLevel.Warning), (unavailable.Id.Name, unavailable.Level));
+        capture.AssertNoLeaks("PrivateMarker");
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+        api.Dispose();
+        capture.Dispose();
+    }
+}
+
+[ApiController]
+[Route("telemetry-test")]
+public sealed class TelemetryTestController(OperationObserver observer) : ControllerBase
+{
+    [HttpGet("abort")]
+    public IActionResult AbortRequest()
+    {
+        using var operation = observer.Start("test.abort");
+        HttpContext.RequestAborted = new CancellationToken(canceled: true);
+        throw new OperationCanceledException("PrivateMarker", HttpContext.RequestAborted);
+    }
+
+    [HttpGet("serialize")]
+    public IActionResult Serialize()
+    {
+        using var operation = observer.Start("test.save");
+        operation.Success();
+        return Ok(new BrokenResponse());
+    }
+
+    [HttpGet("started")]
+    public async Task StartedAsync()
+    {
+        await Response.StartAsync();
+        await Response.Body.FlushAsync();
+        throw new InvalidOperationException("PrivateMarker");
+    }
+
+    private sealed class BrokenResponse
+    {
+        public string Value => throw new InvalidOperationException("PrivateMarker");
+    }
+}

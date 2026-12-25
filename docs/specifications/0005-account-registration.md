@@ -8,7 +8,7 @@
 
 ## Границы
 
-Identity владеет учётной записью, паролем и миграциями схемы `identity`. API подключает модуль при запуске. Next.js отправляет запрос через прокси того же источника. Вход и выход относятся к [DVP-12](https://sirkor.atlassian.net/browse/DVP-12), публичный профиль — к [DVP-13](https://sirkor.atlassian.net/browse/DVP-13).
+Identity владеет учётной записью, паролем и миграциями схемы `identity`. API подключает контроллер регистрации с атрибутом `[ApiController]` при запуске. Next.js отправляет запрос через прокси того же источника. Вход и выход относятся к [DVP-12](https://sirkor.atlassian.net/browse/DVP-12), публичный профиль — к [DVP-13](https://sirkor.atlassian.net/browse/DVP-13).
 
 ## Поведение и контракты
 

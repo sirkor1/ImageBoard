@@ -5,6 +5,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
+builder.Services.AddControllers().AddIdentityControllers();
 
 const string DatabaseName = "imageboard";
 var connectionString = builder.Configuration.GetConnectionString(DatabaseName);
@@ -35,7 +36,7 @@ if (app.Configuration.GetValue<bool>("Identity:MigrateOnStartup"))
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapDefaultEndpoints();
-app.MapIdentityEndpoints();
+app.MapControllers();
 
 app.Run();
 

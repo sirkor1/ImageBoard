@@ -13,6 +13,8 @@ const config: NextConfig = {
       { source: "/api/identity/accounts", destination: `${apiOrigin}/api/identity/accounts` },
       { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },
+      { source: "/api/communities", destination: `${apiOrigin}/api/communities` },
+      { source: "/api/communities/:id", destination: `${apiOrigin}/api/communities/:id` },
     ];
   },
 };

@@ -42,6 +42,10 @@ public sealed class ModuleBoundaryTests
         var violations = ModuleBoundaries.FindViolations(assemblies);
 
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+        var communityDependencies = assemblies.Where(assembly => assembly.Module == "Communities")
+            .SelectMany(assembly => assembly.Dependencies);
+        Assert.Contains(communityDependencies, dependency =>
+            dependency.TypeName == "ImageBoard.Modules.Identity.Contracts.ICurrentUser");
     }
 
     [Fact]

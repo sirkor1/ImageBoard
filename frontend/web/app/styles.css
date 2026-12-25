@@ -55,6 +55,25 @@ input, textarea {
 }
 
 textarea { resize: vertical; }
+.community-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.community-header a { color: #2048a8; font-size: 0.95rem; font-weight: 600; }
+.community { width: min(100%, 38rem); min-width: 0; overflow-wrap: anywhere; }
+.community h2 {
+  border-top: 1px solid #dce1ea;
+  padding-top: 1.5rem;
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+}
+.community-rules { margin: 0; line-height: 1.6; white-space: pre-wrap; }
+.community > .error { margin-bottom: 1rem; }
+.community h1:last-child { margin-bottom: 0; }
+
 .profile h1 { margin-bottom: 0.35rem; }
 .profile { overflow-wrap: anywhere; }
 .profile-bio { white-space: pre-wrap; }

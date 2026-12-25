@@ -16,7 +16,7 @@
 
 Для запуска на выбранной ветке открой **Actions → ImageBoard Java HTTP → Run workflow**. Оба способа используют тот же скрипт и публикуют отчёт JUnit в артефакте `java-http-results` на странице прогона.
 
-Чтобы вернуть автозапуск на PR, в [ImageBoard Java HTTP](../../.github/workflows/imageboard-java-http.yml) задай `types: [opened, synchronize, reopened]` и удали условие `if` у задания `java-checks`.
+Чтобы вернуть автозапуск на PR, в [ImageBoard Java HTTP](../../.github/workflows/imageboard-java-http.yml) задай `types: [opened, synchronize, reopened]`, удали условие `if` у задания `java-checks` и задай `name: Java HTTP checks`.
 
 Для проверки функций запусти отдельный экземпляр [через Aspire](../../README.md#локальный-запуск) с собственной базой, передай HTTP-адрес API и запусти Maven напрямую:
 

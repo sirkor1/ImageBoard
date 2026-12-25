@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   java-checks:
-    name: Java HTTP checks
+    name: >-
+      ${{ (github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-java-http-checks')
+          && 'Java HTTP checks' || 'PR label filter' }}
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-java-http-checks'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

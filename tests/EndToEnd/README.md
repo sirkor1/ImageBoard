@@ -10,7 +10,11 @@
 ./scripts/test-java.ps1 -Suite Fast
 ```
 
-Скрипт собирает API, запускает его на свободном локальном порту и останавливает по завершении. Для диагностики достаточно API без PostgreSQL. [Задание Java HTTP checks](../../.github/workflows/imageboard-ci.yml) вызывает ту же команду на каждом PR. Отчёт JUnit публикуется в артефакте `java-http-results`.
+Скрипт собирает API, запускает его на свободном локальном порту и останавливает по завершении. Для диагностики достаточно API без PostgreSQL.
+
+В GitHub открой **Actions → ImageBoard CI → Run workflow**, выбери ветку и запусти workflow. Задание `Java HTTP checks` вызывает ту же команду и публикует отчёт JUnit в артефакте `java-http-results`.
+
+Чтобы вернуть автозапуск на PR, удали условие `if` у задания `java-checks` в [ImageBoard CI](../../.github/workflows/imageboard-ci.yml).
 
 Для проверки функций запусти отдельный экземпляр [через Aspire](../../README.md#локальный-запуск) с собственной базой, передай HTTP-адрес API и запусти Maven напрямую:
 

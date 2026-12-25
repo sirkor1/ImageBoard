@@ -19,7 +19,7 @@
 
 Задачи этапа собраны в [эпике DVP-2](https://sirkor.atlassian.net/browse/DVP-2). Первый сценарий — [регистрация учётной записи](specifications/0005-account-registration.md).
 
-[Каркас Java-тестов](specifications/0007-java-tests.md) предусматривает быстрые HTTP-проверки на PR и ручной прогон Gatling.
+[Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск быстрых HTTP-проверок и Gatling.
 
 1. Identity и Users — [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) реализованы. Профиль запланирован.
 2. Communities и Posts — создание сообщества, членство, текстовая публикация и страница поста.

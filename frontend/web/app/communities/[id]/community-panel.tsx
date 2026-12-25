@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-type Community = { id: string; name: string; rules: string };
+import { isCommunity, type Community } from "../community";
 
 export function CommunityPanel({ id }: { id: string }) {
   const [result, setResult] = useState<Community | "loading" | "missing" | "failed">("loading");
@@ -20,8 +19,9 @@ export function CommunityPanel({ id }: { id: string }) {
         });
         if (response.status === 404) {
           setResult("missing");
-        } else if (response.ok) {
-          setResult(await response.json() as Community);
+        } else if (response.status === 200) {
+          const body: unknown = await response.json();
+          setResult(isCommunity(body, id) ? body : "failed");
         } else {
           setResult("failed");
         }

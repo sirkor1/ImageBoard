@@ -67,7 +67,7 @@ for (const [status, message] of [
   });
 }
 
-test("пробельные правила отклоняются до отправки", async ({ page }) => {
+test("пробельные правила и невидимое название отклоняются до отправки", async ({ page }) => {
   let submissions = 0;
   await page.route(api, (route) => {
     submissions++;
@@ -76,6 +76,10 @@ test("пробельные правила отклоняются до отпра
   await page.goto("/communities/new");
   await page.getByLabel("Название").fill(fields.name);
   await page.getByLabel("Правила сообщества").fill("   ");
+  await page.getByRole("button", { name: "Создать сообщество" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Оба поля обязательны");
+  await page.getByLabel("Название").fill("\u200B\uFEFF");
+  await page.getByLabel("Правила сообщества").fill(fields.rules);
   await page.getByRole("button", { name: "Создать сообщество" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Оба поля обязательны");
   expect(submissions).toBe(0);
@@ -97,6 +101,55 @@ test("по прямой ссылке можно повторить чтение 
   await expect(page.getByRole("heading", { name: community.name })).toBeVisible();
   await expect(page.getByText(community.rules)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("при обрыве тела ответа 201 открывает сообщество по Location без повторного POST", async ({ page }) => {
+  let submissions = 0;
+  await page.route(api, (route) => {
+    submissions++;
+    return route.fulfill({
+      status: 201,
+      headers: { Location: `https://api.example.test/api/communities/${id}` },
+      body: "{",
+    });
+  });
+  await page.route(`${api}/${id}`, (route) => route.fulfill({ json: { id, ...fields } }));
+  await page.goto("/communities/new");
+  await fillForm(page);
+  await page.getByRole("button", { name: "Создать сообщество" }).click();
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: fields.name })).toBeVisible();
+  expect(submissions).toBe(1);
+});
+
+test("201 без идентификатора не отправляет на ошибочный адрес и не предлагает создать копию", async ({ page }) => {
+  await page.route(api, (route) => route.fulfill({ status: 201, json: {} }));
+  await page.route(`${api}/*`, (route) => route.fulfill({ status: 404 }));
+  await page.goto("/communities/new");
+  await fillForm(page);
+  await page.getByRole("button", { name: "Создать сообщество" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Сообщество создано");
+  await expect(page).toHaveURL("/communities/new");
+  await expect(page.getByLabel("Название")).toHaveValue(fields.name);
+  await expect(page.getByLabel("Правила сообщества")).toHaveValue(fields.rules);
+  await expect(page.getByLabel("Название")).not.toBeEditable();
+  await expect(page.getByRole("button", { name: "Создать сообщество" })).toHaveCount(0);
+});
+
+test("неполный ответ и данные другого сообщества не отображаются как успешная загрузка", async ({ page }) => {
+  let body: object = { id, name: fields.name };
+  await page.route(`${api}/${id}`, (route) => route.fulfill({ json: body }));
+  await page.goto(path);
+  const retry = page.getByRole("button", { name: "Попробовать ещё раз" });
+  await expect(retry).toBeVisible();
+  body = { id: "2f9fdab1-382d-423a-b9d3-a57c424c728f", ...fields };
+  await retry.click();
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("heading", { name: fields.name })).toHaveCount(0);
+  body = { id, ...fields };
+  await retry.click();
+  await expect(page.getByRole("heading", { name: fields.name })).toBeVisible();
+  await expect(page.getByText(fields.rules)).toBeVisible();
 });
 
 test("для отсутствующего сообщества показано отдельное сообщение", async ({ page }) => {

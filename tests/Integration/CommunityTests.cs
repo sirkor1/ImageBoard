@@ -82,7 +82,9 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
             new { rules = "Правила" }, new { name = "Клуб" },
             new { name = " \t", rules = "Правила" }, new { name = "Клуб", rules = "\n " },
             new { name = "Клуб\nкино", rules = "Правила" },
+            new { name = "Клуб\vкино", rules = "Правила" }, new { name = "Клуб\fкино", rules = "Правила" },
             new { name = "Кл\0уб", rules = "Правила" }, new { name = "Клуб", rules = "До\0после" },
+            new { name = "Клуб", rules = "До\uFFFEпосле" },
             new { name = new string('я', 101), rules = "Правила" }, new { name = "Клуб", rules = new string('x', 4001) }
         ];
         foreach (var request in invalid)
@@ -95,12 +97,46 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
     }
 
     [Fact]
+    public async Task InvalidUnicodeInNameReturnsValidationErrorBeforeNormalization()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var before = await CountsAsync();
+
+        using var response = await client.PostAsJsonAsync(Path, new { name = "Клуб\uFFFE", rules = "Без рекламы." });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(problem.GetProperty("errors").GetProperty("Name").GetArrayLength() > 0);
+        Assert.Equal(before, await CountsAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvisibleTextCannotReplaceRequiredContent(bool emptyName)
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var before = await CountsAsync();
+        const string invisible = " \u200B\uFEFF ";
+        using var response = await client.PostAsJsonAsync(Path, new
+        {
+            name = emptyName ? invisible : "Клуб",
+            rules = emptyName ? "Правила" : invisible
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(before, await CountsAsync());
+    }
+
+    [Fact]
     public async Task MaximumLengthFieldsRoundTripWithoutTruncation()
     {
         using var client = fixture.CreateClient();
         await SignInAsync(client);
-        var name = new string('я', 100);
-        var rules = new string('x', 4000);
+        var name = "📚".PadRight(100, 'я');
+        var rules = "👩‍🎨".PadRight(4000, 'x');
         using var created = await client.PostAsJsonAsync(Path, new { name, rules });
         var id = await ReadIdAsync(created);
         var body = await client.GetFromJsonAsync<JsonElement>($"{Path}/{id}");
@@ -112,20 +148,28 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
     public async Task ConcurrentEquivalentNamesAndRetryCreateOnlyOneCommunityAndMembership()
     {
         using var client = fixture.CreateClient();
+        using var otherClient = fixture.CreateClient();
         var userId = await SignInAsync(client);
+        var otherUserId = await SignInAsync(otherClient);
         var before = await CountsAsync();
         var request = new { name = "Кофейня", rules = "Без рекламы." };
+        var otherRequest = new { name = "  КОФЕИ\u0306НЯ ", rules = "Другие правила." };
         var responses = await Task.WhenAll(
             client.PostAsJsonAsync(Path, request),
-            client.PostAsJsonAsync(Path, new { name = "  КОФЕИ\u0306НЯ ", rules = "Другие правила." }));
+            otherClient.PostAsJsonAsync(Path, otherRequest));
         using var first = responses[0];
         using var second = responses[1];
         var created = Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Created);
         Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
-        using var retry = await client.PostAsJsonAsync(Path, request);
+        using var retry = created == first
+            ? await client.PostAsJsonAsync(Path, request)
+            : await otherClient.PostAsJsonAsync(Path, otherRequest);
         Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
         Assert.Equal((before.Communities + 1, before.Memberships + 1), await CountsAsync());
-        await AssertOnlyOwnerAsync(await ReadIdAsync(created), userId);
+        var id = await ReadIdAsync(created);
+        await AssertOnlyOwnerAsync(id, created == first ? userId : otherUserId);
+        var saved = await client.GetFromJsonAsync<JsonElement>($"{Path}/{id}");
+        Assert.Equal(created == first ? request.rules : otherRequest.rules, saved.GetProperty("rules").GetString());
     }
 
     [Fact]

@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.Text;
 using ImageBoard.Modules.Communities.Persistence;
 using ImageBoard.Modules.Identity.Contracts;
 using Microsoft.AspNetCore.Authorization;
@@ -49,8 +51,27 @@ public sealed class CommunitiesController(CommunityService communities, ICurrent
 
 /// <summary>Название и локальные правила нового сообщества.</summary>
 public sealed record CreateCommunityRequest(
-    [Required, StringLength(Community.NameMaxLength), RegularExpression(@"[^\0\r\n\u0085\u2028\u2029]+")] string Name,
-    [Required, StringLength(Community.RulesMaxLength), RegularExpression(@"[^\0]+")] string Rules);
+    [Required, StringLength(Community.NameMaxLength)] string Name,
+    [Required, StringLength(Community.RulesMaxLength)] string Rules) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!HasContent(Name) || Name.AsSpan().ContainsAny("\r\n\v\f\u0085\u2028\u2029"))
+        {
+            yield return new("Укажите название в одну строку.", [nameof(Name)]);
+        }
+
+        if (!HasContent(Rules))
+        {
+            yield return new("Укажите текст правил.", [nameof(Rules)]);
+        }
+    }
+
+    // PostgreSQL не принимает NUL, а Normalize() отклоняет U+FFFE.
+    private static bool HasContent(string text) =>
+        !text.AsSpan().ContainsAny('\0', '\uFFFE') && text.EnumerateRunes().Any(rune =>
+            !Rune.IsWhiteSpace(rune) && Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format));
+}
 
 /// <summary>Идентификатор созданного сообщества.</summary>
 public sealed record CreateCommunityResponse(Guid Id);

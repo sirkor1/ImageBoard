@@ -1,4 +1,4 @@
-# 0006. Каркас Java-тестов
+# 0007. Каркас Java-тестов
 
 [DVP-61](https://sirkor.atlassian.net/browse/DVP-61) · [Решение в Confluence](https://sirkor.atlassian.net/wiki/spaces/DVP/pages/393242/DVP-61+Java-)
 

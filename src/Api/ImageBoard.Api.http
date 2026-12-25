@@ -1,7 +1,42 @@
 @api = http://localhost:5208
+@username = test_reader
+@password = Sparrows over snow 27
 
 ### Живость процесса
 GET {{api}}/health/live
 
 ### Готовность API. При отказе PostgreSQL ожидается 503 Unhealthy.
 GET {{api}}/health/ready
+
+### Регистрация пользователя для локальной проверки
+POST {{api}}/api/identity/accounts
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Вход. HTTP-клиент сохраняет cookie для следующих запросов.
+POST {{api}}/api/identity/session
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Текущий пользователь. После входа ожидается 200, после выхода — 401.
+GET {{api}}/api/identity/session
+
+### Выход. Ожидается 204.
+DELETE {{api}}/api/identity/session
+
+### Неверные данные. Ожидается 401.
+POST {{api}}/api/identity/session
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "Неверный тестовый пароль"
+}

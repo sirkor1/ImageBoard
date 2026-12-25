@@ -1,0 +1,133 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Net.Http.Headers;
+using Npgsql;
+using Xunit;
+
+namespace ImageBoard.IntegrationTests;
+
+[Trait("Category", "Docker")]
+public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+{
+    private const string SessionPath = "/api/identity/session";
+    private const string Password = "Sparrows over snow 27";
+
+    [Fact]
+    public async Task LoginIdentifiesRegisteredUserAndLogoutRevokesOnlyCurrentSession()
+    {
+        using var browser = fixture.CreateClient();
+        using var otherBrowser = fixture.CreateClient();
+        using var replayClient = fixture.CreateClient(handleCookies: false);
+        var (userId, username) = await RegisterAsync(browser);
+
+        using var login = await LoginAsync(browser, username.ToUpperInvariant());
+        await AssertUserAsync(login, userId, username);
+        var cookie = ReadCookie(login);
+        Assert.True(cookie.HttpOnly);
+        Assert.True(cookie.Secure);
+        Assert.Equal(SameSiteMode.Strict, cookie.SameSite);
+
+        using var otherLogin = await LoginAsync(otherBrowser, username);
+        await AssertUserAsync(otherLogin, userId, username);
+        using var current = await browser.GetAsync(SessionPath);
+        await AssertUserAsync(current, userId, username);
+        using var beforeLogout = await ReplayAsync(replayClient, cookie);
+        await AssertUserAsync(beforeLogout, userId, username);
+
+        using var logout = await browser.DeleteAsync(SessionPath);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.Empty(ReadCookie(logout).Value.ToString());
+        using var afterLogout = await browser.GetAsync(SessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
+        using var replayed = await ReplayAsync(replayClient, cookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, replayed.StatusCode);
+        using var stillCurrent = await otherBrowser.GetAsync(SessionPath);
+        await AssertUserAsync(stillCurrent, userId, username);
+    }
+
+    [Fact]
+    public async Task InvalidCredentialsAndAnonymousRequestsDoNotOpenSession()
+    {
+        using var browser = fixture.CreateClient();
+        var (_, username) = await RegisterAsync(browser);
+
+        using var incorrect = await LoginAsync(browser, username, "An incorrect password 27");
+        using var unknown = await LoginAsync(browser, $"unknown_{Guid.NewGuid():N}"[..26]);
+        foreach (var response in new[] { incorrect, unknown })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.False(response.Headers.Contains("Set-Cookie"));
+            var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("Неверное имя пользователя или пароль.", problem.GetProperty("title").GetString());
+        }
+
+        using var current = await browser.GetAsync(SessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, current.StatusCode);
+        using var logout = await browser.DeleteAsync(SessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, logout.StatusCode);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = username,
+            ["password"] = Password
+        });
+        using var unsupported = await browser.PostAsync(SessionPath, form);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, unsupported.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExpiredServerSessionRejectsOtherwiseValidCookie()
+    {
+        using var browser = fixture.CreateClient();
+        var (userId, username) = await RegisterAsync(browser);
+        using var login = await LoginAsync(browser, username);
+        await AssertUserAsync(login, userId, username);
+
+        await using var database = new NpgsqlConnection(fixture.ConnectionString);
+        await database.OpenAsync();
+        await using var expire = new NpgsqlCommand("""
+            UPDATE identity.sessions SET expires_at = now() - interval '1 minute' WHERE account_id = @userId
+            """, database);
+        expire.Parameters.AddWithValue("userId", userId);
+        Assert.Equal(1, await expire.ExecuteNonQueryAsync());
+
+        using var current = await browser.GetAsync(SessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, current.StatusCode);
+    }
+
+    private static async Task<(Guid UserId, string Username)> RegisterAsync(HttpClient client)
+    {
+        var username = $"Reader_{Guid.NewGuid():N}"[..24];
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new { username, password = Password });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return (body.GetProperty("userId").GetGuid(), username);
+    }
+
+    private static Task<HttpResponseMessage> LoginAsync(HttpClient client, string username, string password = Password) =>
+        client.PostAsJsonAsync(SessionPath, new { username, password });
+
+    private static async Task<HttpResponseMessage> ReplayAsync(HttpClient client, SetCookieHeaderValue cookie)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, SessionPath);
+        request.Headers.Add("Cookie", $"{cookie.Name}={cookie.Value}");
+        return await client.SendAsync(request);
+    }
+
+    private static SetCookieHeaderValue ReadCookie(HttpResponseMessage response)
+    {
+        var cookie = SetCookieHeaderValue.Parse(Assert.Single(response.Headers.GetValues("Set-Cookie")));
+        Assert.Equal("ImageBoard.Session", cookie.Name.ToString());
+        return cookie;
+    }
+
+    private static async Task AssertUserAsync(HttpResponseMessage response, Guid userId, string username)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, body.EnumerateObject().Count());
+        Assert.Equal(userId, body.GetProperty("userId").GetGuid());
+        Assert.Equal(username, body.GetProperty("username").GetString());
+    }
+}

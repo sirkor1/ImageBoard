@@ -1,0 +1,130 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState, type FormEvent } from "react";
+
+type Session = { userId: string; username: string };
+
+const sessionUrl = "/api/identity/session";
+
+export function SessionPanel() {
+  const [session, setSession] = useState<Session | null>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    const request = new AbortController();
+
+    async function readSession() {
+      try {
+        const response = await fetch(sessionUrl, { cache: "no-store", signal: request.signal });
+        if (response.status === 401) {
+          setSession(null);
+        } else if (response.ok) {
+          setSession(await response.json() as Session);
+        } else {
+          setLoadFailed(true);
+        }
+      } catch {
+        if (!request.signal.aborted) setLoadFailed(true);
+      }
+    }
+
+    void readSession();
+    return () => request.abort();
+  }, [loadAttempt]);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setPending(true);
+    setError(undefined);
+
+    try {
+      const response = await fetch(sessionUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }),
+      });
+      if (response.ok) {
+        setSession(await response.json() as Session);
+      } else if (response.status === 401) {
+        setError("Неверное имя пользователя или пароль.");
+      } else {
+        setError("Вход временно недоступен. Попробуйте ещё раз.");
+      }
+    } catch {
+      setError("Вход временно недоступен. Попробуйте ещё раз.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function signOut() {
+    setPending(true);
+    setError(undefined);
+
+    try {
+      const response = await fetch(sessionUrl, { method: "DELETE" });
+      if (response.status === 204 || response.status === 401) {
+        setSession(null);
+      } else {
+        setError("Не удалось выйти. Попробуйте ещё раз.");
+      }
+    } catch {
+      setError("Не удалось выйти. Попробуйте ещё раз.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (session === undefined) {
+    return (
+      <section className="card" aria-labelledby="login-title">
+        <h1 id="login-title">Вход</h1>
+        {loadFailed ? (
+          <>
+            <p role="alert" className="error">Не удалось проверить сессию.</p>
+            <button type="button" onClick={() => {
+              setLoadFailed(false);
+              setLoadAttempt((attempt) => attempt + 1);
+            }}>Попробовать ещё раз</button>
+          </>
+        ) : <p role="status">Проверяем сессию…</p>}
+      </section>
+    );
+  }
+
+  if (session) {
+    return (
+      <section className="card" aria-labelledby="session-title">
+        <h1 id="session-title">Вы вошли</h1>
+        <p>Имя пользователя — <strong>{session.username}</strong>.</p>
+        {error && <p role="alert" className="error">{error}</p>}
+        <button type="button" onClick={signOut} disabled={pending}>{pending ? "Выходим…" : "Выйти"}</button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="card" aria-labelledby="login-title">
+      <h1 id="login-title">Вход</h1>
+      <form method="post" onSubmit={signIn} aria-busy={pending}>
+        <div className="field">
+          <label htmlFor="username">Имя пользователя</label>
+          <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
+        </div>
+        <div className="field">
+          <label htmlFor="password">Пароль</label>
+          <input id="password" name="password" type="password" autoComplete="current-password" required />
+        </div>
+        {error && <p role="alert" className="error">{error}</p>}
+        <button type="submit" disabled={pending}>{pending ? "Входим…" : "Войти"}</button>
+      </form>
+      <p>Нет учётной записи? <Link href="/register">Зарегистрироваться</Link></p>
+    </section>
+  );
+}

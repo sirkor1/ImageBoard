@@ -10,6 +10,7 @@ builder.Services.AddControllers().AddIdentityControllers();
 const string DatabaseName = "imageboard";
 var connectionString = builder.Configuration.GetConnectionString(DatabaseName);
 builder.Services.AddIdentityModule(connectionString);
+builder.Services.AddIdentityAuthentication(builder.Environment.IsDevelopment());
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     builder.Services.AddHealthChecks().AddCheck(DatabaseName, () =>
@@ -30,6 +31,8 @@ else
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapDefaultEndpoints();
 app.MapControllers();
 

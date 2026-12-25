@@ -1,10 +1,15 @@
+using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Identity.Features.RegisterAccount;
+using ImageBoard.Modules.Identity.Features.Sessions;
 using ImageBoard.Modules.Identity.Persistence;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace ImageBoard.Modules.Identity;
 
@@ -15,9 +20,31 @@ public static class IdentityModule
         services.AddDbContext<IdentityDbContext>(options => options.UseNpgsql(connectionString));
         services.Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000);
         services.AddScoped<IPasswordHasher<Account>, PasswordHasher<Account>>();
+        services.AddSingleton(provider => new UnknownAccount(
+            new PasswordHasher<Account>(provider.GetRequiredService<IOptions<PasswordHasherOptions>>())));
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<IAccountSessions, AccountSessions>();
+        services.AddScoped<SessionCookieEvents>();
         services.AddScoped(provider => new AccountRegistration(
             provider.GetRequiredService<IdentityDbContext>(),
             provider.GetRequiredService<IPasswordHasher<Account>>()));
+    }
+
+    public static void AddIdentityAuthentication(this IServiceCollection services, bool isDevelopment)
+    {
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, CurrentUser>();
+        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+        {
+            options.Cookie.Name = SessionCookieEvents.CookieName;
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.Cookie.SecurePolicy = isDevelopment ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+            options.Cookie.Path = "/";
+            options.SlidingExpiration = false;
+            options.EventsType = typeof(SessionCookieEvents);
+        });
+        services.AddAuthorization();
     }
 
     public static IMvcBuilder AddIdentityControllers(this IMvcBuilder mvc) => mvc

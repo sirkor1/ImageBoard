@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,8 +9,6 @@ namespace ImageBoard.Modules.Identity.Features.RegisterAccount;
 [Route("api/identity/accounts")]
 public sealed class AccountsController(AccountRegistration registration) : ControllerBase
 {
-    private static readonly Regex UsernamePattern = new(@"\A[A-Za-z0-9_]{3,32}\z", RegexOptions.NonBacktracking);
-
     [HttpPost(Name = "RegisterAccount")]
     [EndpointSummary("Зарегистрировать учётную запись")]
     [Consumes("application/json", "application/*+json")]
@@ -26,13 +23,12 @@ public sealed class AccountsController(AccountRegistration registration) : Contr
     {
         var username = request.Username;
         var password = request.Password;
-        if (username is null || !UsernamePattern.IsMatch(username))
+        if (!AccountCredentials.IsValidUsername(username))
         {
             ModelState.AddModelError("username", "Используйте от 3 до 32 латинских букв, цифр или знаков подчёркивания.");
         }
 
-        if (password is null || password.Length > 256 || string.IsNullOrWhiteSpace(password)
-            || password.EnumerateRunes().Count() is < 15 or > 128)
+        if (!AccountCredentials.IsValidPassword(password))
         {
             ModelState.AddModelError("password", "Введите от 15 до 128 символов, включая хотя бы один непробельный.");
         }

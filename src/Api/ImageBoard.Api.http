@@ -1,6 +1,7 @@
 @api = http://localhost:5208
 @username = test_reader
 @password = Sparrows over snow 27
+@userId = 052360a7-2e6a-4a2e-8e17-dacfbce1b594
 
 ### Живость процесса
 GET {{api}}/health/live
@@ -28,6 +29,18 @@ Content-Type: application/json
 
 ### Текущий пользователь. После входа ожидается 200, после выхода — 401.
 GET {{api}}/api/identity/session
+
+### Профиль. Укажи в userId UUID из ответа регистрации или входа.
+GET {{api}}/api/users/{{userId}}/profile
+
+### Обновление своего профиля после входа. Ожидается 200.
+PUT {{api}}/api/users/{{userId}}/profile
+Content-Type: application/json
+
+{
+  "displayName": "Читатель",
+  "bio": "Заметки о книгах"
+}
 
 ### Выход. Ожидается 204.
 DELETE {{api}}/api/identity/session

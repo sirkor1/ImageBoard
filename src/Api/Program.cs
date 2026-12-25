@@ -1,16 +1,18 @@
 using ImageBoard.Modules.Identity;
+using ImageBoard.Modules.Users;
 using ImageBoard.ServiceDefaults;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
-builder.Services.AddControllers().AddIdentityControllers();
+builder.Services.AddControllers().AddIdentityControllers().AddApplicationPart(typeof(UsersModule).Assembly);
 
 const string DatabaseName = "imageboard";
 var connectionString = builder.Configuration.GetConnectionString(DatabaseName);
 builder.Services.AddIdentityModule(connectionString);
 builder.Services.AddIdentityAuthentication(builder.Environment.IsDevelopment());
+builder.Services.AddUsersModule(connectionString);
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     builder.Services.AddHealthChecks().AddCheck(DatabaseName, () =>

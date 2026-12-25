@@ -24,7 +24,7 @@ const migrationLockID int64 = 4_962_560_059
 
 func main() {
 	root := flag.String("root", "../..", "корень репозитория или каталога поставки с SQL")
-	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap или identity")
+	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity или users")
 	flag.Parse()
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -37,7 +37,7 @@ func main() {
 }
 
 func run(ctx context.Context, root, phase string) error {
-	if phase != "all" && phase != "bootstrap" && phase != "identity" {
+	if phase != "all" && phase != "bootstrap" && phase != "identity" && phase != "users" {
 		return fmt.Errorf("неизвестный этап миграции: %s", phase)
 	}
 	config, err := pgx.ParseConfig(os.Getenv("IMAGEBOARD_MIGRATOR_DSN"))
@@ -47,7 +47,7 @@ func run(ctx context.Context, root, phase string) error {
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
 
-	if phase != "identity" {
+	if phase == "all" || phase == "bootstrap" {
 		if err := migrate(ctx, db, os.DirFS(filepath.Join(root, "database/bootstrap")), "public.goose_db_version"); err != nil {
 			return err
 		}
@@ -58,15 +58,20 @@ func run(ctx context.Context, root, phase string) error {
 	if err := checkForeignKeys(ctx, db); err != nil {
 		return err
 	}
-	directory := filepath.Join(root, "src/Modules/Identity/Persistence/Migrations")
-	if err := migrate(ctx, db, os.DirFS(directory), "identity.goose_db_version"); err != nil {
-		return err
+	for _, module := range []struct{ name, schema string }{{"Identity", "identity"}, {"Users", "users"}} {
+		if phase != "all" && phase != module.schema {
+			continue
+		}
+		directory := filepath.Join(root, "src", "Modules", module.name, "Persistence", "Migrations")
+		if err := migrate(ctx, db, os.DirFS(directory), module.schema+".goose_db_version"); err != nil {
+			return err
+		}
 	}
 	if err := checkForeignKeys(ctx, db); err != nil {
 		return err
 	}
 	if password := os.Getenv("IMAGEBOARD_LOCAL_API_PASSWORD"); password != "" {
-		return provisionLocalApi(ctx, db, password)
+		return provisionLocalApi(ctx, db, password, phase)
 	}
 	return nil
 }
@@ -102,7 +107,7 @@ func checkForeignKeys(ctx context.Context, db *sql.DB) error {
 		JOIN pg_catalog.pg_class target_table ON target_table.oid = fk.confrelid
 		JOIN pg_catalog.pg_namespace target_schema ON target_schema.oid = target_table.relnamespace
 		WHERE fk.contype = 'f' AND source_schema.oid <> target_schema.oid
-		  AND 'identity' IN (source_schema.nspname, target_schema.nspname)
+		  AND (source_schema.nspname IN ('identity', 'users') OR target_schema.nspname IN ('identity', 'users'))
 		ORDER BY source_schema.nspname, target_schema.nspname, fk.conname
 		LIMIT 1`).Scan(&constraint, &source, &target)
 	if err == sql.ErrNoRows {

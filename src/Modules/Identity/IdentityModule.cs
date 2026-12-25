@@ -1,4 +1,5 @@
 using ImageBoard.Modules.Identity.Contracts;
+using ImageBoard.Modules.Identity.Features;
 using ImageBoard.Modules.Identity.Features.RegisterAccount;
 using ImageBoard.Modules.Identity.Features.Sessions;
 using ImageBoard.Modules.Identity.Persistence;
@@ -25,6 +26,7 @@ public static class IdentityModule
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<SignInRateLimiter>();
         services.AddScoped<IAccountSessions, AccountSessions>();
+        services.AddScoped<IAccountDirectory, AccountDirectory>();
         services.AddScoped<SessionCookieEvents>();
         services.AddScoped(provider => new AccountRegistration(
             provider.GetRequiredService<IdentityDbContext>(),

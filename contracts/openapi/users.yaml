@@ -1,0 +1,112 @@
+openapi: 3.0.3
+info:
+  title: Публичный профиль ImageBoard
+  version: 1.0.0
+paths:
+  /api/users/{userId}/profile:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getUserProfile
+      summary: Получить публичный профиль пользователя
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+    put:
+      operationId: updateUserProfile
+      summary: Изменить свой публичный профиль
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName, bio]
+              properties:
+                displayName:
+                  type: string
+                  nullable: true
+                  maxLength: 64
+                  description: Ограничение в единицах UTF-16. При пустом значении используется имя пользователя.
+                bio:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                  description: Ограничение в единицах UTF-16. Пустое значение очищает описание.
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '400':
+          description: Некорректный JSON или недопустимое значение поля
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: './identity.yaml#/components/schemas/ProblemDetails'
+                  - type: object
+                    properties:
+                      errors:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items:
+                            type: string
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          description: Запрос на изменение профиля с чужим UUID
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '404':
+          $ref: '#/components/responses/ProfileNotFound'
+        '415':
+          description: Тело запроса имеет неподдерживаемый тип содержимого
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
+  responses:
+    Profile:
+      description: Публичный профиль существующего пользователя
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PublicProfile'
+    ProfileNotFound:
+      description: Профиль с таким UUID отсутствует
+      content:
+        application/problem+json:
+          schema:
+            $ref: './identity.yaml#/components/schemas/ProblemDetails'
+  schemas:
+    PublicProfile:
+      type: object
+      additionalProperties: false
+      required: [userId, username, displayName, bio]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        username:
+          type: string
+          maxLength: 32
+        displayName:
+          type: string
+          maxLength: 64
+        bio:
+          type: string
+          nullable: true
+          maxLength: 500

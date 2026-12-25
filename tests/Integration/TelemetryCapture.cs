@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using Xunit;
 
@@ -14,6 +15,34 @@ namespace ImageBoard.IntegrationTests;
 // Источники Activity и Meter видны всему процессу. В том числе другим фабрикам API.
 [CollectionDefinition("Telemetry", DisableParallelization = true)]
 public sealed class TelemetryCollection;
+
+internal sealed class FailingMetricListener : IDisposable
+{
+    private readonly MeterListener listener = new();
+    public int Calls { get; private set; }
+
+    public FailingMetricListener(string name)
+    {
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Meter.Name == "ImageBoard" && instrument.Name == name)
+            {
+                owner.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, _, _) => Fail());
+        listener.SetMeasurementEventCallback<double>((_, _, _, _) => Fail());
+        listener.Start();
+    }
+
+    private void Fail()
+    {
+        Calls++;
+        throw new InvalidOperationException("Metric listener failed");
+    }
+
+    public void Dispose() => listener.Dispose();
+}
 
 internal sealed class TelemetryCapture : IDisposable
 {
@@ -25,6 +54,8 @@ internal sealed class TelemetryCapture : IDisposable
     internal ConcurrentQueue<Point> Points { get; } = new();
     internal ConcurrentQueue<Activity> Spans { get; } = new();
     internal ConcurrentQueue<Entry> Logs { get; } = new();
+    private readonly DatabaseMetricExporter databaseMetrics = new();
+    private BaseExportingMetricReader? reader;
 
     internal TelemetryCapture()
     {
@@ -44,7 +75,9 @@ internal sealed class TelemetryCapture : IDisposable
 
     internal void Configure(IWebHostBuilder builder)
     {
+        reader = new BaseExportingMetricReader(databaseMetrics);
         builder.ConfigureServices(services => services.AddOpenTelemetry()
+            .WithMetrics(metrics => metrics.AddReader(reader))
             .WithTracing(tracing => tracing.AddProcessor(new CaptureProcessor<Activity>(Spans.Enqueue))));
         builder.ConfigureLogging(logging => logging.AddOpenTelemetry(options =>
             options.AddProcessor(new CaptureProcessor<LogRecord>(record =>
@@ -78,7 +111,7 @@ internal sealed class TelemetryCapture : IDisposable
                 else
                 {
                     Assert.Equal("s", p.Unit);
-                    Assert.InRange(p.Value, 0, 120);
+                    Assert.InRange(p.Value, double.Epsilon, 120);
                 }
 
                 return p.Tags["outcome"] + (reason is null ? "" : "/" + reason);
@@ -90,7 +123,7 @@ internal sealed class TelemetryCapture : IDisposable
     {
         var data = string.Join('\n', Spans.SelectMany(span => new[]
         {
-            span.DisplayName, span.StatusDescription, string.Join(" ", span.TagObjects),
+            span.DisplayName, span.TraceStateString, span.StatusDescription, string.Join(" ", span.TagObjects),
             string.Join(" ", span.Events.Select(e => e.Name + string.Join(" ", e.Tags)))
         }).Concat(Logs.Select(log => log.Message + log.Exception + string.Join(" ", log.Fields)))
           .Concat(Points.Select(p => p.Name + string.Join(" ", p.Tags))));
@@ -101,6 +134,53 @@ internal sealed class TelemetryCapture : IDisposable
     }
 
     public void Dispose() => listener.Dispose();
+
+    internal IReadOnlyList<Point> CollectDatabaseMetrics()
+    {
+        Assert.NotNull(reader);
+        Assert.True(reader.Collect(5000));
+        Assert.False(databaseMetrics.HasExemplars);
+        return databaseMetrics.Exported;
+    }
+
+    // Проверяем результат после применения настроек SDK. MeterListener видит исходные измерения.
+    private sealed class DatabaseMetricExporter : BaseExporter<Metric>
+    {
+        internal List<Point> Exported { get; } = [];
+        internal bool HasExemplars { get; private set; }
+
+        public override ExportResult Export(in Batch<Metric> batch)
+        {
+            Exported.Clear();
+            HasExemplars = false;
+            foreach (var metric in batch)
+            {
+                if (metric.MeterName != "Npgsql")
+                {
+                    continue;
+                }
+
+                foreach (ref readonly var point in metric.GetMetricPoints())
+                {
+                    HasExemplars |= point.TryGetExemplars(out _);
+                    var tags = new Dictionary<string, object?>();
+                    foreach (var tag in point.Tags)
+                    {
+                        tags.Add(tag.Key, tag.Value);
+                    }
+
+                    var value = metric.MetricType switch
+                    {
+                        MetricType.Histogram => point.GetHistogramCount(),
+                        MetricType.LongSum or MetricType.LongSumNonMonotonic => point.GetSumLong(),
+                        _ => 0
+                    };
+                    Exported.Add(new(metric.Name, metric.Unit, value, tags));
+                }
+            }
+            return ExportResult.Success;
+        }
+    }
 
     private sealed class CaptureProcessor<T>(Action<T> collect) : BaseProcessor<T> where T : class
     {

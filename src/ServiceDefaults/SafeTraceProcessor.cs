@@ -21,6 +21,8 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
 
     public override void OnEnd(Activity activity)
     {
+        // OTLP сериализует tracestate отдельно от тегов. Пустая строка исключает и наследование от родителя.
+        activity.TraceStateString = string.Empty;
         if (activity.Source.Name == "Npgsql")
         {
             activity.DisplayName = activity.OperationName.StartsWith("CONNECT ", StringComparison.Ordinal)

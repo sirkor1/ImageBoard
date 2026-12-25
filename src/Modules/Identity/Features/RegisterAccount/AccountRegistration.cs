@@ -30,7 +30,7 @@ public sealed class AccountRegistration
         if (string.IsNullOrWhiteSpace(database.Database.GetConnectionString()))
         {
             operation.Failure();
-            logger.RegistrationUnavailable();
+            TelemetryGuard.Write(logger, static log => log.RegistrationUnavailable());
             return new(AccountRegistrationStatus.DatabaseUnavailable);
         }
 
@@ -55,12 +55,12 @@ public sealed class AccountRegistration
         {
             var reason = IdentityRejection.UsernameTaken.TelemetryName();
             operation.Rejected(reason);
-            logger.UsernameTaken(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.UsernameTaken(entry.reason));
             return new(AccountRegistrationStatus.UsernameTaken);
         }
 
         operation.Success();
-        logger.AccountRegistered();
+        TelemetryGuard.Write(logger, static log => log.AccountRegistered());
         return new(AccountRegistrationStatus.Created, account.Id);
     }
 }

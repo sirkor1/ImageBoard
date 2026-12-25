@@ -46,12 +46,12 @@ public sealed class CommunityService
         {
             var reason = CommunityRejection.NameTaken.TelemetryName();
             operation.Rejected(reason);
-            logger.CommunityNameTaken(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommunityNameTaken(entry.reason));
             return null;
         }
 
         operation.Success();
-        logger.CommunityCreated(id);
+        TelemetryGuard.Write((logger, id), static entry => entry.logger.CommunityCreated(entry.id));
         return id;
     }
 

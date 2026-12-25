@@ -35,6 +35,85 @@ public sealed class OperationObserverTests
     }
 
     [Fact]
+    public async Task DurationInSecondsCoversTheWorkInsideTheScope()
+    {
+        using var services = new ServiceCollection().AddMetrics().AddSingleton<OperationObserver>().BuildServiceProvider();
+        using var capture = new TelemetryCapture();
+        var observer = services.GetRequiredService<OperationObserver>();
+
+        var before = Stopwatch.GetTimestamp();
+        TimeSpan work;
+        using (var operation = observer.Start("test.duration"))
+        {
+            var inside = Stopwatch.GetTimestamp();
+            await Task.Yield();
+            work = Stopwatch.GetElapsedTime(inside);
+            operation.Success();
+        }
+
+        var total = Stopwatch.GetElapsedTime(before);
+        var duration = Assert.Single(capture.Points, p => p.Name == "imageboard.operation.duration");
+        Assert.True(work > TimeSpan.Zero);
+        Assert.InRange(duration.Value, work.TotalSeconds, total.TotalSeconds);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailingTraceCallbackPreservesParentAndOriginalException(bool failOnStart)
+    {
+        using var services = new ServiceCollection().AddMetrics().AddSingleton<OperationObserver>().BuildServiceProvider();
+        using var capture = new TelemetryCapture();
+        var observer = services.GetRequiredService<OperationObserver>();
+        var calls = 0;
+        void Fail(Activity _)
+        {
+            calls++;
+            throw new InvalidOperationException("Trace listener failed");
+        }
+
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "ImageBoard",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = failOnStart ? Fail : null,
+            ActivityStopped = failOnStart ? null : Fail
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var parent = new Activity("request").Start();
+        var original = new IOException("Save failed");
+
+        void Save()
+        {
+            using var operation = observer.Start("test.trace");
+            throw original;
+        }
+
+        Assert.Same(original, Record.Exception(Save));
+        Assert.Same(parent, Activity.Current);
+        Assert.Equal(1, calls);
+        capture.AssertOperations("test.trace", "incomplete");
+    }
+
+    [Theory]
+    [InlineData("imageboard.operations", "imageboard.operation.duration")]
+    [InlineData("imageboard.operation.duration", "imageboard.operations")]
+    public void FailingMetricListenerDoesNotBreakSuccessOrOtherMeasurement(string failing, string healthy)
+    {
+        using var services = new ServiceCollection().AddMetrics().AddSingleton<OperationObserver>().BuildServiceProvider();
+        using var capture = new TelemetryCapture();
+        var observer = services.GetRequiredService<OperationObserver>();
+        using var listener = new FailingMetricListener(failing);
+
+        var operation = observer.Start("test.metric");
+        operation.Success();
+        operation.Dispose();
+        operation.Dispose();
+        Assert.Equal(1, listener.Calls);
+        Assert.Equal("success", Assert.Single(capture.Points, p => p.Name == healthy).Tags["outcome"]);
+    }
+
+    [Fact]
     public async Task ParallelBranchesKeepTheirOwnResultAndOnlyExplicitFailureHasAnErrorType()
     {
         using var services = new ServiceCollection().AddMetrics().AddSingleton<OperationObserver>().BuildServiceProvider();
@@ -88,13 +167,25 @@ public sealed class OperationObserverTests
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
             .SelectMany(method => Enum.GetValues(method.GetParameters().Single().ParameterType).Cast<object>()
-                .Select(value => Assert.IsType<string>(method.Invoke(null, [value]))));
-        string[] expected =
-        [
-            "identity.register", "identity.signin", "identity.signout", "username_taken", "rate_limited",
-            "invalid_credentials", "users.profile.get", "users.profile.update", "not_found",
-            "communities.create", "communities.get", "communities.membership_prepared", "name_taken", "not_found"
-        ];
-        Assert.Equal(expected.Order(), names.Order());
+                .Select(value => (Key: $"{value.GetType().Name}.{value}", Name: method.Invoke(null, [value]))))
+            .ToDictionary(pair => pair.Key, pair => Assert.IsType<string>(pair.Name));
+        var expected = new Dictionary<string, string>
+        {
+            ["IdentityOperation.Register"] = "identity.register",
+            ["IdentityOperation.SignIn"] = "identity.signin",
+            ["IdentityOperation.SignOut"] = "identity.signout",
+            ["IdentityRejection.UsernameTaken"] = "username_taken",
+            ["IdentityRejection.RateLimited"] = "rate_limited",
+            ["IdentityRejection.InvalidCredentials"] = "invalid_credentials",
+            ["ProfileOperation.Get"] = "users.profile.get",
+            ["ProfileOperation.Update"] = "users.profile.update",
+            ["ProfileRejection.NotFound"] = "not_found",
+            ["CommunityOperation.Create"] = "communities.create",
+            ["CommunityOperation.Get"] = "communities.get",
+            ["CommunityEvent.MembershipPrepared"] = "communities.membership_prepared",
+            ["CommunityRejection.NameTaken"] = "name_taken",
+            ["CommunityRejection.NotFound"] = "not_found"
+        };
+        Assert.Equal(expected.OrderBy(p => p.Key), names.OrderBy(p => p.Key));
     }
 }

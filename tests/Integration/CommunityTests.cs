@@ -15,6 +15,50 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
     private const string Path = "/api/communities";
 
     [Fact]
+    public async Task IncomingTraceStateIsExcludedFromHttpApplicationAndDatabaseSpans()
+    {
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        var traceId = ActivityTraceId.CreateRandom();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Path}/{Guid.NewGuid()}");
+        request.Headers.Add("traceparent", $"00-{traceId}-{ActivitySpanId.CreateRandom()}-01");
+        request.Headers.Add("tracestate", "vendor=PrivateMarker");
+
+        using var response = await fixture.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Single(signals.Spans, span => span.Kind == ActivityKind.Server);
+        Assert.Single(signals.Spans, span => span.DisplayName == "communities.get");
+        Assert.Single(signals.Spans, span => span.DisplayName == "postgresql.command");
+        Assert.All(signals.Spans, span => Assert.Equal(traceId, span.TraceId));
+        signals.AssertNoLeaks("PrivateMarker");
+        Assert.All(signals.Spans, span => Assert.True(string.IsNullOrEmpty(span.TraceStateString)));
+    }
+
+    [Fact]
+    public async Task DatabaseMetricsReachExporterWithoutConnectionDetails()
+    {
+        using var ready = await fixture.Client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var commandsBefore = CommandCount(fixture.Telemetry.CollectDatabaseMetrics());
+        using var response = await fixture.Client.GetAsync($"{Path}/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        var points = fixture.Telemetry.CollectDatabaseMetrics();
+        Assert.True(CommandCount(points) > commandsBefore);
+        Assert.Contains(points, p => p.Name == "db.client.connection.count"
+            && Equals(p.Tags.GetValueOrDefault("db.client.connection.state"), "idle") && p.Value > 0);
+        Assert.All(points.SelectMany(p => p.Tags), tag =>
+        {
+            Assert.True((tag.Key, tag.Value) is ("db.system.name", "postgresql")
+                or ("db.client.connection.state", "idle" or "used"), $"Unexpected database tag: {tag.Key}");
+        });
+
+        static double CommandCount(IEnumerable<TelemetryCapture.Point> metrics) =>
+            metrics.Where(p => p.Name == "db.client.operation.duration" && p.Unit == "s").Sum(p => p.Value);
+    }
+
+    [Fact]
     public async Task ReadinessIsExcludedAndPostgresExceptionDetailsStayOutOfTelemetry()
     {
         var signals = fixture.Telemetry;
@@ -33,6 +77,37 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
         Assert.Equal("P0001", span.GetTagItem("error.type"));
         Assert.Null(span.StatusDescription);
         signals.AssertNoLeaks("PrivateMarker", "Host=", "db.query.text", "db.npgsql.data_source");
+    }
+
+    [Fact]
+    public async Task FailingSpanListenerAfterSavePreservesCreatedResponseAndMembership()
+    {
+        using var owner = fixture.CreateClient();
+        var userId = await SignInAsync(owner);
+        fixture.Telemetry.Clear();
+        var calls = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "ImageBoard",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = span =>
+            {
+                if (span.OperationName == "communities.create")
+                {
+                    calls++;
+                    throw new InvalidOperationException("Trace listener failed");
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var created = await owner.PostAsJsonAsync(Path, new { name = "Клуб наблюдателей", rules = "Правила" });
+
+        var id = await ReadIdAsync(created);
+        Assert.Equal(1, calls);
+        await AssertOnlyOwnerAsync(id, userId);
+        fixture.Telemetry.AssertOperations("communities.create", "success");
+        Assert.DoesNotContain(fixture.Telemetry.Logs, log => log.Level >= LogLevel.Error);
     }
 
     [Fact]

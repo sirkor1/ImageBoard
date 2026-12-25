@@ -40,7 +40,7 @@ internal sealed class AccountSessions(
         var normalizedUsername = username.ToUpperInvariant();
         if (signInRateLimiter.AcquireOrGetRetryAfter(normalizedUsername) is { } retryAfter)
         {
-            metrics.RetryAfter.Record(retryAfter.TotalSeconds);
+            TelemetryGuard.Write((metrics, retryAfter), static m => m.metrics.RetryAfter.Record(m.retryAfter.TotalSeconds));
             return Reject(IdentityRejection.RateLimited, retryAfter);
         }
 
@@ -62,14 +62,14 @@ internal sealed class AccountSessions(
         database.Sessions.Add(session);
         await database.SaveChangesAsync(cancellationToken);
         operation.Success();
-        logger.SignedIn();
+        TelemetryGuard.Write(logger, static log => log.SignedIn());
         return new StartSessionResult(new StartedSession(session.Id, account.Id, account.Username, session.ExpiresAt));
 
         StartSessionResult Reject(IdentityRejection rejection, TimeSpan? delay = null)
         {
             var reason = rejection.TelemetryName();
             operation.Rejected(reason);
-            logger.SignInRejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.SignInRejected(entry.reason));
             return new StartSessionResult(RetryAfter: delay);
         }
     }
@@ -88,7 +88,7 @@ internal sealed class AccountSessions(
         await database.Sessions.Where(session => session.Id == sessionId && session.AccountId == userId)
             .ExecuteDeleteAsync(cancellationToken);
         operation.Success();
-        logger.SignedOut();
+        TelemetryGuard.Write(logger, static log => log.SignedOut());
     }
 }
 

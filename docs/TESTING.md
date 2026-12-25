@@ -18,7 +18,7 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 ### Телеметрия операций
 
-Для [DVP-75](specifications/0010-operation-telemetry.md) запусти из корня `dotnet test tests/Integration -c Release`. Нужны Docker и Go. Без контейнеров доступны [тесты наблюдателя](../tests/Integration/OperationObserverTests.cs) и [обработки ошибок HTTP](../tests/Integration/RequestTelemetryTests.cs). Они проверяют ранний выход, повторное освобождение, отсутствие трассировок, параллельную работу, отмену и сбои при отправке ответа.
+Для [DVP-75](specifications/0010-operation-telemetry.md) запусти из корня `dotnet test tests/Integration -c Release`. Нужны Docker и Go. Без контейнеров доступны [тесты наблюдателя](../tests/Integration/OperationObserverTests.cs) и [обработки ошибок HTTP](../tests/Integration/RequestTelemetryTests.cs). Они проверяют соответствие каждого значения перечисления внешнему имени, длительность в секундах, повторное освобождение, работу без трассировок, параллельность, отмену, сбои слушателей и отправки ответа.
 
 [Тесты сообществ](../tests/Integration/CommunityTests.cs) с PostgreSQL проверяют конкурентное создание, откат при запрете записи роли и фильтрацию текста ошибки БД. [Регистрация](../tests/Integration/AccountRegistrationTests.cs), [вход и выход](../tests/Integration/AccountSessionTests.cs) и [профиль](../tests/Integration/UserProfileTests.cs) проверяют метки, идентификаторы событий и отсутствие данных формы. Принудительный сбой воспроизводи тестом `MembershipInsertFailureRollsBackCommunityAndAllowsRetry` только на изолированной тестовой базе.
 
@@ -44,6 +44,7 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 2. Ожидаются `201`, `200`, `201`, `409`. В трассировках ресурса `api` найди оба запроса создания. В дочерних `communities.create` видны `success` и `rejected` с `imageboard.reason=name_taken`. Найди по каждому TraceId структурированный лог `CommunityCreated` или `CommunityNameTaken`. Убедись, что в логах и атрибутах нет значения `$suffix`, пароля и текста правил.
 3. Дождись экспорта метрик. В группе `ImageBoard` для `operation=communities.create` счётчик `imageboard.operations` увеличился на два, гистограмма `imageboard.operation.duration` получила два измерения. Успех и отказ различимы по метке `outcome`.
+4. В группе `Npgsql` проверь рост числа измерений `db.client.operation.duration` после запроса и наличие `db.client.connection.count`. У метрик БД не должно быть имени пула, адреса и порта сервера. Автоматическая проверка `DatabaseMetricsReachExporterWithoutConnectionDetails` собирает метрики после фильтрации в SDK.
 
 #### Проверка без AppHost
 
@@ -57,7 +58,15 @@ $env:OTEL_EXPORTER_OTLP_PROTOCOL = 'http/protobuf'
 dotnet run --project src/Api
 ```
 
-Повтори запросы из предыдущего раздела. У приёмника проверь `/v1/logs`, `/v1/traces` и `/v1/metrics`, соответствие TraceId и те же метки. Для проверки без экспорта останови процесс, удали из окружения терминала `OTEL_EXPORTER_OTLP_ENDPOINT` и запусти API заново. С новым суффиксом ожидаются те же HTTP-статусы.
+Повтори запросы из предыдущего раздела. У приёмника проверь `/v1/logs`, `/v1/traces` и `/v1/metrics`, соответствие TraceId и те же метки. Для проверки фильтрации передай заголовки в одном запросе.
+
+```powershell
+$traceId = [guid]::NewGuid().ToString('N')
+$headers = @{ traceparent = "00-$traceId-1234567890abcdef-01"; tracestate = 'vendor=PrivateMarker' }
+Invoke-WebRequest "$api/api/communities/$([guid]::NewGuid())" -Headers $headers -SkipHttpErrorCheck
+```
+
+Для ответа `404` найди HTTP, `communities.get` и `postgresql.command` по `$traceId`. Убедись, что в них отсутствует `PrivateMarker`. Для проверки без экспорта останови процесс, удали из окружения терминала `OTEL_EXPORTER_OTLP_ENDPOINT` и запусти API заново. С новым суффиксом ожидаются те же HTTP-статусы.
 
 ### Java-проверки
 

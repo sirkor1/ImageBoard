@@ -20,7 +20,36 @@ public sealed class OperationObserver : IDisposable
         });
     }
 
-    public OperationScope Start(string name) => new(this, name, source.StartActivity(name));
+    public OperationScope Start(string name)
+    {
+        Activity? activity = null;
+        try
+        {
+            activity = source.CreateActivity(name, ActivityKind.Internal);
+            activity?.Start();
+        }
+        catch (Exception)
+        {
+            // ActivityStarted может выбросить исключение уже после смены Activity.Current.
+            if (activity is not null)
+            {
+                Stop(activity);
+                activity = null;
+            }
+        }
+
+        return new(this, name, activity);
+    }
+
+    internal static void Stop(Activity activity)
+    {
+        TelemetryGuard.Write(activity, static span => span.Dispose());
+        // Если ActivityStopped прервал Dispose, родитель ещё не восстановлен.
+        if (ReferenceEquals(Activity.Current, activity))
+        {
+            TelemetryGuard.Write(activity.Parent, static parent => Activity.Current = parent);
+        }
+    }
 
     internal void Record(string name, string outcome, string? reason, double seconds)
     {
@@ -30,8 +59,8 @@ public sealed class OperationObserver : IDisposable
             tags.Add("reason", reason);
         }
 
-        operations.Add(1, tags);
-        duration.Record(seconds, tags);
+        TelemetryGuard.Write((operations, tags), static m => m.operations.Add(1, m.tags));
+        TelemetryGuard.Write((duration, seconds, tags), static m => m.duration.Record(m.seconds, m.tags));
     }
 
     public void Dispose() => source.Dispose();

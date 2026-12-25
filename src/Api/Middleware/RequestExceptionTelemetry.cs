@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ImageBoard.Observability;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace ImageBoard.Api.Middleware;
@@ -22,7 +23,8 @@ internal sealed partial class RequestExceptionTelemetry(RequestDelegate next, IL
             request?.AddEvent(new ActivityEvent("exception", tags: new() { { "exception.type", type } }));
 
             // Не передаём провайдеру исключение, сообщения вложенных ошибок и пути к исходным файлам.
-            RequestFailed(logger, type, new StackTrace(exception, fNeedFileInfo: false).ToString());
+            TelemetryGuard.Write((logger, type, exception), static error =>
+                RequestFailed(error.logger, error.type, new StackTrace(error.exception, fNeedFileInfo: false).ToString()));
             throw;
         }
     }

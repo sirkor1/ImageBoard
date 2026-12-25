@@ -57,7 +57,7 @@ public sealed class UserProfiles : IPublicProfiles
             """, cancellationToken);
 
         operation.Success();
-        logger.ProfileUpdated();
+        TelemetryGuard.Write(logger, static log => log.ProfileUpdated());
         return new(userId, username, trimmedDisplayName.Length == 0 ? username : trimmedDisplayName,
             trimmedBio.Length == 0 ? null : trimmedBio);
     }

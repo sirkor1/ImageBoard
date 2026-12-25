@@ -136,6 +136,14 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.Equal((3004, "SignInRejected"), (limited.Id.Id, limited.Id.Name));
         signals.AssertNoLeaks(username, incorrectPassword, Password);
 
+        signals.Clear();
+        using var listener = new FailingMetricListener("imageboard.identity.signin.retry_after");
+        using var repeated = await LoginAsync(browser, username);
+        Assert.Equal(1, listener.Calls);
+        Assert.Equal(HttpStatusCode.TooManyRequests, repeated.StatusCode);
+        Assert.NotNull(repeated.Headers.RetryAfter?.Delta);
+        signals.AssertOperations("identity.signin", "rejected/rate_limited");
+
         using var otherLogin = await LoginAsync(browser, otherUsername);
         await AssertUserAsync(otherLogin, otherUserId, otherUsername);
     }

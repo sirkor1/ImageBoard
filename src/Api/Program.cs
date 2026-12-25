@@ -27,13 +27,10 @@ else
 {
     // Источник используется только для проверки готовности.
     builder.AddNpgsqlDataSource(DatabaseName,
-        configureSettings: settings =>
-        {
-            settings.DisableTracing = true;
-            settings.DisableMetrics = true;
-        },
+        configureSettings: settings => settings.DisableTracing = true,
         configureDataSourceBuilder: source =>
         {
+            source.Name = "imageboard.readiness";
             source.ConnectionStringBuilder.Timeout = 1;
             source.ConnectionStringBuilder.CommandTimeout = 1;
             // Подписка на Npgsql общая для процесса. Пробы не должны порождать дочерние span.

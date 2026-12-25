@@ -11,7 +11,9 @@ public static class CommunitiesModule
 {
     public static void AddCommunitiesModule(this IServiceCollection services, string? connectionString)
     {
-        services.AddDbContext<CommunitiesDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddDbContext<CommunitiesDbContext>(options => options.UseNpgsql(connectionString,
+            string.IsNullOrWhiteSpace(connectionString) ? null :
+                postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
         services.AddScoped(provider => new CommunityService(provider.GetRequiredService<CommunitiesDbContext>(),
             provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<CommunityService>>()));
     }

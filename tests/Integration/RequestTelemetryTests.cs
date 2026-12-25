@@ -78,6 +78,27 @@ public sealed class RequestTelemetryTests : IDisposable
     }
 
     [Fact]
+    public async Task FailingLogProviderPreservesServiceResponseAndOriginalErrorType()
+    {
+        var provider = new FailingLogProvider();
+        api.Services.GetRequiredService<ILoggerFactory>().AddProvider(provider);
+
+        using var unavailable = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "PrivateMarker", password = "PrivateMarker password"
+        });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        capture.AssertOperations("identity.register", "failed");
+        capture.Clear();
+
+        using var failed = await client.GetAsync("/telemetry-test/serialize");
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        var http = Assert.Single(capture.Spans, span => span.Kind == ActivityKind.Server);
+        Assert.Equal("System.InvalidOperationException", http.GetTagItem("error.type"));
+        Assert.Equal([3006, 4001], provider.Attempts);
+    }
+
+    [Fact]
     public async Task MissingConfigurationIsAnExplicitFailureAndHealthProbesAreNotTraced()
     {
         using var live = await client.GetAsync("/health/live");
@@ -101,6 +122,25 @@ public sealed class RequestTelemetryTests : IDisposable
         client.Dispose();
         api.Dispose();
         capture.Dispose();
+    }
+
+    private sealed class FailingLogProvider : ILoggerProvider, ILogger
+    {
+        internal List<int> Attempts { get; } = [];
+        public ILogger CreateLogger(string categoryName) => this;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public void Dispose() { }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Id is 3006 or 4001)
+            {
+                Attempts.Add(eventId.Id);
+                throw new IOException("Log provider failed");
+            }
+        }
     }
 }
 

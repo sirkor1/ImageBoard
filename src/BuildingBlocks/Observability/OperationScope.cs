@@ -49,13 +49,17 @@ public sealed class OperationScope : IDisposable
         }
 
         var elapsed = Stopwatch.GetElapsedTime(started);
-        activity?.SetTag("imageboard.outcome", outcome);
-        if (reason is not null)
+        if (activity is not null)
         {
-            activity?.SetTag("imageboard.reason", reason);
+            activity.SetTag("imageboard.outcome", outcome);
+            if (reason is not null)
+            {
+                activity.SetTag("imageboard.reason", reason);
+            }
+
+            OperationObserver.Stop(activity);
         }
 
-        activity?.Dispose();
         observer.Record(name, outcome, reason, elapsed.TotalSeconds);
     }
 }

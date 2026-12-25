@@ -6,7 +6,7 @@
 
 Из корня в PowerShell 7 выполни `./scripts/check-docs.ps1`. Скрипт проверяет относительные ссылки Markdown на файлы и каталоги. Внешние адреса и существование заголовков внутри файлов не проверяются. При изменении схем просмотри Mermaid в поддерживающем его редакторе.
 
-С .NET SDK 10 и запущенным Docker в режиме Linux-контейнеров выполни `dotnet build ImageBoard.slnx` и `dotnet test ImageBoard.slnx`. Для отдельного прогона HTTP-тестов используй `dotnet test tests/Integration/ImageBoard.IntegrationTests.csproj`. При первом запуске Testcontainers загрузит недостающие образы PostgreSQL и Ryuk.
+[GitHub Actions](../.github/workflows/imageboard-ci.yml) выполняет восстановление пакетов, сборку в конфигурации `Release`, тесты решения и проверку Markdown на `ubuntu-24.04`. Для воспроизведения выполни [команды из README](../README.md#проверки). Для отдельного прогона HTTP-тестов используй `dotnet test tests/Integration/ImageBoard.IntegrationTests.csproj`.
 
 xUnit запускает приложение через `WebApplicationFactory<Program>`. Проверки сверяют ответы с [контрактом диагностики](../contracts/openapi/health.yaml).
 

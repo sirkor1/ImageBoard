@@ -54,12 +54,16 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 
 ## Проверки
 
-Тесты запускают API в памяти и поднимают собственные контейнеры PostgreSQL через Testcontainers. AppHost для них не нужен. Проверка ссылок требует PowerShell 7.
+[GitHub Actions](.github/workflows/imageboard-ci.yml) запускает проверки на каждый запрос на слияние. Для такого же прогона локально нужны .NET SDK 10, PowerShell 7 и запущенный Docker в режиме Linux-контейнеров. Тесты запускают API в памяти и поднимают PostgreSQL через Testcontainers.
 
 ```powershell
-dotnet test ImageBoard.slnx
+dotnet restore ImageBoard.slnx
+dotnet build ImageBoard.slnx --configuration Release --no-restore
+dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console;verbosity=normal"
 ./scripts/check-docs.ps1
 ```
+
+При первом прогоне нужны доступ к NuGet для восстановления пакетов и доступ к Docker Hub для загрузки образов PostgreSQL и Ryuk. Журнал тестов показывает число выполненных сценариев по каждому тестовому проекту.
 
 Без Docker можно выполнить часть проверок командой `dotnet test ImageBoard.slnx --filter "Category!=Docker"`. Она пропускает [сценарии с реальной БД](docs/TESTING.md).
 

@@ -1,0 +1,36 @@
+name: ImageBoard Java HTTP label
+
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  clear-java-request:
+    name: Clear Java HTTP request label
+    if: github.event.label.name == 'run-java-http-checks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the request label
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REQUEST_LABEL_TOKEN: ${{ github.token }}
+        run: |
+          $removeLabel = @{
+              Uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/labels/run-java-http-checks"
+              Method = 'Delete'
+              Authentication = 'Bearer'
+              Token = ConvertTo-SecureString $env:REQUEST_LABEL_TOKEN -AsPlainText -Force
+              SkipHttpErrorCheck = $true
+              StatusCodeVariable = 'removeLabelStatus'
+              TimeoutSec = 20
+          }
+          Invoke-RestMethod @removeLabel | Out-Null
+          if ($removeLabelStatus -notin 200, 404) {
+              throw "GitHub returned HTTP $removeLabelStatus while removing the Java HTTP request label."
+          }

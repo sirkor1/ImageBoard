@@ -75,7 +75,7 @@ dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console
 
 Без Docker можно выполнить часть проверок командой `dotnet test ImageBoard.slnx --filter "Category!=Docker"`. Она пропускает [сценарии с реальной БД](docs/TESTING.md).
 
-Отдельное задание запускает [быстрые Java-проверки](tests/EndToEnd/README.md) на PR. [Симуляция Gatling](tests/Load/README.md) запускается вручную.
+[Быстрые Java-проверки](tests/EndToEnd/README.md) и [симуляция Gatling](tests/Load/README.md) запускаются вручную.
 
 ## С чего начать разработку
 

@@ -1,10 +1,10 @@
 # 0007. Каркас Java-тестов
 
-[DVP-61](https://sirkor.atlassian.net/browse/DVP-61) · [Решение в Confluence](https://sirkor.atlassian.net/wiki/spaces/DVP/pages/393242/DVP-61+Java-)
+[DVP-61](https://sirkor.atlassian.net/browse/DVP-61) · [Решение в Confluence](https://sirkor.atlassian.net/wiki/spaces/DVP/pages/393242/DVP-61+Java-) · [Ручной режим по DVP-63](https://sirkor.atlassian.net/browse/DVP-63)
 
 ## Результат
 
-Команда тестирования может добавлять сценарии в Maven-проекты ImageBoard и запускать их отдельно от продуктовой сборки. Быстрые HTTP-проверки выполняются на PR, а Gatling запускается вручную.
+Команда тестирования может добавлять сценарии в Maven-проекты ImageBoard и запускать их отдельно от продуктовой сборки. На время активной разработки быстрые HTTP-проверки запускаются вручную, как и Gatling.
 
 ## Границы
 
@@ -18,6 +18,6 @@
 
 ## Приёмка
 
-- `./scripts/test-java.ps1 -Suite Fast` выполняет обе HTTP-проверки. [PR-задание](../../.github/workflows/imageboard-ci.yml) публикует отчёт JUnit.
+- `./scripts/test-java.ps1 -Suite Fast` выполняет обе HTTP-проверки. При ручном запуске [ImageBoard CI](../../.github/workflows/imageboard-ci.yml) задание `Java HTTP checks` публикует отчёт JUnit. На PR задание пропускается.
 - `./scripts/test-java.ps1 -Suite Load` выполняет симуляцию и возвращает ошибку, если число успешных ответов отличается от 20. [Ручное задание](../../.github/workflows/imageboard-load.yml) публикует отчёт Gatling.
 - Оба процесса API останавливаются после прогона. Команды и пути отчётов описаны рядом с исходниками тестов.

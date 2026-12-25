@@ -11,6 +11,7 @@
 xUnit запускает приложение через `WebApplicationFactory<Program>`. Проверки сверяют ответы с [контрактом диагностики](../contracts/openapi/health.yaml).
 
 - [ApiBootstrapTests](../tests/Integration/ApiBootstrapTests.cs) проверяют анонимный ответ `200 Healthy`, независимость живости от проверок зависимостей и ответ `404` для неизвестных путей.
+- [CommunityTests](../tests/Integration/CommunityTests.cs) проверяют [контракт сообществ](../contracts/openapi/communities.yaml), роль создателя, конфликт названий и откат при запрете записи в `communities.memberships`. Для проверки формы и публичной ссылки в широком и мобильном окнах выполни `npm test -- communities.spec.ts` из [frontend/web](../frontend/web/README.md).
 - [PostgresReadinessTests](../tests/Integration/PostgresReadinessTests.cs) проверяют поведение без строки подключения и при обращении к отсутствующей базе. Отдельный сценарий приостанавливает PostgreSQL с открытым соединением и возобновляет его. На одном экземпляре API ожидаются ответы готовности `200 → 503 → 200` и живость `200` во время отказа.
 
 Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost, сетевые порты и приём трассировок панелью проверь отдельно по [инструкции запуска](../README.md).
@@ -31,7 +32,7 @@ Gatling запускается вручную через [workflow](../.github/w
 
 ### Миграции PostgreSQL
 
-[`IdentityMigrationTests`](../tests/Integration/IdentityMigrationTests.cs) проверяет миграции на PostgreSQL 18. Сценарии охватывают одновременный запуск, повторный запуск, сохранение данных после перехода с EF, отказ при расхождении схемы, границы внешних ключей и права локального API. [`AccountRegistrationTests`](../tests/Integration/AccountRegistrationTests.cs) сравнивает отображение EF с каталогом PostgreSQL и проверяет регистрацию после миграций. Для этих тестов нужен Go в `PATH`.
+[`IdentityMigrationTests`](../tests/Integration/IdentityMigrationTests.cs) проверяет миграции на PostgreSQL 18. Сценарии охватывают одновременный запуск, повторный запуск, сохранение данных после перехода с EF, отказ при расхождении схемы, границы внешних ключей и права локального API. [`AccountRegistrationTests`](../tests/Integration/AccountRegistrationTests.cs) сравнивает отображение EF для Identity и Communities с каталогом PostgreSQL и проверяет регистрацию после миграций. Для этих тестов нужен Go в `PATH`.
 
 `./scripts/check-migrations.ps1` проверяет имена и SQL через goose. В CI параметр `-BaseRef` включает проверку порядка новых версий и неизменности опубликованных файлов. Инструкции по запуску и восстановлению описаны в разделе [Миграции PostgreSQL](../database/README.md).
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -17,11 +18,13 @@ public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : 
     private const string Path = "/api/identity/accounts";
     private const string Password = "Sparrows over snow 27";
 
-    [Fact]
-    public async Task GooseSchemaMatchesIdentityEfModel()
+    [Theory]
+    [InlineData(typeof(IdentityModule))]
+    [InlineData(typeof(CommunitiesModule))]
+    public async Task GooseSchemaMatchesModuleEfModel(Type module)
     {
         using var scope = fixture.Services.CreateScope();
-        var contextType = typeof(IdentityModule).Assembly.GetTypes()
+        var contextType = module.Assembly.GetTypes()
             .Single(type => !type.IsAbstract && type.IsSubclassOf(typeof(DbContext)));
         var database = (DbContext)scope.ServiceProvider.GetRequiredService(contextType);
         foreach (var entity in database.Model.GetEntityTypes())

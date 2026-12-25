@@ -1,0 +1,122 @@
+openapi: 3.0.3
+info:
+  title: Сообщества ImageBoard
+  version: 1.0.0
+paths:
+  /api/communities:
+    post:
+      operationId: createCommunity
+      summary: Создать сообщество и назначить владельца из текущей сессии
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunityFields'
+            example:
+              name: Книжный клуб
+              rules: "Обсуждайте книги.\nПредупреждайте о спойлерах."
+      responses:
+        '201':
+          description: Созданы сообщество и членство владельца
+          headers:
+            Location:
+              description: Адрес чтения сообщества
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityId'
+        '400':
+          description: Некорректный JSON или недопустимое поле
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: './identity.yaml#/components/schemas/ProblemDetails'
+                  - type: object
+                    properties:
+                      errors:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items:
+                            type: string
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '409':
+          description: Название занято без учёта регистра и пробелов по краям
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '415':
+          description: Неподдерживаемый тип содержимого
+        '500':
+          description: Ошибка сохранения сообщества или роли владельца
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+  /api/communities/{id}:
+    get:
+      operationId: getCommunity
+      summary: Прочитать название и правила сообщества
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Публичная страница сообщества
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommunityId'
+                  - $ref: '#/components/schemas/CommunityFields'
+              example:
+                id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                name: Книжный клуб
+                rules: "Обсуждайте книги.\nПредупреждайте о спойлерах."
+        '404':
+          description: Сообщество не найдено
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
+  schemas:
+    CommunityId:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          format: uuid
+    CommunityFields:
+      type: object
+      required: [name, rules]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Одна строка без NUL и U+FFFE. Одних пробелов, управляющих и форматирующих символов недостаточно. Лимит в единицах UTF-16 до обрезки пробелов.
+        rules:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Текст без NUL и U+FFFE. Одних пробелов, управляющих и форматирующих символов недостаточно. Лимит в единицах UTF-16 до обрезки пробелов.

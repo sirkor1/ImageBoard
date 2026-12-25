@@ -5,6 +5,8 @@ const user = { userId: "052360a7-2e6a-4a2e-8e17-dacfbce1b594", username: "test_r
 const password = "Sparrows over snow 27";
 
 test("вход, обновление страницы и выход", async ({ page }) => {
+  await page.route(`**/api/users/${user.userId}/profile`, (route) =>
+    route.fulfill({ json: { ...user, displayName: user.username, bio: null } }));
   await page.route(api, async (route) => {
     const request = route.request();
     if (request.method() === "POST") {

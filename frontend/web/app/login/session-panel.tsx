@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { AuthorLink } from "../author-link";
 
 type Session = { userId: string; username: string };
+type Author = { userId: string; displayName: string };
 
 const sessionUrl = "/api/identity/session";
 
 export function SessionPanel() {
   const [session, setSession] = useState<Session | null>();
+  const [author, setAuthor] = useState<Author>();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState(false);
@@ -35,6 +38,29 @@ export function SessionPanel() {
     void readSession();
     return () => request.abort();
   }, [loadAttempt]);
+
+  const userId = session?.userId;
+  useEffect(() => {
+    if (!userId) return;
+    const request = new AbortController();
+    const url = `/api/users/${encodeURIComponent(userId)}/profile`;
+
+    async function readAuthor() {
+      try {
+        const response = await fetch(url, {
+          cache: "no-store",
+          credentials: "omit",
+          signal: request.signal,
+        });
+        if (response.ok) setAuthor(await response.json() as Author);
+      } catch {
+        // Если профиль временно недоступен, ссылка использует имя пользователя.
+      }
+    }
+
+    void readAuthor();
+    return () => request.abort();
+  }, [userId]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,7 +130,8 @@ export function SessionPanel() {
     return (
       <section className="card" aria-labelledby="session-title">
         <h1 id="session-title">Вы вошли</h1>
-        <p>Имя пользователя — <strong>{session.username}</strong>.</p>
+        <p><strong><AuthorLink userId={session.userId}
+          displayName={author?.userId === session.userId ? author.displayName : session.username} /></strong></p>
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" onClick={signOut} disabled={pending}>{pending ? "Выходим…" : "Выйти"}</button>
       </section>

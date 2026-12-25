@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-func provisionLocalApi(ctx context.Context, db *sql.DB, password string) error {
+func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -29,11 +29,20 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password string) error {
 	if _, err := tx.ExecContext(ctx, statement); err != nil {
 		return fmt.Errorf("не удалось настроить локальную роль API")
 	}
-	if _, err := tx.ExecContext(ctx, `
-		GRANT USAGE ON SCHEMA identity TO imageboard_api;
-		GRANT SELECT, INSERT ON identity.accounts TO imageboard_api;
-		GRANT SELECT, INSERT, DELETE ON identity.sessions TO imageboard_api;`); err != nil {
-		return fmt.Errorf("не удалось выдать права локальному API: %w", err)
+	if phase == "all" || phase == "identity" {
+		if _, err := tx.ExecContext(ctx, `
+			GRANT USAGE ON SCHEMA identity TO imageboard_api;
+			GRANT SELECT, INSERT ON identity.accounts TO imageboard_api;
+			GRANT SELECT, INSERT, DELETE ON identity.sessions TO imageboard_api;`); err != nil {
+			return fmt.Errorf("не удалось выдать права локальному API в identity: %w", err)
+		}
+	}
+	if phase == "all" || phase == "users" {
+		if _, err := tx.ExecContext(ctx, `
+			GRANT USAGE ON SCHEMA users TO imageboard_api;
+			GRANT SELECT, INSERT, UPDATE ON users.profiles TO imageboard_api;`); err != nil {
+			return fmt.Errorf("не удалось выдать права локальному API в users: %w", err)
+		}
 	}
 	return tx.Commit()
 }

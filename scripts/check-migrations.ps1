@@ -3,7 +3,7 @@ param([string]$BaseRef)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$histories = @('database/bootstrap', 'src/Modules/Identity/Persistence/Migrations')
+$histories = @('database/bootstrap', 'src/Modules/Identity/Persistence/Migrations', 'src/Modules/Users/Persistence/Migrations')
 $filenamePattern = '^([0-9]{14})_[a-z0-9_]+\.sql$'
 
 foreach ($history in $histories) {

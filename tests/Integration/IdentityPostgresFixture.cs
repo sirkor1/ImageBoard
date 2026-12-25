@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -8,6 +9,7 @@ namespace ImageBoard.IntegrationTests;
 
 public sealed class IdentityPostgresFixture : IAsyncLifetime
 {
+    private const string ApiPassword = "Test database API password";
     private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18")
         .WithDatabase("imageboard")
         .Build();
@@ -21,14 +23,24 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await postgres.StartAsync(timeout.Token);
-        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
+        Assert.True(exitCode == 0, output);
+        var apiConnection = new NpgsqlConnectionStringBuilder(ConnectionString)
+        {
+            Username = "imageboard_api",
+            Password = ApiPassword
+        };
         api = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(Environments.Production);
-            builder.UseSetting("ConnectionStrings:imageboard", ConnectionString);
+            builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
         });
         Client = CreateClient();
     }
+
+    public Task PausePostgresAsync(CancellationToken cancellationToken) => postgres.PauseAsync(cancellationToken);
+
+    public Task ResumePostgresAsync() => postgres.UnpauseAsync();
 
     public HttpClient CreateClient(bool handleCookies = true) => api!.CreateClient(new()
     {

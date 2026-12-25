@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using ImageBoard.Modules.Identity.Contracts;
 using Microsoft.AspNetCore.Authentication;
@@ -22,6 +23,7 @@ public sealed class SessionsController(IAccountSessions sessions, ICurrentUser c
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<SessionResponse>> StartAsync([FromBody] StartSessionRequest request,
         CancellationToken cancellationToken)
@@ -31,8 +33,15 @@ public sealed class SessionsController(IAccountSessions sessions, ICurrentUser c
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Вход временно недоступен.");
         }
 
-        var session = await sessions.StartAsync(request.Username, request.Password, cancellationToken);
-        if (session is null)
+        var result = await sessions.StartAsync(request.Username, request.Password, cancellationToken);
+        if (result.RetryAfter is { } retryAfter)
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+            Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            return Problem(statusCode: StatusCodes.Status429TooManyRequests, title: "Слишком много попыток входа.");
+        }
+
+        if (result.Session is not { } session)
         {
             return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Неверное имя пользователя или пароль.");
         }

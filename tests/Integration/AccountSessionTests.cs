@@ -95,6 +95,58 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.Unauthorized, current.StatusCode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LimitsPasswordChecksAcrossCaseVariants(bool accountExists)
+    {
+        using var browser = fixture.CreateClient();
+        var (otherUserId, otherUsername) = await RegisterAsync(browser);
+        var username = accountExists ? (await RegisterAsync(browser)).Username : $"unknown_{Guid.NewGuid():N}"[..26];
+        const string incorrectPassword = "An incorrect password 27";
+
+        for (var attempt = 0; attempt < 15; attempt++)
+        {
+            using var invalid = await LoginAsync(browser, username, incorrectPassword);
+            Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
+        }
+
+        using var throttled = await LoginAsync(browser, username.ToUpperInvariant());
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+        Assert.False(throttled.Headers.Contains("Set-Cookie"));
+        Assert.NotNull(throttled.Headers.RetryAfter?.Delta);
+        Assert.InRange(throttled.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
+
+        using var otherLogin = await LoginAsync(browser, otherUsername);
+        await AssertUserAsync(otherLogin, otherUserId, otherUsername);
+    }
+
+    [Fact]
+    public async Task ExistingCookieDoesNotMakeLivenessOrUnknownRouteDependOnPostgres()
+    {
+        using var browser = fixture.CreateClient();
+        var (userId, username) = await RegisterAsync(browser);
+        using var login = await LoginAsync(browser, username);
+        await AssertUserAsync(login, userId, username);
+        using var beforeOutage = await browser.GetAsync(SessionPath);
+        await AssertUserAsync(beforeOutage, userId, username);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await fixture.PausePostgresAsync(timeout.Token);
+        try
+        {
+            using var live = await browser.GetAsync("/health/live", timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+            Assert.Equal("Healthy", await live.Content.ReadAsStringAsync(timeout.Token));
+            using var missing = await browser.GetAsync("/missing", timeout.Token);
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        }
+        finally
+        {
+            await fixture.ResumePostgresAsync();
+        }
+    }
+
     private static async Task<(Guid UserId, string Username)> RegisterAsync(HttpClient client)
     {
         var username = $"Reader_{Guid.NewGuid():N}"[..24];

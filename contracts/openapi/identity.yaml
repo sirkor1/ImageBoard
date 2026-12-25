@@ -111,6 +111,18 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '415':
           description: Тело запроса имеет неподдерживаемый тип содержимого
+        '429':
+          description: Превышен лимит проверок пароля для имени пользователя
+          headers:
+            Retry-After:
+              description: Число секунд до следующей попытки
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
         '503':
           description: Подключение модуля к базе данных не настроено
           content:

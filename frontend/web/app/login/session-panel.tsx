@@ -53,6 +53,8 @@ export function SessionPanel() {
         setSession(await response.json() as Session);
       } else if (response.status === 401) {
         setError("Неверное имя пользователя или пароль.");
+      } else if (response.status === 429) {
+        setError("Слишком много попыток входа. Попробуйте чуть позже.");
       } else {
         setError("Вход временно недоступен. Попробуйте ещё раз.");
       }

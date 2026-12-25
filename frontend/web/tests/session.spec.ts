@@ -54,3 +54,17 @@ test("вход, обновление страницы и выход", async ({ p
   await page.reload();
   await expect(page.getByRole("button", { name: "Войти", exact: true })).toBeVisible();
 });
+
+test("форма сообщает об ограничении попыток входа", async ({ page }) => {
+  await page.route(api, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 429, headers: { "Retry-After": "30" } })
+    : route.fulfill({ status: 401 }));
+
+  await page.goto("/login");
+  const login = page.getByRole("region", { name: "Вход" });
+  await login.getByLabel("Имя пользователя").fill(user.username);
+  await login.getByLabel("Пароль", { exact: true }).fill(password);
+  await login.getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(login.getByRole("alert")).toHaveText("Слишком много попыток входа. Попробуйте чуть позже.");
+  await expect(login.getByRole("button", { name: "Войти", exact: true })).toBeEnabled();
+});

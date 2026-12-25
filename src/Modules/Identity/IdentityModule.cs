@@ -23,6 +23,7 @@ public static class IdentityModule
         services.AddSingleton(provider => new UnknownAccount(
             new PasswordHasher<Account>(provider.GetRequiredService<IOptions<PasswordHasherOptions>>())));
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<SignInRateLimiter>();
         services.AddScoped<IAccountSessions, AccountSessions>();
         services.AddScoped<SessionCookieEvents>();
         services.AddScoped(provider => new AccountRegistration(

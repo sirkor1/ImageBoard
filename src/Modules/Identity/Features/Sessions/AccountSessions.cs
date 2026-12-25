@@ -7,36 +7,43 @@ namespace ImageBoard.Modules.Identity.Features.Sessions;
 public interface IAccountSessions
 {
     bool IsConfigured { get; }
-    Task<StartedSession?> StartAsync(string? username, string? password, CancellationToken cancellationToken);
+    Task<StartSessionResult> StartAsync(string? username, string? password, CancellationToken cancellationToken);
     Task<bool> IsActiveAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
     Task EndAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
 }
 
 public sealed record StartedSession(Guid Id, Guid UserId, string Username, DateTimeOffset ExpiresAt);
+public readonly record struct StartSessionResult(StartedSession? Session = null, TimeSpan? RetryAfter = null);
 
 internal sealed class AccountSessions(
     IdentityDbContext database,
     IPasswordHasher<Account> passwordHasher,
     UnknownAccount unknownAccount,
+    SignInRateLimiter signInRateLimiter,
     TimeProvider clock) : IAccountSessions
 {
     public bool IsConfigured => !string.IsNullOrWhiteSpace(database.Database.GetConnectionString());
 
-    public async Task<StartedSession?> StartAsync(string? username, string? password, CancellationToken cancellationToken)
+    public async Task<StartSessionResult> StartAsync(string? username, string? password, CancellationToken cancellationToken)
     {
         if (!AccountCredentials.IsValidUsername(username) || !AccountCredentials.IsValidPassword(password))
         {
-            return null;
+            return default;
         }
 
         var normalizedUsername = username.ToUpperInvariant();
+        if (signInRateLimiter.AcquireOrGetRetryAfter(normalizedUsername) is { } retryAfter)
+        {
+            return new StartSessionResult(RetryAfter: retryAfter);
+        }
+
         var account = await database.Accounts.AsNoTracking().SingleOrDefaultAsync(
             account => account.NormalizedUsername == normalizedUsername, cancellationToken);
         var candidate = account ?? unknownAccount.Value;
         var verified = passwordHasher.VerifyHashedPassword(candidate, candidate.PasswordHash, password);
         if (account is null || verified == PasswordVerificationResult.Failed)
         {
-            return null;
+            return default;
         }
 
         var session = new AccountSession
@@ -47,7 +54,7 @@ internal sealed class AccountSessions(
         };
         database.Sessions.Add(session);
         await database.SaveChangesAsync(cancellationToken);
-        return new StartedSession(session.Id, account.Id, account.Username, session.ExpiresAt);
+        return new StartSessionResult(new StartedSession(session.Id, account.Id, account.Username, session.ExpiresAt));
     }
 
     public Task<bool> IsActiveAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken)

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
-  title: Учётные записи ImageBoard
-  version: 1.0.0
+  title: Учётные записи и сессии ImageBoard
+  version: 1.1.0
 paths:
   /api/identity/accounts:
     post:
@@ -70,8 +70,118 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+  /api/identity/session:
+    post:
+      operationId: startSession
+      summary: Войти в учётную запись
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  description: Имя учётной записи. Регистр букв не влияет на вход.
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+      responses:
+        '200':
+          description: Сессия открыта
+          headers:
+            Set-Cookie:
+              description: Защищённая cookie ImageBoard.Session. HttpOnly, SameSite=Strict, Secure вне локальной разработки.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionUser'
+        '400':
+          description: Некорректное тело запроса
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          description: Тело запроса имеет неподдерживаемый тип содержимого
+        '429':
+          description: Превышен лимит проверок пароля для имени пользователя
+          headers:
+            Retry-After:
+              description: Число секунд до следующей попытки
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: Подключение модуля к базе данных не настроено
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    get:
+      operationId: getCurrentSession
+      summary: Получить текущего пользователя
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Текущий пользователь
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      operationId: endSession
+      summary: Завершить текущую сессию
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Сессия отозвана
+          headers:
+            Set-Cookie:
+              description: Удаляет cookie ImageBoard.Session.
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
+  responses:
+    Unauthorized:
+      description: Учётные данные или сессия отсутствуют либо недействительны
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
   schemas:
+    SessionUser:
+      type: object
+      additionalProperties: false
+      required: [userId, username]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        username:
+          type: string
     ProblemDetails:
       type: object
       properties:

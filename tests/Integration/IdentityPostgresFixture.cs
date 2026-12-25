@@ -1,0 +1,62 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Testcontainers.PostgreSql;
+using Xunit;
+
+namespace ImageBoard.IntegrationTests;
+
+public sealed class IdentityPostgresFixture : IAsyncLifetime
+{
+    private const string ApiPassword = "Test database API password";
+    private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18")
+        .WithDatabase("imageboard")
+        .Build();
+    private WebApplicationFactory<Program>? api;
+
+    public string ConnectionString => postgres.GetConnectionString();
+    public HttpClient Client { get; private set; } = null!;
+    public IServiceProvider Services => api!.Services;
+
+    public async Task InitializeAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await postgres.StartAsync(timeout.Token);
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
+        Assert.True(exitCode == 0, output);
+        var apiConnection = new NpgsqlConnectionStringBuilder(ConnectionString)
+        {
+            Username = "imageboard_api",
+            Password = ApiPassword
+        };
+        api = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Production);
+            builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
+        });
+        Client = CreateClient();
+    }
+
+    public Task PausePostgresAsync(CancellationToken cancellationToken) => postgres.PauseAsync(cancellationToken);
+
+    public Task ResumePostgresAsync() => postgres.UnpauseAsync();
+
+    public HttpClient CreateClient(bool handleCookies = true) => api!.CreateClient(new()
+    {
+        AllowAutoRedirect = false,
+        BaseAddress = new Uri("https://localhost"),
+        HandleCookies = handleCookies
+    });
+
+    public async Task DisposeAsync()
+    {
+        Client?.Dispose();
+        if (api is not null)
+        {
+            await api.DisposeAsync();
+        }
+
+        await postgres.DisposeAsync();
+    }
+}

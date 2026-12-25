@@ -2,7 +2,7 @@
 
 Площадка с сообществами, общей лентой, публикациями, ветками комментариев и голосованием. Вторая цель проекта — на одних и тех же сценариях сравнивать инженерные решения и способы работы с агентами.
 
-**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Первый сценарий MVP — [регистрация учётной записи](docs/specifications/0005-account-registration.md).
+**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). В веб-клиенте доступны [регистрация учётной записи](docs/specifications/0005-account-registration.md) и [вход с завершением сессии](docs/specifications/0006-identity-session.md).
 
 ## Локальный запуск
 
@@ -55,7 +55,7 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 
 ## Регистрация
 
-Запусти AppHost по инструкции выше. В другом терминале запусти [веб-клиент](frontend/web/README.md) и открой `/register`. Возьми HTTP-адрес API из панели Aspire, если он отличается от `http://localhost:5208`.
+Запусти AppHost по инструкции выше. В другом терминале запусти [веб-клиент](frontend/web/README.md) и открой `/register`. Возьми HTTP-адрес API из панели Aspire, если он отличается от `http://localhost:5208`. После регистрации открой `/login`, войди, обнови страницу и нажми «Выйти».
 
 Для отдельного запуска API сначала примени [SQL-миграции](database/README.md), затем задай `ConnectionStrings__imageboard` для роли приложения.
 

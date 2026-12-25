@@ -2,22 +2,17 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ImageBoard.Modules.Identity;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
 [Trait("Category", "Docker")]
-public sealed class AccountRegistrationTests(AccountRegistrationTests.PostgresFixture fixture)
-    : IClassFixture<AccountRegistrationTests.PostgresFixture>
+public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Path = "/api/identity/accounts";
     private const string Password = "Sparrows over snow 27";
@@ -29,7 +24,14 @@ public sealed class AccountRegistrationTests(AccountRegistrationTests.PostgresFi
         var contextType = typeof(IdentityModule).Assembly.GetTypes()
             .Single(type => !type.IsAbstract && type.IsSubclassOf(typeof(DbContext)));
         var database = (DbContext)scope.ServiceProvider.GetRequiredService(contextType);
-        var entity = Assert.Single(database.Model.GetEntityTypes());
+        foreach (var entity in database.Model.GetEntityTypes())
+        {
+            await AssertTableMatchesEfModelAsync(entity);
+        }
+    }
+
+    private async Task AssertTableMatchesEfModelAsync(IEntityType entity)
+    {
         var table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
         var expected = entity.GetProperties().Select(property => (
             Name: property.GetColumnName(table)!, Type: property.GetColumnType(),
@@ -178,41 +180,5 @@ public sealed class AccountRegistrationTests(AccountRegistrationTests.PostgresFi
         }
 
         return Assert.IsType<long>(await command.ExecuteScalarAsync());
-    }
-
-    public sealed class PostgresFixture : IAsyncLifetime
-    {
-        private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18")
-            .WithDatabase("imageboard")
-            .Build();
-        private WebApplicationFactory<Program>? api;
-
-        public string ConnectionString => postgres.GetConnectionString();
-        public HttpClient Client { get; private set; } = null!;
-        public IServiceProvider Services => api!.Services;
-
-        public async Task InitializeAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            await postgres.StartAsync(timeout.Token);
-            await GooseTestDatabase.MigrateAsync(ConnectionString);
-            api = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment(Environments.Production);
-                builder.UseSetting("ConnectionStrings:imageboard", ConnectionString);
-            });
-            Client = api.CreateClient(new() { AllowAutoRedirect = false });
-        }
-
-        public async Task DisposeAsync()
-        {
-            Client?.Dispose();
-            if (api is not null)
-            {
-                await api.DisposeAsync();
-            }
-
-            await postgres.DisposeAsync();
-        }
     }
 }

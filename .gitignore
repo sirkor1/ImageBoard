@@ -1,0 +1,43 @@
+# Локальные настройки и секреты
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+*.pfx
+*.key
+appsettings.Local.json
+
+# Редакторы и ОС
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+
+# .NET и результаты проверок
+bin/
+obj/
+artifacts/
+TestResults/
+*.binlog
+*.trx
+coverage/
+*.log
+
+# Web
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Go
+*.test
+coverage.out
+
+# Локальная инфраструктура
+/.data/
+/.worktrees/
+*.dump

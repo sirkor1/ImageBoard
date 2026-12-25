@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/docs/">
+    <File Path="README.md" />
+    <File Path="AGENTS.md" />
+    <File Path="docs/architecture/ARCHITECTURE.md" />
+    <File Path="docs/domain/DOMAIN.md" />
+    <File Path="docs/ROADMAP.md" />
+    <File Path="docs/CONVENTIONS.md" />
+    <File Path="docs/TESTING.md" />
+    <File Path="docs/adr/README.md" />
+    <File Path="docs/specifications/README.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <File Path="src/AGENTS.md" />
+  </Folder>
+  <Folder Name="/src/BuildingBlocks/" />
+  <Folder Name="/src/Modules/" />
+  <Folder Name="/tests/">
+    <File Path="tests/AGENTS.md" />
+  </Folder>
+</Solution>

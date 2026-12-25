@@ -20,4 +20,4 @@ npx playwright install chromium
 npm test
 ```
 
-Playwright проверяет регистрацию, сессию и профиль в мобильном и широком окнах с подменой ответов API. Интеграционные тесты на PostgreSQL описаны в спецификациях [регистрации](../../docs/specifications/0005-account-registration.md), [сессии](../../docs/specifications/0006-identity-session.md) и [профиля](../../docs/specifications/0007-user-profile.md).
+Playwright проверяет регистрацию, сессию и профиль в мобильном и широком окнах с подменой ответов API. Интеграционные тесты на PostgreSQL описаны в спецификациях [регистрации](../../docs/specifications/0005-account-registration.md), [сессии](../../docs/specifications/0006-identity-session.md) и [профиля](../../docs/specifications/0008-user-profile.md).

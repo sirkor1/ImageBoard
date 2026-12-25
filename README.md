@@ -2,7 +2,7 @@
 
 Площадка с сообществами, общей лентой, публикациями, ветками комментариев и голосованием. Вторая цель проекта — на одних и тех же сценариях сравнивать инженерные решения и способы работы с агентами.
 
-**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). В веб-клиенте доступны [регистрация учётной записи](docs/specifications/0005-account-registration.md), [вход с завершением сессии](docs/specifications/0006-identity-session.md) и [публичный профиль с редактированием](docs/specifications/0007-user-profile.md).
+**Состояние проекта** — этап 2. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). В веб-клиенте доступны [регистрация учётной записи](docs/specifications/0005-account-registration.md), [вход с завершением сессии](docs/specifications/0006-identity-session.md) и [публичный профиль с редактированием](docs/specifications/0008-user-profile.md).
 
 ## Локальный запуск
 
@@ -74,6 +74,8 @@ dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console
 При первом прогоне нужны доступ к NuGet для восстановления пакетов и доступ к Docker Hub для загрузки образов PostgreSQL и Ryuk. Журнал тестов показывает число выполненных сценариев по каждому тестовому проекту.
 
 Без Docker можно выполнить часть проверок командой `dotnet test ImageBoard.slnx --filter "Category!=Docker"`. Она пропускает [сценарии с реальной БД](docs/TESTING.md).
+
+Отдельное задание запускает [быстрые Java-проверки](tests/EndToEnd/README.md) на PR. [Симуляция Gatling](tests/Load/README.md) запускается вручную.
 
 ## С чего начать разработку
 

@@ -1,4 +1,4 @@
-# 0007. Публичный профиль пользователя
+# 0008. Публичный профиль пользователя
 
 [DVP-13](https://sirkor.atlassian.net/browse/DVP-13) · [Решение в Confluence](https://sirkor.atlassian.net/wiki/spaces/DVP/pages/360729/DVP-13) · [Сессия](0006-identity-session.md)
 

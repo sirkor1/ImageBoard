@@ -20,6 +20,7 @@
   <Folder Name="/src/Modules/" />
   <Folder Name="/tests/">
     <File Path="tests/AGENTS.md" />
+    <Project Path="tests/Architecture/ImageBoard.ArchitectureTests.csproj" />
     <Project Path="tests/Integration/ImageBoard.IntegrationTests.csproj" />
   </Folder>
 </Solution>

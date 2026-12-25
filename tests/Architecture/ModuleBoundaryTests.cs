@@ -1,0 +1,119 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Xunit;
+
+namespace ImageBoard.ArchitectureTests;
+
+public sealed class ModuleBoundaryTests
+{
+    private const string PostsSource = """
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Feed")]
+
+        namespace ImageBoard.Modules.Posts.Contracts
+        {
+            public sealed class PostSummary;
+            internal sealed class InternalPostSummary;
+        }
+
+        namespace ImageBoard.Modules.Posts.Features
+        {
+            public sealed class PostQueryHandler;
+        }
+
+        namespace ImageBoard.Modules.Posts.Persistence
+        {
+            public sealed class PostEntity;
+            public sealed class PostsDbContext;
+        }
+        """;
+
+    [Fact]
+    public void ProductModulesRespectDependencyBoundaries()
+    {
+        var listPath = Path.Combine(AppContext.BaseDirectory, "ModuleAssemblies.txt");
+        var assemblies = File.ReadLines(listPath).Select(entry =>
+        {
+            var parts = entry.Split('|', 2);
+            var module = parts[0].Split(['/', '\\'], 2)[0];
+            using var assembly = File.OpenRead(parts[1]);
+            return ModuleAssembly.Read(module, assembly);
+        }).ToArray();
+
+        var violations = ModuleBoundaries.FindViolations(assemblies);
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void PublicContractOfAnotherModuleIsAllowed()
+    {
+        var posts = Compile("Posts", PostsSource);
+        var feed = Compile("Feed", ConsumerOf("Posts.Contracts.PostSummary"), posts);
+
+        var violations = ModuleBoundaries.FindViolations([Read("Posts", posts), Read("Feed", feed)]);
+
+        Assert.Empty(violations);
+    }
+
+    [Theory]
+    [InlineData("Posts.Features.PostQueryHandler")]
+    [InlineData("Posts.Persistence.PostEntity")]
+    [InlineData("Posts.Persistence.PostsDbContext")]
+    [InlineData("Posts.Contracts.InternalPostSummary")]
+    public void CrossModuleUseOfNonContractTypeIsRejected(string targetType)
+    {
+        var posts = Compile("Posts", PostsSource);
+        var feed = Compile("Feed", ConsumerOf(targetType), posts);
+
+        var violations = ModuleBoundaries.FindViolations([Read("Posts", posts), Read("Feed", feed)]);
+
+        Assert.Equal($"Feed (Feed) depends on Posts (Posts) through ImageBoard.Modules.{targetType}, " +
+            "which is outside the module's public contracts.", Assert.Single(violations));
+    }
+
+    [Fact]
+    public void CycleAcrossPublicContractsIsRejected()
+    {
+        var postsContracts = Compile("Posts.Contracts", """
+            namespace ImageBoard.Modules.Posts.Contracts;
+            public sealed class PostSummary;
+            """);
+        var feedContracts = Compile("Feed.Contracts", """
+            namespace ImageBoard.Modules.Feed.Contracts;
+            public sealed class FeedSummary;
+            """);
+        var feed = Compile("Feed", ConsumerOf("Posts.Contracts.PostSummary"), postsContracts);
+        var posts = Compile("Posts", ConsumerOf("Feed.Contracts.FeedSummary"), feedContracts);
+
+        var violations = ModuleBoundaries.FindViolations([
+            Read("Posts", postsContracts), Read("Feed", feedContracts), Read("Feed", feed), Read("Posts", posts)]);
+
+        Assert.Equal("Module dependency cycle: Feed -> Posts -> Feed.", Assert.Single(violations));
+    }
+
+    private static string ConsumerOf(string type) => $$"""
+        public sealed class Consumer
+        {
+            internal ImageBoard.Modules.{{type}}? Read() => null;
+        }
+        """;
+
+    private static byte[] Compile(string assembly, string source, params byte[][] references)
+    {
+        var metadata = references.Select(reference => MetadataReference.CreateFromImage(reference))
+            .Prepend(MetadataReference.CreateFromFile(typeof(object).Assembly.Location));
+        var compilation = CSharpCompilation.Create(assembly, [CSharpSyntaxTree.ParseText(source)], metadata,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return output.ToArray();
+    }
+
+    private static ModuleAssembly Read(string module, byte[] bytes)
+    {
+        using var assembly = new MemoryStream(bytes, writable: false);
+        return ModuleAssembly.Read(module, assembly);
+    }
+}

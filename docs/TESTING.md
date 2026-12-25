@@ -15,6 +15,12 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost, сетевые порты и приём трассировок панелью проверь отдельно по [инструкции запуска](../README.md).
 
+### Java-проверки
+
+Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. Этот же прогон выполняется на PR. Примеры HTTP-тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).
+
+Gatling запускается вручную через [workflow](../.github/workflows/imageboard-load.yml) или командой `./scripts/test-java.ps1 -Suite Load`. Параметры запуска на изолированном стенде и путь к отчёту описаны в [Load](../tests/Load/README.md).
+
 ### Границы модулей .NET
 
 Запусти `dotnet test tests/Architecture/ImageBoard.ArchitectureTests.csproj` для отдельного прогона без Docker. Проект входит в `ImageBoard.slnx` и при сборке находит проекты в `src/Modules/<Name>/`. Все сборки из одного каталога модуля входят в один узел графа зависимостей.
@@ -38,7 +44,7 @@ xUnit запускает приложение через `WebApplicationFactory<
 | API и миграции | Реальный HTTP, авторизация, ошибки, миграция и транзакция на PostgreSQL через Testcontainers | [Integration](../tests/Integration/) |
 | Событие между .NET и Go | Чтение общего примера обеими сторонами, неизвестное дополнительное поле, дубликат, восстановление после сбоя | [Integration](../tests/Integration/) и тесты потребителя |
 | Интерфейс | Критический путь пользователя и отказ в доступе | [EndToEnd](../tests/EndToEnd/) |
-| Производительность | Воспроизводимая нагрузка k6 и сравнение с исходной версией | [Load](../tests/Load/) |
+| Производительность | Воспроизводимая нагрузка Gatling и сравнение с исходной версией | [Load](../tests/Load/) |
 
 ## Сценарии с высоким риском
 

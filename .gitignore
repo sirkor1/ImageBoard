@@ -24,6 +24,10 @@ TestResults/
 coverage/
 *.log
 
+# Java
+/tests/EndToEnd/target/
+/tests/Load/target/
+
 # Web
 node_modules/
 .next/

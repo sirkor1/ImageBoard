@@ -1,15 +1,19 @@
 name: ImageBoard Java HTTP label
 
 on:
-  pull_request_target:
-    types: [labeled]
+  workflow_run:
+    workflows: [ImageBoard Java HTTP]
+    types: [completed]
 
 permissions: {}
 
 jobs:
   clear-java-request:
     name: Clear Java HTTP request label
-    if: github.event.label.name == 'run-java-http-checks'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -18,19 +22,33 @@ jobs:
       - name: Remove the request label
         shell: pwsh
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           REQUEST_LABEL_TOKEN: ${{ github.token }}
         run: |
-          $removeLabel = @{
-              Uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/labels/run-java-http-checks"
-              Method = 'Delete'
+          $workflowRun = (Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json).workflow_run
+          $repositoryApi = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
+          $requestLabel = 'run-java-http-checks'
+          $githubApi = @{
               Authentication = 'Bearer'
               Token = ConvertTo-SecureString $env:REQUEST_LABEL_TOKEN -AsPlainText -Force
-              SkipHttpErrorCheck = $true
-              StatusCodeVariable = 'removeLabelStatus'
               TimeoutSec = 20
           }
-          Invoke-RestMethod @removeLabel | Out-Null
+
+          $pullRequestNumbers = @($workflowRun.pull_requests | ForEach-Object number | Where-Object { $_ -gt 0 })
+          if ($pullRequestNumbers.Count -ne 1) {
+              $pullRequests = Invoke-RestMethod @githubApi -Uri "$repositoryApi/commits/$($workflowRun.head_sha)/pulls?per_page=100"
+              $pullRequestNumbers = @($pullRequests | Where-Object {
+                  $_.state -eq 'open' -and $_.head.sha -eq $workflowRun.head_sha -and
+                  $_.head.repo.id -eq $workflowRun.head_repository.id -and $_.head.ref -eq $workflowRun.head_branch -and
+                  $_.labels.name -contains $requestLabel
+              } | ForEach-Object number)
+          }
+          if ($pullRequestNumbers.Count -ne 1) {
+              Write-Warning "Could not identify a single pull request for Java HTTP run $($workflowRun.id)."
+              return
+          }
+
+          $labelUri = "$repositoryApi/issues/$($pullRequestNumbers[0])/labels/$requestLabel"
+          Invoke-RestMethod @githubApi -Method Delete -Uri $labelUri -SkipHttpErrorCheck -StatusCodeVariable removeLabelStatus | Out-Null
           if ($removeLabelStatus -notin 200, 404) {
               throw "GitHub returned HTTP $removeLabelStatus while removing the Java HTTP request label."
           }

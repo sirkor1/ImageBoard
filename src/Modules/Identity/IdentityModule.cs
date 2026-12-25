@@ -12,9 +12,7 @@ public static class IdentityModule
 {
     public static void AddIdentityModule(this IServiceCollection services, string? connectionString)
     {
-        services.AddDbContext<IdentityDbContext>(options => options.UseNpgsql(
-            connectionString,
-            postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", IdentityDbContext.Schema)));
+        services.AddDbContext<IdentityDbContext>(options => options.UseNpgsql(connectionString));
         services.Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000);
         services.AddScoped<IPasswordHasher<Account>, PasswordHasher<Account>>();
         services.AddScoped(provider => new AccountRegistration(
@@ -33,11 +31,4 @@ public static class IdentityModule
                 ? new BadRequestResult()
                 : defaultResponse(context);
         });
-
-    public static async Task MigrateIdentityAsync(this IServiceProvider services, CancellationToken cancellationToken)
-    {
-        await using var scope = services.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-        await database.Database.MigrateAsync(cancellationToken);
-    }
 }

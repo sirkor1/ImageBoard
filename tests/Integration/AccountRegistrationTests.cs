@@ -1,9 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageBoard.Modules.Identity;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -17,6 +21,54 @@ public sealed class AccountRegistrationTests(AccountRegistrationTests.PostgresFi
 {
     private const string Path = "/api/identity/accounts";
     private const string Password = "Sparrows over snow 27";
+
+    [Fact]
+    public async Task GooseSchemaMatchesIdentityEfModel()
+    {
+        using var scope = fixture.Services.CreateScope();
+        var contextType = typeof(IdentityModule).Assembly.GetTypes()
+            .Single(type => !type.IsAbstract && type.IsSubclassOf(typeof(DbContext)));
+        var database = (DbContext)scope.ServiceProvider.GetRequiredService(contextType);
+        var entity = Assert.Single(database.Model.GetEntityTypes());
+        var table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
+        var expected = entity.GetProperties().Select(property => (
+            Name: property.GetColumnName(table)!, Type: property.GetColumnType(),
+            Nullable: property.IsNullable, Generated: property.ValueGenerated != ValueGenerated.Never));
+
+        await using var connection = await OpenDatabaseAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
+                a.attidentity <> '' OR a.attgenerated <> '' OR a.atthasdef
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class t ON t.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            WHERE s.nspname = @schema AND t.relname = @table AND a.attnum > 0 AND NOT a.attisdropped
+            """, connection);
+        command.Parameters.AddWithValue("schema", table.Schema!);
+        command.Parameters.AddWithValue("table", table.Name);
+        var actual = new List<(string Name, string Type, bool Nullable, bool Generated)>();
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                actual.Add((reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3)));
+            }
+        }
+
+        Assert.Equal(expected.OrderBy(column => column.Name), actual.OrderBy(column => column.Name));
+
+        command.CommandText = """
+            SELECT array_agg(a.attname::text ORDER BY k.ordinality)
+            FROM pg_catalog.pg_constraint c
+            JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+            JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ordinality)
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+            WHERE s.nspname = @schema AND t.relname = @table AND c.contype = 'p'
+            """;
+        Assert.Equal(entity.FindPrimaryKey()!.Properties.Select(property => property.GetColumnName(table)),
+            Assert.IsType<string[]>(await command.ExecuteScalarAsync()));
+    }
 
     [Fact]
     public async Task ValidRequestCreatesAccountAndReturnsOnlyPersistedId()
@@ -137,16 +189,17 @@ public sealed class AccountRegistrationTests(AccountRegistrationTests.PostgresFi
 
         public string ConnectionString => postgres.GetConnectionString();
         public HttpClient Client { get; private set; } = null!;
+        public IServiceProvider Services => api!.Services;
 
         public async Task InitializeAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             await postgres.StartAsync(timeout.Token);
+            await GooseTestDatabase.MigrateAsync(ConnectionString);
             api = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment(Environments.Production);
                 builder.UseSetting("ConnectionStrings:imageboard", ConnectionString);
-                builder.UseSetting("Identity:MigrateOnStartup", "true");
             });
             Client = api.CreateClient(new() { AllowAutoRedirect = false });
         }

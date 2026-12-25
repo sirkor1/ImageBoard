@@ -28,11 +28,6 @@ else
 }
 
 var app = builder.Build();
-if (app.Configuration.GetValue<bool>("Identity:MigrateOnStartup"))
-{
-    await app.Services.MigrateIdentityAsync(app.Lifetime.ApplicationStopping);
-}
-
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapDefaultEndpoints();

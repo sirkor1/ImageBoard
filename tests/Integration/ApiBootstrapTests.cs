@@ -52,6 +52,7 @@ public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
     [Theory]
     [InlineData("/missing")]
     [InlineData("/health/live/unknown")]
+    [InlineData("/health/ready/unknown")]
     public async Task UnknownPathReturnsNotFound(string path)
     {
         using var client = factory.CreateClient(new() { AllowAutoRedirect = false });

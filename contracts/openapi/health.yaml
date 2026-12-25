@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: Диагностика ImageBoard API
+  version: 1.0.0
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      summary: Проверить живость процесса без обращения к зависимостям
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+  /health/ready:
+    get:
+      operationId: getReadiness
+      summary: Проверить готовность API к работе с PostgreSQL
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+        '503':
+          description: PostgreSQL недоступен или подключение не настроено
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum: [Unhealthy]
+components:
+  responses:
+    Healthy:
+      description: Проверка прошла успешно
+      content:
+        text/plain:
+          schema:
+            type: string
+            enum: [Healthy]

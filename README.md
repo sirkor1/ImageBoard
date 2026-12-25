@@ -2,40 +2,66 @@
 
 Площадка с сообществами, общей лентой, публикациями, ветками комментариев и голосованием. Вторая цель проекта — на одних и тех же сценариях сравнивать инженерные решения и способы работы с агентами.
 
-**Состояние проекта** — этап 1. Реализована [SPEC-0001](docs/specifications/0001-api-bootstrap.md). Aspire запускает ASP.NET Core API с проверкой живости и экспортом телеметрии. База данных, контейнеры и веб-клиент пока не нужны.
+**Состояние проекта** — этап 1. Aspire запускает [ASP.NET Core API с телеметрией](docs/specifications/0001-api-bootstrap.md) и [PostgreSQL с проверкой готовности API](docs/specifications/0002-postgresql-readiness.md). Продуктовых таблиц и веб-клиента пока нет.
 
 ## Локальный запуск
 
-Нужны .NET SDK 10 с `dnx`, доступ к NuGet для первой сборки и запуска, а также доверенный сертификат разработки HTTPS для панели Aspire. AppHost запускает закреплённую версию CLI через [DnxPinned](https://aspire.dev/get-started/aspire-sdk/). Устанавливать Aspire глобально не требуется.
+Нужны .NET SDK 10 с `dnx`, Docker с Linux-контейнерами и доверенный сертификат разработки HTTPS для панели Aspire. Для первого запуска нужен доступ к NuGet и Docker Hub. AppHost запускает закреплённую версию CLI через [DnxPinned](https://aspire.dev/get-started/aspire-sdk/). Устанавливать Aspire и PostgreSQL отдельно не требуется.
 
 Выполни команды из корня репозитория. Если проверка сертификата не пройдёт, настрой сертификат разработки командой `dotnet dev-certs https --trust` и повтори проверку.
 
 ```powershell
+docker version
 dotnet dev-certs https --check --trust
 dotnet build ImageBoard.slnx
 dotnet run --project src/AppHost
 ```
 
-Открой ссылку входа в панель из вывода AppHost. Она содержит токен текущего сеанса, не публикуй её. В разделе **Resources / Ресурсы** дождись состояния `Running` и `Healthy` у ресурса `api`. Скопируй его HTTP-адрес. Профили запуска задают порты [API](src/Api/Properties/launchSettings.json) и [панели, приёмника телеметрии и службы ресурсов](src/AppHost/Properties/launchSettings.json).
+AppHost запускает контейнер `postgres:18`, создаёт базу `imageboard` и передаёт API строку подключения через `ConnectionStrings__imageboard`. API стартует после готовности базы. Данные контейнера рассчитаны на один сеанс.
+
+Открой ссылку входа в панель из вывода AppHost. Она содержит токен текущего сеанса, не публикуй её. В разделе **Resources / Ресурсы** дождись состояния `Running` и `Healthy` у `postgres`, `imageboard` и `api`. Скопируй HTTP-адрес API. Профили запуска задают порты [API](src/Api/Properties/launchSettings.json) и [панели, приёмника телеметрии и службы ресурсов](src/AppHost/Properties/launchSettings.json).
 
 В другом терминале PowerShell 7 проверь API. Если адрес в панели отличается, подставь его в первую строку.
 
 ```powershell
 $api = 'http://localhost:5208'
 Invoke-WebRequest "$api/health/live" | Select-Object StatusCode, Content
+Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 Invoke-WebRequest "$api/missing" -SkipHttpErrorCheck | Select-Object StatusCode
 ```
 
-Ожидаются `200 Healthy` и `404`. В разделе **Traces / Трассировки** выбери запрос `GET` ресурса `api` и проверь атрибут `url.path` со значением `/missing`. Проверки живости исключены из трассировки. Для остановки API и панели нажми **Ctrl+C** в терминале AppHost.
+Ожидаются два ответа `200 Healthy` и один `404`. В разделе **Traces / Трассировки** выбери запрос `GET` ресурса `api` и проверь атрибут `url.path` со значением `/missing`. Проверки живости и готовности исключены из трассировки.
+
+### Отказ и восстановление PostgreSQL
+
+Сверь имя контейнера с ресурсом `postgres` текущего сеанса в панели Aspire. Приостанови только этот контейнер. Во время паузы ожидаются `503 Unhealthy` для готовности и `200 Healthy` для живости. После снятия паузы готовность возвращается к `200 Healthy` без перезапуска API.
+
+```powershell
+docker ps --filter ancestor=postgres:18 --format '{{.ID}} {{.Names}}'
+$postgres = Read-Host 'ID контейнера PostgreSQL текущего сеанса'
+docker pause $postgres
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось приостановить контейнер' }
+try {
+    Invoke-WebRequest "$api/health/ready" -SkipHttpErrorCheck | Select-Object StatusCode, Content
+    Invoke-WebRequest "$api/health/live" | Select-Object StatusCode, Content
+} finally {
+    docker unpause $postgres
+}
+Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
+```
+
+Для остановки API, PostgreSQL и панели нажми **Ctrl+C** в терминале AppHost. При отдельном запуске `dotnet run --project src/Api` без строки подключения живость доступна, а готовность возвращает `503 Unhealthy`.
 
 ## Проверки
 
-Тесты запускают API в памяти. Отдельно поднимать AppHost для них не нужно. Проверка ссылок требует PowerShell 7.
+Тесты запускают API в памяти и поднимают собственные контейнеры PostgreSQL через Testcontainers. AppHost для них не нужен. Проверка ссылок требует PowerShell 7.
 
 ```powershell
 dotnet test ImageBoard.slnx
 ./scripts/check-docs.ps1
 ```
+
+Без Docker можно выполнить часть проверок командой `dotnet test ImageBoard.slnx --filter "Category!=Docker"`. Она пропускает [сценарии с реальной БД](docs/TESTING.md).
 
 ## С чего начать разработку
 

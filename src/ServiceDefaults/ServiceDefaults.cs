@@ -12,6 +12,7 @@ namespace ImageBoard.ServiceDefaults;
 public static class ServiceDefaults
 {
     private const string LivenessPath = "/health/live";
+    private const string ReadinessPath = "/health/ready";
 
     public static void AddServiceDefaults(this IHostApplicationBuilder builder)
     {
@@ -21,7 +22,8 @@ public static class ServiceDefaults
         var telemetry = builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation())
             .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation(options =>
-                options.Filter = context => context.Request.Path != LivenessPath));
+                options.Filter = context => context.Request.Path != LivenessPath
+                    && context.Request.Path != ReadinessPath));
 
         if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
         {
@@ -36,5 +38,7 @@ public static class ServiceDefaults
             // Живость процесса не зависит от проверок готовности внешних систем.
             Predicate = _ => false
         }).AllowAnonymous();
+
+        app.MapHealthChecks(ReadinessPath).AllowAnonymous();
     }
 }

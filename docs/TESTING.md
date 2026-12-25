@@ -6,9 +6,14 @@
 
 Из корня в PowerShell 7 выполни `./scripts/check-docs.ps1`. Скрипт проверяет относительные ссылки Markdown на файлы и каталоги. Внешние адреса и существование заголовков внутри файлов не проверяются. При изменении схем просмотри Mermaid в поддерживающем его редакторе.
 
-С .NET SDK 10 запусти `dotnet build ImageBoard.slnx` и `dotnet test ImageBoard.slnx`. Для отдельного прогона HTTP-тестов используй `dotnet test tests/Integration/ImageBoard.IntegrationTests.csproj`.
+С .NET SDK 10 и запущенным Docker в режиме Linux-контейнеров выполни `dotnet build ImageBoard.slnx` и `dotnet test ImageBoard.slnx`. Для отдельного прогона HTTP-тестов используй `dotnet test tests/Integration/ImageBoard.IntegrationTests.csproj`. При первом запуске Testcontainers загрузит недостающие образы PostgreSQL и Ryuk.
 
-[ApiBootstrapTests](../tests/Integration/ApiBootstrapTests.cs) проверяют анонимный ответ `200 Healthy`, независимость живости от добавленной проверки недоступной зависимости и ответ `404` для двух неизвестных путей. xUnit запускает приложение через `WebApplicationFactory<Program>`. Сетевые порты, запуск AppHost и приём трассировок панелью проверяются отдельно по [инструкции запуска](../README.md).
+xUnit запускает приложение через `WebApplicationFactory<Program>`. Проверки сверяют ответы с [контрактом диагностики](../contracts/openapi/health.yaml).
+
+- [ApiBootstrapTests](../tests/Integration/ApiBootstrapTests.cs) проверяют анонимный ответ `200 Healthy`, независимость живости от проверок зависимостей и ответ `404` для неизвестных путей.
+- [PostgresReadinessTests](../tests/Integration/PostgresReadinessTests.cs) проверяют поведение без строки подключения и при обращении к отсутствующей базе. Отдельный сценарий приостанавливает PostgreSQL с открытым соединением и возобновляет его. На одном экземпляре API ожидаются ответы готовности `200 → 503 → 200` и живость `200` во время отказа.
+
+Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost, сетевые порты и приём трассировок панелью проверь отдельно по [инструкции запуска](../README.md).
 
 ### Границы модулей .NET
 

@@ -1,0 +1,7 @@
+@api = http://localhost:5208
+
+### Живость процесса
+GET {{api}}/health/live
+
+### Готовность API. При отказе PostgreSQL ожидается 503 Unhealthy.
+GET {{api}}/health/ready

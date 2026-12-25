@@ -9,7 +9,10 @@ const config: NextConfig = {
     return [{ source: "/", destination: "/register", permanent: false }];
   },
   async rewrites() {
-    return [{ source: "/api/identity/accounts", destination: `${apiOrigin}/api/identity/accounts` }];
+    return [
+      { source: "/api/identity/accounts", destination: `${apiOrigin}/api/identity/accounts` },
+      { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
+    ];
   },
 };
 

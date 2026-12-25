@@ -46,6 +46,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
+        Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }
 
     [Fact]
@@ -99,7 +100,6 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, """
-            CREATE TABLE identity.sessions (account_id uuid REFERENCES identity.accounts (id));
             CREATE SCHEMA posts;
             """);
         await GooseTestDatabase.MigrateAsync(ConnectionString);
@@ -130,7 +130,11 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await connection.OpenAsync();
         await ExecuteAsync(connection, """
             INSERT INTO identity.accounts VALUES ('d06910f7-6306-4f4e-b9a2-7f9b887b3fa5', 'reader', 'READER', 'test_hash');
+            INSERT INTO identity.sessions VALUES ('1d2f9841-1959-4431-9942-1c2566926e91', 'd06910f7-6306-4f4e-b9a2-7f9b887b3fa5', now());
             """);
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
+        await ExecuteAsync(connection, "DELETE FROM identity.sessions");
+        Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
         var ddl = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "CREATE TABLE identity.unexpected (id int)"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, ddl.SqlState);
         var history = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM identity.goose_db_version"));

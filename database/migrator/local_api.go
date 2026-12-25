@@ -31,7 +31,8 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password string) error {
 	}
 	if _, err := tx.ExecContext(ctx, `
 		GRANT USAGE ON SCHEMA identity TO imageboard_api;
-		GRANT SELECT, INSERT ON identity.accounts TO imageboard_api;`); err != nil {
+		GRANT SELECT, INSERT ON identity.accounts TO imageboard_api;
+		GRANT SELECT, INSERT, DELETE ON identity.sessions TO imageboard_api;`); err != nil {
 		return fmt.Errorf("не удалось выдать права локальному API: %w", err)
 	}
 	return tx.Commit()

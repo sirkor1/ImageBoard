@@ -3,10 +3,12 @@ package imageboard.tests.e2e;
 import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static io.restassured.RestAssured.given;
 import static io.restassured.config.HttpClientConfig.httpClientConfig;
 import static io.restassured.config.RestAssuredConfig.config;
-import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ApiHealthTest {
     private static final String BASE_URL = System.getenv()
@@ -14,12 +16,14 @@ class ApiHealthTest {
 
     @Test
     void livenessRespondsWithHealthy() {
-        request()
+        var body = request()
             .when().get("/health/live")
             .then().log().ifValidationFails()
             .statusCode(200)
             .contentType("text/plain")
-            .body(equalTo("Healthy"));
+            .extract().asString();
+
+        assertEquals("Healthy", body);
     }
 
     @Test
@@ -34,7 +38,7 @@ class ApiHealthTest {
         return given()
             .baseUri(BASE_URL)
             .config(config().httpClient(httpClientConfig()
-                .setParam("http.connection.timeout", 5_000)
-                .setParam("http.socket.timeout", 5_000)));
+                .connectTimeout(Duration.ofSeconds(5))
+                .readTimeout(Duration.ofSeconds(5))));
     }
 }

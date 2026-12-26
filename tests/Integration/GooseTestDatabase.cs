@@ -13,8 +13,7 @@ internal static class GooseTestDatabase
         Assert.True(exitCode == 0, output);
     }
 
-    public static async Task<(int ExitCode, string Output)> RunAsync(
-        string connectionString, string? localApiPassword = null, string phase = "all", string? sqlRoot = null)
+    internal static string FindRepositoryRoot()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName, "ImageBoard.slnx")))
@@ -22,17 +21,24 @@ internal static class GooseTestDatabase
             root = root.Parent ?? throw new DirectoryNotFoundException("Не найден корень ImageBoard.");
         }
 
+        return root.FullName;
+    }
+
+    public static async Task<(int ExitCode, string Output)> RunAsync(
+        string connectionString, string? localApiPassword = null, string phase = "all", string? sqlRoot = null)
+    {
+        var root = FindRepositoryRoot();
         var connection = new NpgsqlConnectionStringBuilder(connectionString);
         var command = new ProcessStartInfo("go")
         {
-            WorkingDirectory = Path.Combine(root.FullName, "database", "migrator"),
+            WorkingDirectory = Path.Combine(root, "database", "migrator"),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false
         };
-        foreach (var argument in new[] { "run", ".", "-phase", phase, "-root", sqlRoot ?? root.FullName })
+        foreach (var argument in new[] { "run", ".", "-phase", phase, "-root", sqlRoot ?? root })
         {
             command.ArgumentList.Add(argument);
         }

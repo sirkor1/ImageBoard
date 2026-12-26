@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Сообщества ImageBoard
-  version: 1.0.0
+  version: 1.1.0
 paths:
   /api/communities:
     post:
@@ -87,18 +87,107 @@ paths:
                 name: Книжный клуб
                 rules: "Обсуждайте книги.\nПредупреждайте о спойлерах."
         '404':
-          description: Сообщество не найдено
+          $ref: '#/components/responses/CommunityNotFound'
+  /api/communities/{id}/membership:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getMyCommunityMembership
+      summary: Прочитать свою роль и право публикации
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Персональные данные текущей сессии без кеширования
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+              example:
+                role: member
+                canPublish: true
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CommunityNotFound'
+        '500':
+          $ref: '#/components/responses/MembershipFailure'
+    put:
+      operationId: joinCommunity
+      summary: Вступить в сообщество от имени текущего пользователя
+      description: Тело не требуется. Повтор сохраняет прежнюю роль, включая владельца.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Пользователь состоит в сообществе
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CommunityNotFound'
+        '500':
+          $ref: '#/components/responses/MembershipFailure'
+    delete:
+      operationId: leaveCommunity
+      summary: Выйти из сообщества от имени текущего пользователя
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Членство отсутствует, в том числе при повторном выходе
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CommunityNotFound'
+        '409':
+          description: Владелец не может выйти из сообщества
           content:
             application/problem+json:
               schema:
                 $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: '#/components/responses/MembershipFailure'
 components:
+  responses:
+    MembershipFailure:
+      description: Не удалось прочитать или изменить членство
+      content:
+        application/problem+json:
+          schema:
+            $ref: './identity.yaml#/components/schemas/ProblemDetails'
+    CommunityNotFound:
+      description: Сообщество не найдено
+      content:
+        application/problem+json:
+          schema:
+            $ref: './identity.yaml#/components/schemas/ProblemDetails'
   securitySchemes:
     sessionCookie:
       type: apiKey
       in: cookie
       name: ImageBoard.Session
   schemas:
+    Membership:
+      type: object
+      required: [role, canPublish]
+      properties:
+        role:
+          type: string
+          enum: [none, member, owner]
+          description: none означает отсутствие членства
+        canPublish:
+          type: boolean
+          description: Публикация разрешена участнику и владельцу этого сообщества
     CommunityId:
       type: object
       required: [id]

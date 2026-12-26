@@ -10,7 +10,7 @@ namespace ImageBoard.IntegrationTests;
 
 [Collection("Telemetry")]
 [Trait("Category", "Docker")]
-public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+public sealed partial class CommunityTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Path = "/api/communities";
 

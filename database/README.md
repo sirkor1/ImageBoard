@@ -16,7 +16,7 @@
 2. Выдай мигратору Identity `USAGE` и `CREATE` в схеме `identity`. Для существующих объектов передай этой роли владение таблицей Identity после сверки структуры на копии. Выполни `imageboard-migrator -root <каталог-поставки> -phase identity` с её подключением.
 3. Выдай мигратору Users `USAGE` и `CREATE` в схеме `users`. Выполни `imageboard-migrator -root <каталог-поставки> -phase users` с её подключением.
 4. Выдай мигратору Communities `USAGE` и `CREATE` в схеме `communities`. Выполни `imageboard-migrator -root <каталог-поставки> -phase communities` с её подключением.
-5. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users` и `communities`. Для `identity.accounts`, `communities.communities` и `communities.memberships` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Запусти API с `ConnectionStrings__imageboard` для этой роли.
+5. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users` и `communities`. Для `identity.accounts`, `communities.communities` и `communities.memberships` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Для [выхода из сообщества](../docs/specifications/0011-community-membership.md) выдай `SELECT, DELETE` на представление `communities.removable_memberships`. Прямое удаление из `communities.memberships` должно оставаться запрещённым. Запусти API с `ConnectionStrings__imageboard` для этой роли.
 
 Продолжай выкладку после кода `0` всех фаз. Мигратор отклоняет внешние ключи между схемами модулей. Связь между членством и сообществом находится внутри схемы `communities`. Для отката приложения к версии без сообществ оставь обе таблицы и историю в базе.
 

@@ -5,6 +5,10 @@ const id = "44bd7c17-028e-430f-ad03-3741750bafbf";
 const path = `/communities/${id}`;
 const fields = { name: "Книжный клуб", rules: "Обсуждайте книги.\nПредупреждайте о спойлерах." };
 
+test.beforeEach(async ({ page }) => {
+  await page.route(`${api}/${id}/membership`, (route) => route.fulfill({ status: 401 }));
+});
+
 async function fillForm(page: Page) {
   await page.getByLabel("Название").fill(fields.name);
   await page.getByLabel("Правила сообщества").fill(fields.rules);

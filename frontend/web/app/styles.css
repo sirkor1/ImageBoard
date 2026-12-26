@@ -73,6 +73,21 @@ textarea { resize: vertical; }
 .community-rules { margin: 0; line-height: 1.6; white-space: pre-wrap; }
 .community > .error { margin-bottom: 1rem; }
 .community h1:last-child { margin-bottom: 0; }
+.membership {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #dce1ea;
+}
+.membership p { margin: 0; }
+.membership strong + p { margin-top: 0.25rem; }
+.membership a { color: #2048a8; font-weight: 650; }
+.membership .leave { background: white; border-color: #b7c3d9; color: #2048a8; }
+.membership .leave:hover { background: #edf2ff; }
 
 .profile h1 { margin-bottom: 0.35rem; }
 .profile { overflow-wrap: anywhere; }

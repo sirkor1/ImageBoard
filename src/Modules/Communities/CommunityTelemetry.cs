@@ -2,10 +2,10 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Communities;
 
-internal enum CommunityOperation { Create, Get }
+internal enum CommunityOperation { Create, Get, GetMembership, Join, Leave, CanPublish }
 internal enum CommunityEvent { MembershipPrepared }
-internal enum CommunityRejection { NameTaken, NotFound }
-internal enum CommunityLogEvent { Created = 1001, NameTaken = 1002 }
+internal enum CommunityRejection { NameTaken, NotFound, NotMember, OwnerCannotLeave }
+internal enum CommunityLogEvent { Created = 1001, NameTaken = 1002, Joined = 1003, Left = 1004, LeaveRejected = 1005 }
 
 internal static partial class CommunityTelemetry
 {
@@ -13,6 +13,10 @@ internal static partial class CommunityTelemetry
     {
         CommunityOperation.Create => "communities.create",
         CommunityOperation.Get => "communities.get",
+        CommunityOperation.GetMembership => "communities.membership.get",
+        CommunityOperation.Join => "communities.join",
+        CommunityOperation.Leave => "communities.leave",
+        CommunityOperation.CanPublish => "communities.can_publish",
         _ => "communities.unknown"
     };
 
@@ -26,6 +30,8 @@ internal static partial class CommunityTelemetry
     {
         CommunityRejection.NameTaken => "name_taken",
         CommunityRejection.NotFound => "not_found",
+        CommunityRejection.NotMember => "not_member",
+        CommunityRejection.OwnerCannotLeave => "owner_cannot_leave",
         _ => "unknown"
     };
 
@@ -36,4 +42,16 @@ internal static partial class CommunityTelemetry
     [LoggerMessage(EventId = (int)CommunityLogEvent.NameTaken, EventName = "CommunityNameTaken",
         Level = LogLevel.Information, Message = "Создание сообщества отклонено. Причина {Reason}")]
     internal static partial void CommunityNameTaken(this ILogger logger, string reason);
+
+    [LoggerMessage(EventId = (int)CommunityLogEvent.Joined, EventName = "CommunityJoined",
+        Level = LogLevel.Information, Message = "Пользователь вступил в сообщество")]
+    internal static partial void CommunityJoined(this ILogger logger);
+
+    [LoggerMessage(EventId = (int)CommunityLogEvent.Left, EventName = "CommunityLeft",
+        Level = LogLevel.Information, Message = "Пользователь вышел из сообщества")]
+    internal static partial void CommunityLeft(this ILogger logger);
+
+    [LoggerMessage(EventId = (int)CommunityLogEvent.LeaveRejected, EventName = "CommunityLeaveRejected",
+        Level = LogLevel.Information, Message = "Выход из сообщества отклонён. Причина {Reason}")]
+    internal static partial void CommunityLeaveRejected(this ILogger logger, string reason);
 }

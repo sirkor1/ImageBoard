@@ -51,6 +51,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261225214700 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM communities.goose_db_version WHERE version_id = 20261225214700 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM communities.goose_db_version WHERE version_id = 20261226001400 AND is_applied"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }
@@ -147,6 +149,44 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MembershipUpgradePreservesExistingOwnerAndAllowsNewMember()
+    {
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-communities-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Communities", "Persistence", "Migrations");
+            const string initial = "20261225214700_create_communities.sql";
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, initial),
+                Path.Combine(previous.FullName, path, initial));
+            var (initialCode, output) = await GooseTestDatabase.RunAsync(ConnectionString,
+                phase: "communities", sqlRoot: previous.FullName);
+            Assert.True(initialCode == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            INSERT INTO communities.communities VALUES (gen_random_uuid(), 'Клуб', 'КЛУБ', 'Правила');
+            INSERT INTO communities.memberships SELECT id, gen_random_uuid(), 'owner' FROM communities.communities;
+            """);
+        const string query = "SELECT community_id || ':' || user_id FROM communities.memberships WHERE role = 'owner'";
+        var original = await ScalarAsync<string>(connection, query);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        await ExecuteAsync(connection, """
+            INSERT INTO communities.memberships SELECT id, gen_random_uuid(), 'member' FROM communities.communities;
+            """);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal(original, await ScalarAsync<string>(connection, query));
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM communities.removable_memberships"));
+    }
+
+    [Fact]
     public async Task LocalApiRoleCanRegisterWithoutSchemaOrMigrationHistoryWriteAccess()
     {
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
@@ -176,6 +216,16 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, usersHistory.SqlState);
         var memberships = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM communities.memberships"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, memberships.SqlState);
+        await ExecuteAsync(connection, """
+            INSERT INTO communities.communities VALUES (gen_random_uuid(), 'Клуб', 'КЛУБ', 'Правила');
+            INSERT INTO communities.memberships SELECT id, gen_random_uuid(), 'owner' FROM communities.communities;
+            INSERT INTO communities.memberships SELECT id, gen_random_uuid(), 'member' FROM communities.communities;
+            DELETE FROM communities.removable_memberships;
+            """);
+        Assert.Equal("owner", await ScalarAsync<string>(connection, "SELECT string_agg(role, ',') FROM communities.memberships"));
+        var invalidRole = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection,
+            "INSERT INTO communities.memberships SELECT id, gen_random_uuid(), 'admin' FROM communities.communities"));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, invalidRole.SqlState);
         var communitiesHistory = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM communities.goose_db_version"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, communitiesHistory.SqlState);
     }

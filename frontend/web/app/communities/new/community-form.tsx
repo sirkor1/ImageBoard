@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { createdCommunityId, validFields } from "../community";
+import { createdId } from "../../api-values";
+import { validFields } from "../community";
 
 export function CommunityForm() {
   const router = useRouter();
@@ -33,7 +34,7 @@ export function CommunityForm() {
       });
       switch (response.status) {
         case 201: {
-          const id = await createdCommunityId(response);
+          const id = await createdId(response, "communities");
           if (id) {
             router.replace(`/communities/${id}`);
             return;

@@ -117,6 +117,9 @@ export function MembershipPanel({ id }: { id: string }) {
           {state.role === "member" && (
             <button type="button" className="leave" disabled={clickLocked} onClick={() => change("DELETE")}>Выйти из сообщества</button>
           )}
+          {state.canPublish && (
+            <p className="write-post"><Link href={`/posts/new?communityId=${id}`}>Написать пост</Link></p>
+          )}
         </>
       )}
     </section>

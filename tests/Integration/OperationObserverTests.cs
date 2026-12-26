@@ -4,6 +4,7 @@ using System.Diagnostics.Metrics;
 using System.Reflection;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
+using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
 using ImageBoard.Observability;
 using Microsoft.Extensions.DependencyInjection;
@@ -190,7 +191,7 @@ public sealed class OperationObserverTests
     [Fact]
     public void EveryDeclaredTelemetryValueHasAStableExternalName()
     {
-        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule) };
+        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule), typeof(PostsModule) };
         var names = modules.SelectMany(module => module.Assembly.GetTypes())
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
@@ -210,6 +211,12 @@ public sealed class OperationObserverTests
             ["ProfileRejection.NotFound"] = "not_found",
             ["CommunityOperation.Create"] = "communities.create",
             ["CommunityOperation.Get"] = "communities.get",
+            ["CommunityOperation.GetSummary"] = "communities.summary",
+            ["CommunityOperation.ListPublishable"] = "communities.publishable",
+            ["PostOperation.Create"] = "posts.create",
+            ["PostOperation.Get"] = "posts.get",
+            ["PostRejection.PublishingDenied"] = "publishing_denied",
+            ["PostRejection.NotFound"] = "not_found",
             ["CommunityOperation.GetMembership"] = "communities.membership.get",
             ["CommunityOperation.Join"] = "communities.join",
             ["CommunityOperation.Leave"] = "communities.leave",

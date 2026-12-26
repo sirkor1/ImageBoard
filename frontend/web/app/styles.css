@@ -40,13 +40,13 @@ form { display: grid; gap: 1.25rem; }
 .field { display: grid; gap: 0.4rem; }
 label { font-weight: 650; }
 
-input, textarea, button {
+input, textarea, select, button {
   min-height: 2.8rem;
   border-radius: 0.5rem;
   font: inherit;
 }
 
-input, textarea {
+input, textarea, select {
   width: 100%;
   padding: 0.6rem 0.8rem;
   border: 1px solid #8793a7;
@@ -55,6 +55,22 @@ input, textarea {
 }
 
 textarea { resize: vertical; }
+.post { width: min(100%, 42rem); min-width: 0; overflow-wrap: anywhere; }
+.post :is(form, .field, select) { min-width: 0; }
+.post a { color: #2048a8; font-weight: 650; }
+.post .field-footer, .post-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+}
+.post-meta { border-bottom: 1px solid #dce1ea; padding-bottom: 1rem; }
+.post-meta h1 { margin: 0; font-size: 1.25rem; }
+.post-meta time { font-size: 0.875rem; color: #47556d; }
+.post-text { margin: 1.5rem 0 0; line-height: 1.65; white-space: pre-wrap; }
+.post > .error { margin-bottom: 1rem; }
+.post > :last-child { margin-bottom: 0; }
 .community-header {
   display: flex;
   align-items: center;
@@ -84,6 +100,7 @@ textarea { resize: vertical; }
   border-top: 1px solid #dce1ea;
 }
 .membership p { margin: 0; }
+.membership .write-post { flex-basis: 100%; }
 .membership strong + p { margin-top: 0.25rem; }
 .membership a { color: #2048a8; font-weight: 650; }
 .membership .leave { background: white; border-color: #b7c3d9; color: #2048a8; }

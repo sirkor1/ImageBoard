@@ -19,6 +19,7 @@ public static class CommunitiesModule
             provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<CommunityService>>()));
         services.AddScoped(provider => new MembershipService(provider.GetRequiredService<CommunitiesDbContext>(),
             provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<MembershipService>>()));
+        services.AddScoped<IPublicCommunities>(provider => provider.GetRequiredService<CommunityService>());
         services.AddScoped<ICommunityPermissions>(provider => provider.GetRequiredService<MembershipService>());
     }
 }

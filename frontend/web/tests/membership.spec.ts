@@ -75,6 +75,7 @@ test("быстрый ответ между кликами не отменяет 
     await page.mouse.up({ clickCount: 2 });
     await page.clock.fastForward(500);
     await expect(opposite).toBeEnabled();
+    await expect(page).toHaveURL(path);
   }
   expect(writes).toEqual(["PUT", "DELETE"]);
   await expect(page.getByText("Публикация недоступна.")).toBeVisible();

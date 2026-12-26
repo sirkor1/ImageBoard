@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { PersonalPosts } from "../../posts/personal-posts";
+import { AuthorPosts } from "../../posts/author-posts";
 
 type PublicProfile = { userId: string; username: string; displayName: string; bio: string | null };
 type ProfileState = { status: "loading" | "missing" | "failed" } | { status: "ready"; profile: PublicProfile };
@@ -74,8 +74,8 @@ export function ProfilePanel({ userId }: { userId: string }) {
       <h1 id="profile-title">{profile.displayName}</h1>
       <p className="hint">@{profile.username}</p>
       {profile.bio && <p className="profile-bio">{profile.bio}</p>}
-      {viewerId === profile.userId && <p><Link href="/posts/new?personal=1">Написать пост в профиле</Link></p>}
-      <PersonalPosts key={profile.userId} authorId={profile.userId} />
+      {viewerId === profile.userId && <p><Link href="/posts/new">Написать пост</Link></p>}
+      <AuthorPosts key={profile.userId} authorId={profile.userId} />
       {viewerId === profile.userId && (
         <ProfileEditor profile={profile} profileUrl={profileUrl} onSaved={(saved) => {
           setState({ status: "ready", profile: saved });

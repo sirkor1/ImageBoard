@@ -11,11 +11,11 @@ type Choices = CommunitySummary[] | "loading" | "guest" | "failed";
 type ErrorCode = "invalid" | "session" | "denied" | "failed" | "missingId";
 const limit = 10_000;
 
-export function PostForm({ initialId, personal }: { initialId: string; personal: boolean }) {
+export function PostForm({ initialId }: { initialId: string }) {
   const router = useRouter();
   const [choices, setChoices] = useState<Choices>("loading");
   const [attempt, setAttempt] = useState(0);
-  const [destination, setDestination] = useState(personal ? "personal" : isUuid(initialId) ? initialId : "");
+  const [destination, setDestination] = useState(isUuid(initialId) ? initialId : "");
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ErrorCode>();
@@ -52,10 +52,10 @@ export function PostForm({ initialId, personal }: { initialId: string; personal:
   }, [locked, refresh]);
 
   const selected = Array.isArray(choices) && choices.some(choice => choice.id === destination);
-  const inProfile = destination === "personal";
+  const withoutCommunity = destination === "none";
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || (!inProfile && !selected) || error === "denied" || error === "session") return;
+    if (locked || (!withoutCommunity && !selected) || error === "denied" || error === "session") return;
     if (!hasContent(text) || text.length > limit) return setError("invalid");
     setPending(true);
     setError(undefined);
@@ -63,7 +63,7 @@ export function PostForm({ initialId, personal }: { initialId: string; personal:
       const response = await fetch("/api/posts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ communityId: inProfile ? null : destination, text }),
+        body: JSON.stringify({ communityId: withoutCommunity ? null : destination, text }),
       });
       switch (response.status) {
         case 201: {
@@ -77,7 +77,7 @@ export function PostForm({ initialId, personal }: { initialId: string; personal:
         }
         case 400: setError("invalid"); break;
         case 401: setError("session"); break;
-        case 403: setError(inProfile ? "failed" : "denied"); break;
+        case 403: setError(withoutCommunity ? "failed" : "denied"); break;
         default: setError("failed");
       }
     } catch {
@@ -93,10 +93,10 @@ export function PostForm({ initialId, personal }: { initialId: string; personal:
     <form method="post" onSubmit={publish} aria-busy={pending}>
       <div className="field">
         <label htmlFor="destination">Где опубликовать</label>
-        <select id="destination" required disabled={locked} value={selected || inProfile ? destination : ""}
+        <select id="destination" required disabled={locked} value={selected || withoutCommunity ? destination : ""}
           onChange={event => { setDestination(event.target.value); setError(undefined); }}>
           <option value="" disabled>Выберите место публикации</option>
-          <option value="personal">Мой профиль · без сообщества</option>
+          <option value="none">Без сообщества</option>
           {Array.isArray(choices) && choices.length > 0 && (
             <optgroup label="Сообщества">
               {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
@@ -106,13 +106,13 @@ export function PostForm({ initialId, personal }: { initialId: string; personal:
         {selected && <Link className="hint" href={`/communities/${destination}`} target="_blank">Правила сообщества ↗</Link>}
         {choices === "failed" ? (
           <>
-            <p role="alert" className="error">Не удалось загрузить сообщества. Можно опубликовать в своём профиле.</p>
+            <p role="alert" className="error">Не удалось загрузить сообщества. Можно опубликовать без сообщества.</p>
             <button type="button" disabled={locked} onClick={refresh}>Попробовать ещё раз</button>
           </>
-        ) : !selected && !inProfile && destination ? (
+        ) : !selected && !withoutCommunity && destination ? (
           <p className="hint">Публикация в выбранном сообществе недоступна. Выберите другое место.</p>
         ) : null}
-        {inProfile && <p className="hint">Пост будет виден в вашем публичном профиле.</p>}
+        {(selected || withoutCommunity) && <p className="hint">Пост появится в вашем публичном профиле.</p>}
       </div>
       <div className="field">
         <label htmlFor="text">Текст поста</label>

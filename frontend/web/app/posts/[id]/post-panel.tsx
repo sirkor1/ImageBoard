@@ -44,7 +44,7 @@ export function PostPanel({ id }: { id: string }) {
       <header className="post-meta">
         <h1>{result.community
           ? <Link href={`/communities/${result.community.id}`}>{result.community.name}</Link>
-          : "Пост в профиле"}</h1>
+          : "Пост без сообщества"}</h1>
         <time dateTime={result.publishedAt}>
           {new Date(result.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
         </time>

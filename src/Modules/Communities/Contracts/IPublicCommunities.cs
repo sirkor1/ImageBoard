@@ -4,6 +4,10 @@ namespace ImageBoard.Modules.Communities.Contracts;
 public interface IPublicCommunities
 {
     Task<CommunitySummary?> GetSummaryAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Возвращает только существующие публичные сообщества из переданного набора.</summary>
+    Task<IReadOnlyDictionary<Guid, CommunitySummary>> GetSummariesAsync(
+        Guid[] ids, CancellationToken cancellationToken);
 }
 
 /// <summary>Идентификатор и название сообщества.</summary>

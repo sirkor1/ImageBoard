@@ -18,8 +18,8 @@ internal sealed class PostsDbContext(DbContextOptions<PostsDbContext> options) :
         post.Property(row => row.PublishedAt).HasColumnName("published_at");
         post.Property(row => row.IsHidden).HasColumnName("is_hidden");
         post.HasIndex(row => new { row.AuthorId, row.PublishedAt, row.Id })
-            .IsDescending(false, true, true).HasFilter("community_id IS NULL AND NOT is_hidden")
-            .HasDatabaseName("ix_posts_personal");
+            .IsDescending(false, true, true).HasFilter("NOT is_hidden")
+            .HasDatabaseName("ix_posts_author");
     }
 }
 

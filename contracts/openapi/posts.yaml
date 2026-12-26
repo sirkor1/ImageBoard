@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 2.0.0
+  version: 3.0.0
 paths:
   /api/posts:
     post:
@@ -22,14 +22,14 @@ paths:
                   type: string
                   format: uuid
                   nullable: true
-                  description: UUID сообщества, отличный от нулевого, или явный null для публикации в своём профиле
+                  description: UUID сообщества, отличный от нулевого, или явный null для публикации без сообщества
                 text:
                   type: string
                   minLength: 1
                   maxLength: 10000
                   description: Обычный текст без NUL и U+FFFE. Одних пробелов, управляющих и форматирующих символов недостаточно. Лимит в единицах UTF-16 до обрезки пробелов по краям.
             examples:
-              personal:
+              withoutCommunity:
                 value:
                   communityId: null
                   text: Делюсь планами на январь.
@@ -70,10 +70,15 @@ paths:
           description: Неподдерживаемый тип содержимого
         '500':
           $ref: '#/components/responses/PostFailure'
-  /api/posts/personal/{authorId}:
+  /api/posts/author/{authorId}:
     get:
-      operationId: listPersonalPosts
-      summary: Получить последние публичные посты профиля без сообщества
+      operationId: listAuthorPosts
+      summary: Получить доступные читателю посты автора в сообществах и вне их
+      description: >
+        Первая страница запрашивается без параметров продолжения. Если hasMore равно true,
+        передайте исходные publishedAt и id последнего элемента вместе, сохранив дробную часть секунды.
+        Граница исключается. Каждая страница заново проверяет видимость.
+        Скрытые посты и посты с недоступным сообществом исключаются. Игнор тегов не применяется.
       parameters:
         - name: authorId
           in: path
@@ -81,9 +86,19 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: beforePublishedAt
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: beforeId
+          in: query
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: От новых к старым, при одинаковом времени по убыванию UUID. Пустой список, если публикаций нет.
+          description: От новых к старым, при одинаковом времени по убыванию UUID. Если публикаций нет, items пуст и hasMore равен false.
           headers:
             Cache-Control:
               schema:
@@ -92,25 +107,48 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                maxItems: 10
-                items:
-                  type: object
-                  required: [id, preview, publishedAt]
-                  properties:
-                    id:
-                      type: string
-                      format: uuid
-                    preview:
-                      type: string
-                      maxLength: 160
-                    publishedAt:
-                      type: string
-                      format: date-time
+                type: object
+                required: [items, hasMore]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [id, preview, publishedAt, community]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        preview:
+                          type: string
+                          maxLength: 160
+                        publishedAt:
+                          type: string
+                          format: date-time
+                        community:
+                          $ref: '#/components/schemas/PostCommunity'
+                  hasMore:
+                    type: boolean
               example:
-                - id: 33fd404d-094d-4432-987c-334963775d27
-                  preview: Делюсь планами на январь.
-                  publishedAt: '2026-12-26T08:00:00Z'
+                items:
+                  - id: 33fd404d-094d-4432-987c-334963775d27
+                    preview: Делюсь планами на январь.
+                    publishedAt: '2026-12-26T08:00:00Z'
+                    community: null
+                  - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                    preview: Что читаем в январе?
+                    publishedAt: '2026-12-26T07:35:00Z'
+                    community:
+                      id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                      name: Книжный клуб
+                hasMore: false
+        '400':
+          description: Некорректная или неполная пара параметров продолжения
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '404':
           description: Автор не найден
           content:
@@ -132,7 +170,7 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Публичный пост с актуальными данными автора. У поста в профиле community равно null.
+          description: Публичный пост с актуальными данными автора. У поста без сообщества community равно null.
           headers:
             Cache-Control:
               schema:
@@ -181,6 +219,18 @@ components:
         id:
           type: string
           format: uuid
+    PostCommunity:
+      type: object
+      nullable: true
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
     Post:
       allOf:
         - $ref: '#/components/schemas/PostId'
@@ -204,14 +254,4 @@ components:
                 displayName:
                   type: string
             community:
-              type: object
-              nullable: true
-              required: [id, name]
-              properties:
-                id:
-                  type: string
-                  format: uuid
-                name:
-                  type: string
-                  minLength: 1
-                  maxLength: 100
+              $ref: '#/components/schemas/PostCommunity'

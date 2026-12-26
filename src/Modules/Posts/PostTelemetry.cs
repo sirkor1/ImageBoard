@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts;
 
-internal enum PostOperation { Create, Get, ListPersonal }
+internal enum PostOperation { Create, Get, ListAuthor }
 internal enum PostRejection { PublishingDenied, NotFound }
 internal enum PostLogEvent { Published = 5001, PublishingDenied = 5002 }
 
@@ -12,7 +12,7 @@ internal static partial class PostTelemetry
     {
         PostOperation.Create => "posts.create",
         PostOperation.Get => "posts.get",
-        PostOperation.ListPersonal => "posts.personal",
+        PostOperation.ListAuthor => "posts.author",
         _ => "posts.unknown"
     };
 

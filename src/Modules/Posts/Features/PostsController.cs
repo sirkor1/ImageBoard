@@ -19,7 +19,7 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
 {
     [HttpPost(Name = "CreatePost")]
     [Authorize]
-    [EndpointSummary("Опубликовать текст в своём профиле или сообществе")]
+    [EndpointSummary("Опубликовать текст в сообществе или без него")]
     [Consumes("application/json", "application/*+json")]
     [ProducesResponseType<CreatePostResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -40,15 +40,25 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
             : Problem(statusCode: StatusCodes.Status403Forbidden, title: "Публикация в этом сообществе недоступна.");
     }
 
-    [HttpGet("personal/{authorId:guid}", Name = "ListPersonalPosts")]
+    [HttpGet("author/{authorId:guid}", Name = "ListAuthorPosts")]
     [AllowAnonymous]
-    [EndpointSummary("Последние публичные посты автора без сообщества")]
-    [ProducesResponseType<PersonalPostResponse[]>(StatusCodes.Status200OK)]
+    [EndpointSummary("Доступные читателю посты автора в сообществах и вне их")]
+    [ProducesResponseType<AuthorPostsPage>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PersonalPostResponse[]>> ListPersonalAsync(
-        Guid authorId, CancellationToken cancellationToken)
+    public async Task<ActionResult<AuthorPostsPage>> ListAuthorAsync(
+        Guid authorId, [FromQuery] DateTimeOffset? beforePublishedAt, [FromQuery] Guid? beforeId,
+        CancellationToken cancellationToken)
     {
-        var result = await posts.ListPersonalAsync(authorId, cancellationToken);
+        if (beforePublishedAt.HasValue != beforeId.HasValue || beforeId == Guid.Empty)
+        {
+            ModelState.AddModelError(nameof(beforeId), "Для продолжения укажите время и ID последнего поста.");
+            return ValidationProblem(ModelState);
+        }
+
+        PostCursor? before = beforePublishedAt is { } time && beforeId is { } id
+            ? new(time.ToUniversalTime(), id) : null;
+        var result = await posts.ListAuthorAsync(authorId, before, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }
 
@@ -64,7 +74,7 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
     }
 }
 
-/// <summary>Текст и место публикации. Явный null означает профиль пользователя текущей сессии.</summary>
+/// <summary>Текст и место публикации. Явный null означает публикацию без сообщества.</summary>
 public sealed record CreatePostRequest(
     [property: JsonRequired] Guid? CommunityId,
     [Required, StringLength(Post.TextMaxLength)] string Text) : IValidatableObject
@@ -94,5 +104,8 @@ public sealed record PostAuthor(Guid UserId, string DisplayName);
 public sealed record PostResponse(
     Guid Id, string Text, DateTimeOffset PublishedAt, PostAuthor Author, CommunitySummary? Community);
 
-/// <summary>Ссылка и начало текста личной публикации в публичном профиле.</summary>
-public sealed record PersonalPostResponse(Guid Id, string Preview, DateTimeOffset PublishedAt);
+/// <summary>Начало публикации и ссылки на пост и его сообщество в профиле автора.</summary>
+public sealed record AuthorPost(Guid Id, string Preview, DateTimeOffset PublishedAt, CommunitySummary? Community);
+
+/// <summary>Порция доступных постов одного автора, начиная с самых новых.</summary>
+public sealed record AuthorPostsPage(IReadOnlyList<AuthorPost> Items, bool HasMore);

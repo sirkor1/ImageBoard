@@ -25,9 +25,10 @@
 | `communities.can_publish` | `not_found`, `not_member` | — |
 | `communities.publishable` | — | — |
 | `communities.summary` | `not_found` | — |
+| `communities.summaries` | — | — |
 | `posts.create` | `publishing_denied` | 5001 PostPublished, 5002 PostPublishingDenied |
 | `posts.get` | `not_found` | — |
-| `posts.personal` | `not_found` | — |
+| `posts.author` | `not_found` | — |
 
 Для [членства](0011-community-membership.md) события 1003 и 1004 фиксируют фактическое изменение. Повтор без изменения даёт только успешное измерение и трассировку. Событие 1005 фиксирует отказ владельцу.
 

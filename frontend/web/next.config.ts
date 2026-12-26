@@ -14,7 +14,7 @@ const config: NextConfig = {
       { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },
       { source: "/api/posts", destination: `${apiOrigin}/api/posts` },
-      { source: "/api/posts/personal/:authorId", destination: `${apiOrigin}/api/posts/personal/:authorId` },
+      { source: "/api/posts/author/:authorId", destination: `${apiOrigin}/api/posts/author/:authorId` },
       { source: "/api/posts/:id", destination: `${apiOrigin}/api/posts/:id` },
       { source: "/api/communities", destination: `${apiOrigin}/api/communities` },
       { source: "/api/communities/:id", destination: `${apiOrigin}/api/communities/:id` },

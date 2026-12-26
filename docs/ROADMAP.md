@@ -24,7 +24,7 @@
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
-2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md), [текстовая публикация в профиле или сообществе и чтение поста по ссылке](specifications/0013-text-posts.md).
+2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md), [публикация в сообществе или без него, все доступные посты автора в профиле и чтение по ссылке](specifications/0013-text-posts.md).
 3. Feed и веб-клиент — «Свежее» с курсором, затем «Горячее» с зафиксированной формулой рейтинга после появления голосов.
 4. Comments и Voting — порционная загрузка веток, ответ, установка, изменение и отмена голоса.
 5. Moderation — жалоба, решение, скрытие контента, проверка прав и журнал действий.

@@ -109,13 +109,15 @@ textarea { resize: vertical; }
 .profile h1 { margin-bottom: 0.35rem; }
 .profile { overflow-wrap: anywhere; }
 .profile-bio { white-space: pre-wrap; }
-.personal-posts { border-top: 1px solid #dce1ea; margin-top: 1.25rem; }
-.personal-posts h2 { font-size: 1.125rem; }
-.personal-posts ol { list-style: none; padding: 0; margin-bottom: 0; }
-.personal-posts li + li { margin-top: 1rem; }
-.personal-posts a { color: #2048a8; line-height: 1.5; }
-.personal-posts time { display: block; margin-top: 0.25rem; }
-.personal-posts button { margin-top: 0.5rem; }
+.author-posts { border-top: 1px solid #dce1ea; margin-top: 1.25rem; }
+.author-posts h2 { font-size: 1.125rem; }
+.author-posts ol { list-style: none; padding: 0; margin-bottom: 0; }
+.author-posts li + li { margin-top: 1rem; }
+.author-posts a { color: #2048a8; line-height: 1.5; }
+.author-posts li > a { font-weight: 600; }
+.author-posts .hint { margin-top: 0.25rem; }
+.author-posts .error { margin-top: 1rem; }
+.author-posts button { margin-top: 1rem; }
 .profile-editor {
   border-top: 1px solid #dce1ea;
   padding-top: 1.25rem;

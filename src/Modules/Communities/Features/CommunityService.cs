@@ -56,6 +56,17 @@ public sealed class CommunityService : IPublicCommunities
         return id;
     }
 
+    public async Task<IReadOnlyDictionary<Guid, CommunitySummary>> GetSummariesAsync(
+        Guid[] ids, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.GetSummaries.TelemetryName());
+        var summaries = await database.Communities.Where(row => ids.Contains(row.Id))
+            .Select(row => new CommunitySummary(row.Id, row.Name))
+            .ToDictionaryAsync(row => row.Id, cancellationToken);
+        operation.Success();
+        return summaries;
+    }
+
     public async Task<CommunitySummary?> GetSummaryAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommunityOperation.GetSummary.TelemetryName());

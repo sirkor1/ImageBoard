@@ -7,11 +7,13 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts.Features;
 
+public sealed record PostCursor(DateTimeOffset PublishedAt, Guid Id);
+
 public interface IPostService
 {
     Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken);
     Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken);
-    Task<PersonalPostResponse[]?> ListPersonalAsync(Guid authorId, CancellationToken cancellationToken);
+    Task<AuthorPostsPage?> ListAuthorAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken);
 }
 
 internal sealed class PostService(
@@ -69,22 +71,64 @@ internal sealed class PostService(
         return new(post.Id, post.Text, post.PublishedAt, new(author.UserId, author.DisplayName), community);
     }
 
-    public async Task<PersonalPostResponse[]?> ListPersonalAsync(Guid authorId, CancellationToken cancellationToken)
+    public async Task<AuthorPostsPage?> ListAuthorAsync(
+        Guid authorId, PostCursor? before, CancellationToken cancellationToken)
     {
-        using var operation = observer.Start(PostOperation.ListPersonal.TelemetryName());
+        using var operation = observer.Start(PostOperation.ListAuthor.TelemetryName());
         if (await profiles.GetAsync(authorId, cancellationToken) is null)
         {
             operation.Rejected(PostRejection.NotFound.TelemetryName());
             return null;
         }
 
-        var posts = await VisiblePosts.Where(row => row.AuthorId == authorId && row.CommunityId == null)
-            .OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
-            .Take(10)
-            .Select(row => new PersonalPostResponse(row.Id, row.Text.Substring(0, 160), row.PublishedAt))
-            .ToArrayAsync(cancellationToken);
+        var page = await ReadPageAsync(authorId, before, cancellationToken);
         operation.Success();
-        return posts;
+        return page;
+    }
+
+    private async Task<AuthorPostsPage> ReadPageAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken)
+    {
+        const int pageSize = 10;
+        var items = new List<AuthorPost>(pageSize);
+        while (true)
+        {
+            var query = VisiblePosts.Where(row => row.AuthorId == authorId);
+            if (before is not null)
+            {
+                query = query.Where(row => EF.Functions.LessThan(
+                    ValueTuple.Create(row.PublishedAt, row.Id), ValueTuple.Create(before.PublishedAt, before.Id)));
+            }
+
+            var rows = await query.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
+                .Take(pageSize + 1)
+                .Select(row => new { row.Id, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
+                .ToArrayAsync(cancellationToken);
+            var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
+            var summaries = ids.Length == 0 ? null : await communities.GetSummariesAsync(ids, cancellationToken);
+            foreach (var row in rows)
+            {
+                CommunitySummary? community = null;
+                if (row.CommunityId is { } id && (summaries is null || !summaries.TryGetValue(id, out community)))
+                {
+                    continue;
+                }
+
+                if (items.Count == pageSize)
+                {
+                    return new(items, HasMore: true);
+                }
+
+                items.Add(new(row.Id, row.Preview, row.PublishedAt, community));
+            }
+
+            if (rows.Length <= pageSize)
+            {
+                return new(items, HasMore: false);
+            }
+
+            // Пропуски из-за недоступных сообществ не должны обрывать страницу.
+            before = new(rows[^1].PublishedAt, rows[^1].Id);
+        }
     }
 
     // В MVP скрытый пост недоступен всем, включая автора.

@@ -20,6 +20,7 @@ flowchart LR
     Modules --> DB[(PostgreSQL)]
     Core -.-> OT[OpenTelemetry]
     Aspire[AppHost] -.-> API
+    Aspire -.-> Web
     Aspire -.-> DB
 ```
 

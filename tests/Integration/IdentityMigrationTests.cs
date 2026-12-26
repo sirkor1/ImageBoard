@@ -57,6 +57,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261226073500 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226073500 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226075400 AND is_applied"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }
@@ -186,6 +188,41 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         Assert.Equal(original, await ScalarAsync<string>(connection, query));
         Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM communities.removable_memberships"));
+    }
+
+    [Fact]
+    public async Task PersonalPostsUpgradePreservesCommunityLinkAndAllowsNull()
+    {
+        await using var connection = await OpenAsync();
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-posts-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Posts", "Persistence", "Migrations");
+            const string initial = "20261226073500_create_posts.sql";
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, initial),
+                Path.Combine(previous.FullName, path, initial));
+            var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "posts", sqlRoot: previous.FullName);
+            Assert.True(exitCode == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+
+        await ExecuteAsync(connection, """
+            INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Старый', now(), false);
+            """);
+        const string query = "SELECT community_id FROM posts.posts WHERE text = 'Старый'";
+        var original = await ScalarAsync<Guid>(connection, query);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal(original, await ScalarAsync<Guid>(connection, query));
+        await ExecuteAsync(connection, """
+            INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'Личный', now(), false);
+            """);
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM posts.posts WHERE community_id IS NULL"));
     }
 
     [Fact]

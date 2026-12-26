@@ -17,6 +17,9 @@ internal sealed class PostsDbContext(DbContextOptions<PostsDbContext> options) :
         post.Property(row => row.Text).HasColumnName("text").HasMaxLength(Post.TextMaxLength);
         post.Property(row => row.PublishedAt).HasColumnName("published_at");
         post.Property(row => row.IsHidden).HasColumnName("is_hidden");
+        post.HasIndex(row => new { row.AuthorId, row.PublishedAt, row.Id })
+            .IsDescending(false, true, true).HasFilter("community_id IS NULL AND NOT is_hidden")
+            .HasDatabaseName("ix_posts_personal");
     }
 }
 
@@ -26,7 +29,7 @@ internal sealed class Post
 
     public required Guid Id { get; init; }
     public required Guid AuthorId { get; init; }
-    public required Guid CommunityId { get; init; }
+    public required Guid? CommunityId { get; init; }
     public required string Text { get; init; }
     public required DateTimeOffset PublishedAt { get; init; }
     public bool IsHidden { get; init; }

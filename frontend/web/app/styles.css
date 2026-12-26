@@ -109,6 +109,13 @@ textarea { resize: vertical; }
 .profile h1 { margin-bottom: 0.35rem; }
 .profile { overflow-wrap: anywhere; }
 .profile-bio { white-space: pre-wrap; }
+.personal-posts { border-top: 1px solid #dce1ea; margin-top: 1.25rem; }
+.personal-posts h2 { font-size: 1.125rem; }
+.personal-posts ol { list-style: none; padding: 0; margin-bottom: 0; }
+.personal-posts li + li { margin-top: 1rem; }
+.personal-posts a { color: #2048a8; line-height: 1.5; }
+.personal-posts time { display: block; margin-top: 0.25rem; }
+.personal-posts button { margin-top: 0.5rem; }
 .profile-editor {
   border-top: 1px solid #dce1ea;
   padding-top: 1.25rem;

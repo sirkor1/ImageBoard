@@ -11,6 +11,7 @@ public interface IPostService
 {
     Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken);
     Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken);
+    Task<PersonalPostResponse[]?> ListPersonalAsync(Guid authorId, CancellationToken cancellationToken);
 }
 
 internal sealed class PostService(
@@ -25,7 +26,8 @@ internal sealed class PostService(
     public async Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Create.TelemetryName());
-        if (!await permissions.CanPublishAsync(request.CommunityId, authorId, cancellationToken))
+        if (request.CommunityId is { } communityId &&
+            !await permissions.CanPublishAsync(communityId, authorId, cancellationToken))
         {
             var reason = PostRejection.PublishingDenied.TelemetryName();
             operation.Rejected(reason);
@@ -52,11 +54,11 @@ internal sealed class PostService(
     public async Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());
-        // В MVP публичный пост виден всем, скрытый недоступен даже автору.
-        var post = await database.Posts.AsNoTracking()
-            .SingleOrDefaultAsync(row => row.Id == id && !row.IsHidden, cancellationToken);
-        if (post is null ||
-            await communities.GetSummaryAsync(post.CommunityId, cancellationToken) is not { } community ||
+        var post = await VisiblePosts.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        var community = post?.CommunityId is { } communityId
+            ? await communities.GetSummaryAsync(communityId, cancellationToken)
+            : null;
+        if (post is null || (post.CommunityId.HasValue && community is null) ||
             await profiles.GetAsync(post.AuthorId, cancellationToken) is not { } author)
         {
             operation.Rejected(PostRejection.NotFound.TelemetryName());
@@ -66,4 +68,25 @@ internal sealed class PostService(
         operation.Success();
         return new(post.Id, post.Text, post.PublishedAt, new(author.UserId, author.DisplayName), community);
     }
+
+    public async Task<PersonalPostResponse[]?> ListPersonalAsync(Guid authorId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.ListPersonal.TelemetryName());
+        if (await profiles.GetAsync(authorId, cancellationToken) is null)
+        {
+            operation.Rejected(PostRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        var posts = await VisiblePosts.Where(row => row.AuthorId == authorId && row.CommunityId == null)
+            .OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
+            .Take(10)
+            .Select(row => new PersonalPostResponse(row.Id, row.Text.Substring(0, 160), row.PublishedAt))
+            .ToArrayAsync(cancellationToken);
+        operation.Success();
+        return posts;
+    }
+
+    // В MVP скрытый пост недоступен всем, включая автора.
+    private IQueryable<Post> VisiblePosts => database.Posts.AsNoTracking().Where(row => !row.IsHidden);
 }

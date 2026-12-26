@@ -16,6 +16,107 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
     private const string Text = "PrivateMarker\n<b>Обсуждение</b>";
 
     [Fact]
+    public async Task PersonalPostNeedsOnlySessionAndIsVisibleOnProfileAndByLinkUntilHidden()
+    {
+        using var owner = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
+        var authorId = await SignInAsync(owner);
+        var list = $"{Posts}/personal/{authorId}";
+        var payload = new { communityId = (Guid?)null, text = Text, authorId = Guid.NewGuid(), isHidden = true };
+        using var anonymous = await guest.PostAsJsonAsync(Posts, payload);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Empty(Assert.IsType<JsonElement[]>(await guest.GetFromJsonAsync<JsonElement[]>(list)));
+
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        using var created = await owner.PostAsJsonAsync(Posts, payload);
+        var id = await ReadIdAsync(created);
+        Assert.Equal($"{Posts}/{id}", created.Headers.Location?.AbsolutePath);
+        var post = await guest.GetFromJsonAsync<JsonElement>(created.Headers.Location);
+        Assert.Equal(id, post.GetProperty("id").GetGuid());
+        Assert.Equal(authorId, post.GetProperty("author").GetProperty("userId").GetGuid());
+        Assert.Equal(Text, post.GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, post.GetProperty("community").ValueKind);
+        using var profile = await guest.GetAsync(list);
+        Assert.True(profile.Headers.CacheControl?.NoStore);
+        var preview = Assert.Single(Assert.IsType<JsonElement[]>(await profile.Content.ReadFromJsonAsync<JsonElement[]>()));
+        Assert.Equal(id, preview.GetProperty("id").GetGuid());
+        Assert.Equal(Text, preview.GetProperty("preview").GetString());
+        Assert.Equal(post.GetProperty("publishedAt").GetDateTimeOffset(), preview.GetProperty("publishedAt").GetDateTimeOffset());
+
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var hide = new NpgsqlCommand("UPDATE posts.posts SET is_hidden = true WHERE id = @id AND community_id IS NULL", connection);
+        hide.Parameters.AddWithValue("id", id);
+        Assert.Equal(1, await hide.ExecuteNonQueryAsync());
+        Assert.Empty(Assert.IsType<JsonElement[]>(await owner.GetFromJsonAsync<JsonElement[]>(list)));
+        using var denied = await guest.GetAsync(created.Headers.Location);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        signals.AssertOperations("posts.create", "success");
+        signals.AssertOperations("posts.get", "success", "rejected/not_found");
+        signals.AssertOperations("posts.personal", "success", "success");
+        signals.AssertOperations("communities.can_publish");
+        signals.AssertOperations("communities.summary");
+        signals.AssertNoLeaks("PrivateMarker", "db.query.text");
+    }
+
+    [Fact]
+    public async Task FailedPersonalListReturnsAnErrorInsteadOfAnEmptyProfile()
+    {
+        using var owner = fixture.CreateClient();
+        var authorId = await SignInAsync(owner);
+        using var created = await owner.PostAsJsonAsync(Posts, new { communityId = (Guid?)null, text = Text });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("REVOKE SELECT ON posts.posts FROM imageboard_api", connection);
+        await command.ExecuteNonQueryAsync();
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        try
+        {
+            using var result = await owner.GetAsync($"{Posts}/personal/{authorId}");
+            Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
+            Assert.DoesNotContain("PrivateMarker", await result.Content.ReadAsStringAsync());
+            signals.AssertOperations("posts.personal", "incomplete");
+            Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
+            signals.AssertNoLeaks("PrivateMarker", "permission denied", "Host=", "db.query.text");
+        }
+        finally
+        {
+            command.CommandText = "GRANT SELECT ON posts.posts TO imageboard_api";
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task PersonalListFiltersBeforeLimitingAndBreaksTiesById()
+    {
+        using var author = fixture.CreateClient();
+        var authorId = await SignInAsync(author);
+        var list = $"{Posts}/personal/{authorId}";
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var insert = new NpgsqlCommand("""
+            INSERT INTO posts.posts (id, author_id, community_id, text, published_at, is_hidden)
+            SELECT lpad(n::text, 32, '0')::uuid,
+                CASE WHEN n = 14 THEN gen_random_uuid() ELSE @author END,
+                CASE WHEN n = 13 THEN gen_random_uuid() END,
+                n::text || repeat('я', 180), now(), n = 12
+            FROM generate_series(1, 14) n
+            """, connection);
+        insert.Parameters.AddWithValue("author", authorId);
+        await insert.ExecuteNonQueryAsync();
+        fixture.Telemetry.Clear();
+        var result = await author.GetFromJsonAsync<JsonElement[]>(list);
+        Assert.Equal(Enumerable.Range(2, 10).Reverse().Select(n => n.ToString().PadRight(160, 'я')),
+            result!.Select(item => item.GetProperty("preview").GetString()));
+        using var missing = await author.GetAsync($"{Posts}/personal/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        fixture.Telemetry.AssertOperations("posts.personal", "success", "rejected/not_found");
+    }
+
+    [Fact]
     public async Task MemberPublishesAsSessionAuthorAndGuestReadsCurrentProfileAtLocation()
     {
         using var owner = fixture.CreateClient();
@@ -133,6 +234,7 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         object[] invalid =
         [
             new { text = Text }, new { communityId = Guid.Empty, text = Text }, new { communityId },
+            new { communityId = (Guid?)null, text = " " }, new { communityId = "bad-id", text = Text },
             new { communityId, text = (string?)null }, new { communityId, text = "" },
             new { communityId, text = " \t\n" }, new { communityId, text = "\u200B\uFEFF" },
             new { communityId, text = "До\0после" }, new { communityId, text = "До\uFFFEпосле" },
@@ -234,6 +336,10 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
             signals.AssertOperations("posts.get", "incomplete");
             signals.AssertOperations("communities.summary", "incomplete");
             signals.AssertOperations("communities.publishable", "incomplete");
+            using var personal = await owner.PostAsJsonAsync(Posts, new { communityId = (Guid?)null, text = Text });
+            var personalId = await ReadIdAsync(personal);
+            var personalPost = await owner.GetFromJsonAsync<JsonElement>($"{Posts}/{personalId}");
+            Assert.Equal(Text, personalPost.GetProperty("text").GetString());
             var errors = signals.Logs.Where(log => log.Level == LogLevel.Error).ToArray();
             Assert.Equal(2, errors.Length);
             Assert.Equal(2, errors.Select(error => error.TraceId).Distinct().Count());

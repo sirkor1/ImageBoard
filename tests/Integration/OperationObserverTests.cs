@@ -215,6 +215,7 @@ public sealed class OperationObserverTests
             ["CommunityOperation.ListPublishable"] = "communities.publishable",
             ["PostOperation.Create"] = "posts.create",
             ["PostOperation.Get"] = "posts.get",
+            ["PostOperation.ListPersonal"] = "posts.personal",
             ["PostRejection.PublishingDenied"] = "publishing_denied",
             ["PostRejection.NotFound"] = "not_found",
             ["CommunityOperation.GetMembership"] = "communities.membership.get",

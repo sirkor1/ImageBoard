@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { usePostRead } from "../use-post-read";
 import { hasContent, isUuid } from "../../api-values";
 import { AuthorLink } from "../../author-link";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
@@ -11,7 +11,7 @@ type Post = {
   text: string;
   publishedAt: string;
   author: { userId: string; displayName: string };
-  community: CommunitySummary;
+  community: CommunitySummary | null;
 };
 
 function isPost(value: unknown, id: string): value is Post {
@@ -22,49 +22,11 @@ function isPost(value: unknown, id: string): value is Post {
     "author" in value && typeof value.author === "object" && value.author !== null &&
     "userId" in value.author && isUuid(value.author.userId) &&
     "displayName" in value.author && typeof value.author.displayName === "string" && !!value.author.displayName &&
-    "community" in value && isCommunitySummary(value.community);
+    "community" in value && (value.community === null || isCommunitySummary(value.community));
 }
 
 export function PostPanel({ id }: { id: string }) {
-  const [result, setResult] = useState<Post | "loading" | "missing" | "failed">("loading");
-  const [attempt, setAttempt] = useState(0);
-  const refresh = useCallback(() => {
-    setResult("loading");
-    setAttempt(value => value + 1);
-  }, []);
-
-  useEffect(() => {
-    function onReturn() {
-      if (document.visibilityState === "visible") refresh();
-    }
-    function onPageShow(event: PageTransitionEvent) {
-      if (event.persisted) refresh();
-    }
-    document.addEventListener("visibilitychange", onReturn);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      document.removeEventListener("visibilitychange", onReturn);
-      window.removeEventListener("pageshow", onPageShow);
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    const request = new AbortController();
-    async function read() {
-      try {
-        const response = await fetch(`/api/posts/${id}`, { cache: "no-store", signal: request.signal });
-        const body: unknown = response.status === 200 ? await response.json() : null;
-        if (request.signal.aborted) return;
-        if (response.status === 404 || response.status === 403) return setResult("missing");
-        setResult(isPost(body, id) ? body : "failed");
-      } catch {
-        if (!request.signal.aborted) setResult("failed");
-      }
-    }
-
-    void read();
-    return () => request.abort();
-  }, [id, attempt]);
+  const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
 
   if (result === "loading") return <p role="status">Загружаем пост…</p>;
   if (result === "missing") return <h1>Пост недоступен</h1>;
@@ -80,7 +42,9 @@ export function PostPanel({ id }: { id: string }) {
   return (
     <>
       <header className="post-meta">
-        <h1><Link href={`/communities/${result.community.id}`}>{result.community.name}</Link></h1>
+        <h1>{result.community
+          ? <Link href={`/communities/${result.community.id}`}>{result.community.name}</Link>
+          : "Пост в профиле"}</h1>
         <time dateTime={result.publishedAt}>
           {new Date(result.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
         </time>

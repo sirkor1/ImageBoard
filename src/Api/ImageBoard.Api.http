@@ -53,6 +53,18 @@ PUT {{api}}/api/communities/{{communityId}}/membership
 ### Участник и владелец видят canPublish=true.
 GET {{api}}/api/communities/{{communityId}}/membership
 
+### Опубликовать в своём профиле без сообщества
+POST {{api}}/api/posts
+Content-Type: application/json
+
+{
+  "communityId": null,
+  "text": "Делюсь планами на январь."
+}
+
+### Последние публичные посты автора без сообщества
+GET {{api}}/api/posts/personal/{{userId}}
+
 ### Выбери communityId из доступных сообществ
 GET {{api}}/api/communities/publishable
 

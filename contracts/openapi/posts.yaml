@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 1.0.0
+  version: 2.0.0
 paths:
   /api/posts:
     post:
@@ -21,15 +21,22 @@ paths:
                 communityId:
                   type: string
                   format: uuid
-                  description: UUID сообщества, отличный от нулевого
+                  nullable: true
+                  description: UUID сообщества, отличный от нулевого, или явный null для публикации в своём профиле
                 text:
                   type: string
                   minLength: 1
                   maxLength: 10000
                   description: Обычный текст без NUL и U+FFFE. Одних пробелов, управляющих и форматирующих символов недостаточно. Лимит в единицах UTF-16 до обрезки пробелов по краям.
-            example:
-              communityId: 44bd7c17-028e-430f-ad03-3741750bafbf
-              text: Что читаем в январе?
+            examples:
+              personal:
+                value:
+                  communityId: null
+                  text: Делюсь планами на январь.
+              community:
+                value:
+                  communityId: 44bd7c17-028e-430f-ad03-3741750bafbf
+                  text: Что читаем в январе?
       responses:
         '201':
           description: Пост опубликован
@@ -63,6 +70,55 @@ paths:
           description: Неподдерживаемый тип содержимого
         '500':
           $ref: '#/components/responses/PostFailure'
+  /api/posts/personal/{authorId}:
+    get:
+      operationId: listPersonalPosts
+      summary: Получить последние публичные посты профиля без сообщества
+      parameters:
+        - name: authorId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: От новых к старым, при одинаковом времени по убыванию UUID. Пустой список, если публикаций нет.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 10
+                items:
+                  type: object
+                  required: [id, preview, publishedAt]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    preview:
+                      type: string
+                      maxLength: 160
+                    publishedAt:
+                      type: string
+                      format: date-time
+              example:
+                - id: 33fd404d-094d-4432-987c-334963775d27
+                  preview: Делюсь планами на январь.
+                  publishedAt: '2026-12-26T08:00:00Z'
+        '404':
+          description: Автор не найден
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: '#/components/responses/PostFailure'
   /api/posts/{id}:
     get:
       operationId: getPost
@@ -76,7 +132,7 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Публичный пост с актуальными данными автора и сообщества
+          description: Публичный пост с актуальными данными автора. У поста в профиле community равно null.
           headers:
             Cache-Control:
               schema:
@@ -148,4 +204,14 @@ components:
                 displayName:
                   type: string
             community:
-              $ref: './communities.yaml#/components/schemas/CommunitySummary'
+              type: object
+              nullable: true
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100

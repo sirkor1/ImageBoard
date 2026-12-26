@@ -7,6 +7,10 @@ const sessionApi = "**/api/identity/session";
 const user = { userId, username: "test_reader" };
 const profile = { ...user, displayName: "Читатель", bio: "Заметки о книгах" };
 
+test.beforeEach(async ({ page }) => {
+  await page.route(`**/api/posts/personal/${userId}`, route => route.fulfill({ json: [] }));
+});
+
 test("владелец открывает профиль по ссылке и сохраняет изменения", async ({ page }) => {
   let saved = profile;
   await page.route(sessionApi, (route) => route.fulfill({ json: user }));
@@ -48,8 +52,25 @@ for (const authenticated of [false, true]) {
     await expect(page.getByRole("heading", { name: profile.displayName })).toBeVisible();
     await expect(page.getByText(profile.bio)).toBeVisible();
     await expect(page.getByRole("button", { name: "Сохранить профиль" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Написать пост в профиле" })).toHaveCount(0);
   });
 }
+
+test("ошибка списка не скрывает профиль, гость может повторить чтение личных постов", async ({ page }) => {
+  const postId = "17f0ac13-e458-44bc-9702-0ae200011630";
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  let failed = true;
+  await page.route(`**/api/posts/personal/${userId}`, route => failed
+    ? route.fulfill({ status: 500 })
+    : route.fulfill({ json: [{ id: postId, preview: "Моя заметка", publishedAt: "2026-12-26T08:00:00Z" }] }));
+  await page.goto(profilePath);
+  await expect(page.getByText("Не удалось загрузить посты.")).toBeVisible();
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  failed = false;
+  await page.getByRole("button", { name: "Обновить посты" }).click();
+  await expect(page.getByRole("link", { name: "Моя заметка" })).toHaveAttribute("href", `/posts/${postId}`);
+});
 
 test("неизвестный пользователь отображается как отсутствующий", async ({ page }) => {
   await page.route(sessionApi, (route) => route.fulfill({ status: 401 }));

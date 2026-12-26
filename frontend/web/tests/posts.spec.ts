@@ -11,7 +11,7 @@ const text = "<b>Что читаем?</b>\n" + "Я".repeat(500);
 const post = { id, community, author, text, publishedAt: "2026-12-26T07:35:00Z" };
 
 async function fillPost(page: Page) {
-  await page.getByLabel("Сообщество", { exact: true }).selectOption(community.id);
+  await page.getByLabel("Где опубликовать").selectOption(community.id);
   await page.getByLabel("Текст поста").fill(text);
 }
 
@@ -68,7 +68,7 @@ test("сообщество выбрано по ссылке, при обрыве
   await expect(page.getByText(text)).toBeVisible();
 });
 
-test("выбор недоступен гостю и пользователю без сообществ, сбой можно повторить", async ({ page }) => {
+test("гостю нужен вход, при сбое загрузки сообществ можно выбрать профиль и повторить чтение", async ({ page }) => {
   let status = 401;
   await page.route(choices, route => route.fulfill({ status, json: [] }));
   await page.goto("/posts/new");
@@ -76,10 +76,69 @@ test("выбор недоступен гостю и пользователю б�
   status = 500;
   await page.reload();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Не удалось загрузить сообщества");
+  await page.getByRole("combobox").selectOption("personal");
+  await page.getByLabel("Текст поста").fill(text);
   status = 200;
   await page.getByRole("button", { name: "Попробовать ещё раз" }).click();
-  await expect(page.getByRole("link", { name: "создайте своё" })).toHaveAttribute("href", "/communities/new");
-  await expect(page.getByRole("combobox")).toHaveCount(0);
+  await expect(page.getByRole("combobox")).toHaveValue("personal");
+  await expect(page.getByLabel("Текст поста")).toHaveValue(text);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+});
+
+test("публикация из профиля без сообществ доступна по ссылке и в списке автора", async ({ page }) => {
+  const profile = `/users/${author.userId}`;
+  const preview = "Пост без сообщества";
+  let published = false;
+  await page.route("**/api/identity/session", route => route.fulfill({ json: author }));
+  await page.route(`**/api${profile}/profile`, route => route.fulfill({ json: { ...author, username: "reader", bio: null } }));
+  await page.route(`${posts}/personal/${author.userId}`, route => route.fulfill({
+    json: published ? [{ id, preview, publishedAt: post.publishedAt }] : [],
+  }));
+  await page.route(choices, route => route.fulfill({ json: [] }));
+  await page.route(posts, route => {
+    expect(route.request().postDataJSON()).toEqual({ communityId: null, text: preview });
+    published = true;
+    return route.fulfill({ status: 201, json: { id } });
+  });
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: { ...post, text: preview, community: null } }));
+  await page.goto(profile);
+  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await page.getByRole("link", { name: "Написать пост в профиле" }).click();
+  await expect(page.getByRole("combobox")).toHaveValue("personal");
+  await page.getByLabel("Текст поста").fill(preview);
+  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Пост в профиле" })).toBeVisible();
+  await expect(page.getByText(preview)).toBeVisible();
+  await expect(page.locator('a[href^="/communities/"]')).toHaveCount(0);
+  await page.getByRole("link", { name: author.displayName }).click();
+  await expect(page.getByRole("link", { name: preview })).toHaveAttribute("href", path);
+  await expectFits(page);
+  published = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await expect(page.getByText(preview)).toHaveCount(0);
+});
+
+test("при отказе сообщества можно явно выбрать свой профиль, текст сохраняется", async ({ page }) => {
+  const sent: unknown[] = [];
+  await page.route(choices, route => route.fulfill({ json: [community] }));
+  await page.route(posts, route => {
+    sent.push(route.request().postDataJSON());
+    if (sent.length === 1) return route.fulfill({ status: 403 });
+    return route.fulfill({ status: 201, json: { id } });
+  });
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: { ...post, community: null } }));
+  await page.goto("/posts/new");
+  await fillPost(page);
+  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Вы больше не можете публиковать");
+  await expect(page.getByRole("combobox")).toHaveValue(community.id);
+  expect(sent).toEqual([{ communityId: community.id, text }]);
+  await page.getByRole("combobox").selectOption("personal");
+  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await expect(page).toHaveURL(path);
+  expect(sent).toEqual([{ communityId: community.id, text }, { communityId: null, text }]);
 });
 
 test("устаревшая ссылка не подставляет другое сообщество, невидимый текст отклоняется", async ({ page }) => {

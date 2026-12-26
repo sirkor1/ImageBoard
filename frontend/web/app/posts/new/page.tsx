@@ -5,12 +5,13 @@ export const metadata: Metadata = { title: "Новый пост" };
 
 export default async function NewPostPage({
   searchParams,
-}: { searchParams: Promise<{ communityId?: string | string[] }> }) {
-  const { communityId } = await searchParams;
+}: { searchParams: Promise<{ communityId?: string | string[]; personal?: string }> }) {
+  const { communityId, personal } = await searchParams;
   return (
     <>
       <h1>Новый пост</h1>
-      <PostForm initialId={typeof communityId === "string" ? communityId : ""} />
+      <PostForm initialId={typeof communityId === "string" ? communityId : ""}
+        personal={communityId === undefined && personal === "1"} />
     </>
   );
 }

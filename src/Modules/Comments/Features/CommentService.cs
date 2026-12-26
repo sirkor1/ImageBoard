@@ -11,6 +11,7 @@ namespace ImageBoard.Modules.Comments.Features;
 public interface ICommentService
 {
     Task<CommentResponse?> CreateAsync(Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken);
+    Task<CommentResponse?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken);
     Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken);
 }
 
@@ -73,6 +74,29 @@ internal sealed class CommentService(
             TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommentRejected(entry.reason));
             return null;
         }
+    }
+
+    public async Task<CommentResponse?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.Get.TelemetryName());
+        if (!await posts.CanReadAsync(postId, cancellationToken))
+        {
+            operation.Rejected(CommentRejection.PostUnavailable.TelemetryName());
+            return null;
+        }
+
+        var row = await database.Comments.AsNoTracking().SingleOrDefaultAsync(
+            item => item.PostId == postId && item.Id == commentId, cancellationToken);
+        if (row is null)
+        {
+            operation.Rejected(CommentRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        var authors = await profiles.GetDisplayNamesAsync([row.AuthorId], cancellationToken);
+        var item = ToResponse(row, authors);
+        operation.Success();
+        return item;
     }
 
     public async Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken)

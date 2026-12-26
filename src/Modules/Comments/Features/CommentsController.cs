@@ -27,6 +27,17 @@ public sealed class CommentsController(ICommentService comments, ICurrentUser cu
         return items is null ? NotFound() : Ok(items);
     }
 
+    [HttpGet("{commentId:guid}", Name = "GetComment")]
+    [AllowAnonymous]
+    [EndpointSummary("Прочитать одну реплику доступного поста")]
+    [ProducesResponseType<CommentResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<CommentResponse>> GetAsync(
+        Guid postId, Guid commentId, CancellationToken cancellationToken)
+    {
+        var item = await comments.GetAsync(postId, commentId, cancellationToken);
+        return item is null ? NotFound() : Ok(item);
+    }
+
     [HttpPost(Name = "CreateComment")]
     [Authorize]
     [EndpointSummary("Оставить комментарий или ответ от имени текущего пользователя")]
@@ -41,7 +52,7 @@ public sealed class CommentsController(ICommentService comments, ICurrentUser cu
         if (currentUser.UserId is not { } authorId) return Unauthorized();
 
         var item = await comments.CreateAsync(postId, authorId, request, cancellationToken);
-        return item is null ? NotFound() : Created($"/posts/{postId}#comment-{item.Id}", item);
+        return item is null ? NotFound() : Created($"/api/posts/{postId}/comments/{item.Id}", item);
     }
 }
 

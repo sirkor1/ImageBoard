@@ -2,8 +2,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Comments;
 
-internal enum CommentOperation { Create, List }
-internal enum CommentRejection { PostUnavailable, ParentNotFound }
+internal enum CommentOperation { Create, List, Get }
+internal enum CommentRejection { PostUnavailable, ParentNotFound, NotFound }
 internal enum CommentLogEvent { Created = 7001, Rejected = 7002 }
 
 internal static partial class CommentTelemetry
@@ -12,6 +12,7 @@ internal static partial class CommentTelemetry
     {
         CommentOperation.Create => "comments.create",
         CommentOperation.List => "comments.list",
+        CommentOperation.Get => "comments.get",
         _ => "comments.unknown"
     };
 
@@ -19,6 +20,7 @@ internal static partial class CommentTelemetry
     {
         CommentRejection.PostUnavailable => "post_unavailable",
         CommentRejection.ParentNotFound => "parent_not_found",
+        CommentRejection.NotFound => "not_found",
         _ => "unknown"
     };
 

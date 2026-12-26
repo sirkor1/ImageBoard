@@ -53,6 +53,7 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
     public async Task CreatedRepresentationsMatchThePersistedRootAndReply()
     {
         using var client = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
         var author = await SignInAsync(client);
         var postId = await CreatePostAsync(client);
         var path = PathFor(postId);
@@ -67,11 +68,37 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
             Assert.True(response.Headers.CacheControl?.NoStore);
             var item = Assert.IsType<Item>(await response.Content.ReadFromJsonAsync<Item>());
             Assert.NotEqual(Guid.Empty, item.Id);
-            Assert.Equal($"/posts/{postId}#comment-{item.Id}", response.Headers.Location?.OriginalString);
+            Assert.Equal($"{path}/{item.Id}", response.Headers.Location?.OriginalString);
+            using var fetched = await guest.GetAsync(response.Headers.Location);
+            Assert.Equal(HttpStatusCode.OK, fetched.StatusCode);
+            Assert.True(fetched.Headers.CacheControl?.NoStore);
+            Assert.Equal(item, await fetched.Content.ReadFromJsonAsync<Item>());
             Assert.Equal(new Item(item.Id, parentId, Text, item.CreatedAt, author), item);
             Assert.Equal(TimeSpan.Zero, item.CreatedAt.Offset);
             return item;
         }
+    }
+
+    [Fact]
+    public async Task CommentAddressRequiresBothTheCorrectPostAndAnExistingComment()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var first = PathFor(await CreatePostAsync(client));
+        var second = PathFor(await CreatePostAsync(client));
+        var id = await CreateAsync(client, first, new { text = Text });
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        foreach (var address in new[] { $"{second}/{id}", $"{first}/{Guid.NewGuid()}" })
+        {
+            using var response = await client.GetAsync(address);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.DoesNotContain("PrivateCommentMarker", await response.Content.ReadAsStringAsync());
+        }
+        using var found = await client.GetAsync($"{first}/{id}");
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        signals.AssertOperations("comments.get", "rejected/not_found", "rejected/not_found", "success");
+        signals.AssertNoLeaks("PrivateCommentMarker", id.ToString(), "db.query.text");
     }
 
     [Fact]
@@ -145,12 +172,16 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
             using var get = await client.GetAsync(target);
             Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
             Assert.DoesNotContain("PrivateCommentMarker", await get.Content.ReadAsStringAsync());
+            using var single = await client.GetAsync($"{target}/{root}");
+            Assert.Equal(HttpStatusCode.NotFound, single.StatusCode);
+            Assert.DoesNotContain("PrivateCommentMarker", await single.Content.ReadAsStringAsync());
             using var reply = await client.PostAsJsonAsync(target, new { text = Text, parentId = root });
             using var comment = await client.PostAsJsonAsync(target, new { text = Text });
             Assert.Equal(HttpStatusCode.NotFound, reply.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, comment.StatusCode);
             fixture.Telemetry.AssertOperations("comments.create", "rejected/post_unavailable", "rejected/post_unavailable");
             fixture.Telemetry.AssertOperations("comments.list", "rejected/post_unavailable");
+            fixture.Telemetry.AssertOperations("comments.get", "rejected/post_unavailable");
             fixture.Telemetry.AssertNoLeaks("PrivateCommentMarker");
         }
         command.CommandText = "SELECT count(*) FROM comments.comments WHERE post_id IN (@id, @missing)";
@@ -218,6 +249,15 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
             Assert.DoesNotContain(signals.Logs, log => log.Id.Id is 7001 or 7002);
             Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
             signals.AssertNoLeaks("PrivateCommentMarker", "permission denied", "Host=", "db.query.text");
+            if (reading)
+            {
+                signals.Clear();
+                using var single = await client.GetAsync($"{path}/{Guid.NewGuid()}");
+                Assert.Equal(HttpStatusCode.InternalServerError, single.StatusCode);
+                signals.AssertOperations("comments.get", "incomplete");
+                Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
+                signals.AssertNoLeaks("permission denied", "Host=", "db.query.text");
+            }
         }
         finally
         {

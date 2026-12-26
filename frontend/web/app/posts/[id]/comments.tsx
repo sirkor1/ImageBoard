@@ -5,8 +5,8 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { accountChanges } from "../../account-changes";
 import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
-import { usePostRead, useRefreshOnReturn } from "../use-post-read";
-import { appendItem, isComment, isDiscussion, type Comment } from "./comment-data";
+import { usePostRead, useRefreshOnRestore } from "../use-post-read";
+import { appendItem, createdCommentId, isComment, isDiscussion, type Comment } from "./comment-data";
 import { CommentList } from "./comment-list";
 
 const limit = 2000;
@@ -23,7 +23,7 @@ function useCommentSession() {
     setAttempt(value => value + 1);
   }, []);
 
-  useRefreshOnReturn(refresh);
+  useRefreshOnRestore(refresh);
   useEffect(() => {
     function changed(event: MessageEvent) {
       if (event.data === "session") refresh();
@@ -80,13 +80,13 @@ export function Comments({ postId, loadingPost }: { postId: string; loadingPost:
     return () => window.removeEventListener("hashchange", followHash);
   }, []);
 
-  function saved(value: unknown, parentId: string | null) {
+  function saved(value: unknown, parentId: string | null, id?: string) {
     if (isComment(value) && value.parentId === parentId && value.author.userId === session.userId) {
       update(current => appendItem(current, value));
     } else {
-      refresh();
+      update();
     }
-    if (value && typeof value === "object" && "id" in value && isUuid(value.id)) setFocusId(value.id);
+    setFocusId(id);
   }
 
   return (
@@ -128,7 +128,7 @@ type FormProps = {
   byId?: Map<string, Comment>;
   session: ReturnType<typeof useCommentSession>;
   refresh: () => void;
-  saved: (value: unknown, parentId: string | null) => void;
+  saved: (value: unknown, parentId: string | null, id?: string) => void;
   pending: boolean;
   setPending: (pending: boolean) => void;
 };
@@ -137,6 +137,7 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const submission = useRef<AbortController | null>(null);
   const signedIn = session.state === "signedIn";
@@ -147,11 +148,13 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
   }, [setPending]);
   useImperativeHandle(ref, () => ({ choose }), []);
 
-  if (!byId) return null;
+  const receipt = confirmation && <p className="hint" role="status">{confirmation}</p>;
+  if (!byId) return receipt;
   const target = parentId && byId.get(parentId);
 
   function choose(id: string | null) {
     setParentId(id);
+    setConfirmation("");
     setError("");
     input.current?.focus();
   }
@@ -163,6 +166,7 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
     const request = new AbortController();
     submission.current = request;
     setPending(true);
+    setConfirmation("");
     setError("");
     try {
       const response = await fetch(url, {
@@ -175,9 +179,11 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
       if (response.status === 201) {
         const body = await response.json().catch(() => null);
         if (request.signal.aborted) return;
+        const id = createdCommentId(body, response);
+        setConfirmation(parentId ? "Ответ сохранён." : "Комментарий сохранён.");
         setText("");
         setParentId(null);
-        saved(body, parentId);
+        saved(body, parentId, id);
       } else if (response.status === 401) {
         setError("Сессия завершена. Войдите снова, чтобы отправить комментарий.");
         session.refresh();
@@ -218,7 +224,8 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
           )}
           <label htmlFor="comment-text">{parentId ? "Ваш ответ" : "Ваш комментарий"}</label>
           <textarea id="comment-text" ref={input} rows={3} required maxLength={limit} disabled={pending}
-            value={text} onChange={event => { setText(event.target.value); setError(""); }} />
+            value={text} onChange={event => { setText(event.target.value); setError(""); setConfirmation(""); }} />
+          {receipt}
           {error && <p role="alert" className="error">{error}</p>}
           <div className="field-footer">
             <span className="hint">{text.length} / {limit}</span>

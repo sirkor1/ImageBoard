@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Комментарии к постам ImageBoard
-  version: 1.1.0
+  version: 1.2.0
 paths:
   /api/posts/{postId}/comments:
     parameters:
@@ -77,10 +77,10 @@ paths:
           description: Сохранённая реплика с автором и временем создания в формате элемента обсуждения
           headers:
             Location:
-              description: Ссылка веб-клиента на созданную реплику
+              description: Путь API для чтения сохранённой реплики
               schema:
                 type: string
-              example: '/posts/17f0ac13-e458-44bc-9702-0ae200011630#comment-0776bd90-156f-4d3e-80db-50c59ab44320'
+              example: '/api/posts/17f0ac13-e458-44bc-9702-0ae200011630/comments/0776bd90-156f-4d3e-80db-50c59ab44320'
           content:
             application/json:
               schema:
@@ -105,6 +105,43 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '415':
           description: Неподдерживаемый тип содержимого
+        '500':
+          $ref: '#/components/responses/Failure'
+  /api/posts/{postId}/comments/{commentId}:
+    get:
+      operationId: getComment
+      summary: Прочитать одну реплику доступного поста
+      parameters:
+        - name: postId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Реплика указанного поста
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '404':
+          description: Пост недоступен или реплика не найдена в этом посте
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '500':
           $ref: '#/components/responses/Failure'
 components:

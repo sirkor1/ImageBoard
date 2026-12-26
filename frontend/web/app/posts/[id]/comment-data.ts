@@ -8,6 +8,29 @@ export type Comment = {
   author: { userId: string; displayName: string };
 };
 
+export function createdCommentId(body: unknown, response: Response): string | undefined {
+  if (body && typeof body === "object" && "id" in body && isUuid(body.id)) return body.id;
+  const location = response.headers.get("Location");
+  if (!location) return;
+  const collection = new URL(response.url);
+  const target = URL.parse(location, collection);
+  if (!target || target.origin !== collection.origin) return;
+
+  // Используем только ID внутри текущего поста. По присланному адресу не переходим.
+  const path = collection.pathname.toLowerCase();
+  const prefix = path + "/";
+  if (target.pathname.toLowerCase().startsWith(prefix)) {
+    const id = target.pathname.slice(prefix.length);
+    if (isUuid(id)) return id;
+  }
+  // До появления адреса API сервер возвращал якорь веб-клиента.
+  const postPath = path.match(/^\/api(\/posts\/[^/]+)\/comments$/)?.[1];
+  if (target.pathname.toLowerCase() === postPath && target.hash.startsWith("#comment-")) {
+    const id = target.hash.slice("#comment-".length);
+    if (isUuid(id)) return id;
+  }
+}
+
 export function isComment(value: unknown): value is Comment {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<Comment>;

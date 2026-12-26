@@ -86,6 +86,9 @@ Content-Type: application/json
   "text": "Предлагаю сборник рассказов."
 }
 
+### Проверка Location из ответа 201. В другом посте тот же commentId даёт 404.
+GET {{api}}/api/posts/{{postId}}/comments/{{commentId}}
+
 ### Ответ в том же посте
 POST {{api}}/api/posts/{{postId}}/comments
 Content-Type: application/json

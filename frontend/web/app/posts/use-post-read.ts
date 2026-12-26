@@ -1,55 +1,65 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-// Повторно проверяем сессию или видимость постов после возврата во вкладку или из кеша навигации.
+// Восстановление документа из кеша истории отличается от обычного переключения вкладок.
+export function useRefreshOnRestore(refresh: () => void) {
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) refresh();
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [refresh]);
+}
+
+// Для списка публикаций и формы создания поста сохраняем проверку при смене вкладки.
 export function useRefreshOnReturn(refresh: () => void) {
+  useRefreshOnRestore(refresh);
   useEffect(() => {
     function onReturn() {
       if (document.visibilityState === "visible") refresh();
     }
-    function onPageShow(event: PageTransitionEvent) {
-      if (event.persisted) refresh();
-    }
     document.addEventListener("visibilitychange", onReturn);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      document.removeEventListener("visibilitychange", onReturn);
-      window.removeEventListener("pageshow", onPageShow);
-    };
+    return () => document.removeEventListener("visibilitychange", onReturn);
   }, [refresh]);
 }
 
+type ReadResult<T> = T | "loading" | "missing" | "failed";
+type ReadState<T> = { result: ReadResult<T>; attempt: number };
+
+function reload<T>({ attempt }: ReadState<T>): ReadState<T> {
+  return { result: "loading", attempt: attempt + 1 };
+}
+
 export function usePostRead<T extends object>(url: string, id: string, validate: (value: unknown, id: string) => value is T) {
-  const [result, setResult] = useState<T | "loading" | "missing" | "failed">("loading");
-  const [attempt, setAttempt] = useState(0);
-  const reading = useRef(true);
-  const refresh = useCallback(() => {
-    reading.current = true;
-    setResult("loading");
-    setAttempt(value => value + 1);
+  const [{ result, attempt }, setRead] = useState<ReadState<T>>({ result: "loading", attempt: 0 });
+  const refresh = useCallback(() => setRead(reload<T>), []);
+
+  const update = useCallback((change?: (current: T) => T) => {
+    setRead(current => {
+      if (current.result === "missing") return current;
+      // GET до фиксации POST мог вернуть старые данные или ошибку. Повторяем только чтение.
+      if (!change || typeof current.result === "string") return reload(current);
+      return { ...current, result: change(current.result) };
+    });
   }, []);
 
-  const update = useCallback((change: (current: T) => T) => {
-    // При возврате на вкладку GET мог начаться до фиксации POST. Проверяем доступ и данные заново.
-    if (reading.current) return refresh();
-    setResult(current => typeof current === "object" ? change(current) : current);
-  }, [refresh]);
-
-  useRefreshOnReturn(refresh);
+  useRefreshOnRestore(refresh);
 
   useEffect(() => {
-    reading.current = true;
     const request = new AbortController();
+    function complete(result: ReadResult<T>) {
+      if (request.signal.aborted) return;
+      setRead(current => current.attempt === attempt ? { result, attempt } : current);
+    }
     async function read() {
       try {
         const response = await fetch(url, { cache: "no-store", signal: request.signal });
-        const body: unknown = response.status === 200 ? await response.json() : null;
-        if (request.signal.aborted) return;
-        if (response.status === 404 || response.status === 403) return setResult("missing");
-        setResult(validate(body, id) ? body : "failed");
+        if (response.status === 404 || response.status === 403) return complete("missing");
+        if (response.status !== 200) return complete("failed");
+        const body: unknown = await response.json();
+        if (!request.signal.aborted) complete(validate(body, id) ? body : "failed");
       } catch {
-        if (!request.signal.aborted) setResult("failed");
-      } finally {
-        if (!request.signal.aborted) reading.current = false;
+        complete("failed");
       }
     }
 

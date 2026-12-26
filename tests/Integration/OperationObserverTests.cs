@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
+using ImageBoard.Modules.Comments;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
@@ -192,7 +193,8 @@ public sealed class OperationObserverTests
     [Fact]
     public void EveryDeclaredTelemetryValueHasAStableExternalName()
     {
-        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule), typeof(PostsModule), typeof(FeedModule) };
+        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule),
+            typeof(PostsModule), typeof(FeedModule), typeof(CommentsModule) };
         var names = modules.SelectMany(module => module.Assembly.GetTypes())
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
@@ -222,6 +224,10 @@ public sealed class OperationObserverTests
             ["PostOperation.ListAuthor"] = "posts.author",
             ["PostOperation.Latest"] = "posts.latest",
             ["FeedOperation.Fresh"] = "feed.fresh",
+            ["CommentOperation.Create"] = "comments.create",
+            ["CommentOperation.List"] = "comments.list",
+            ["CommentRejection.PostUnavailable"] = "post_unavailable",
+            ["CommentRejection.ParentNotFound"] = "parent_not_found",
             ["FeedRejection.InvalidCursor"] = "invalid_cursor",
             ["FeedRejection.InvalidLimit"] = "invalid_limit",
             ["PostRejection.PublishingDenied"] = "publishing_denied",

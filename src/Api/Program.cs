@@ -1,4 +1,5 @@
 using ImageBoard.Api.Middleware;
+using ImageBoard.Modules.Comments;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
@@ -11,6 +12,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers().AddIdentityControllers()
+    .AddApplicationPart(typeof(CommentsModule).Assembly)
     .AddApplicationPart(typeof(UsersModule).Assembly)
     .AddApplicationPart(typeof(PostsModule).Assembly)
     .AddApplicationPart(typeof(FeedModule).Assembly)
@@ -23,6 +25,7 @@ builder.Services.AddIdentityAuthentication(builder.Environment.IsDevelopment());
 builder.Services.AddUsersModule(connectionString);
 builder.Services.AddCommunitiesModule(connectionString);
 builder.Services.AddPostsModule(connectionString);
+builder.Services.AddCommentsModule(connectionString);
 builder.Services.AddFeedModule();
 if (string.IsNullOrWhiteSpace(connectionString))
 {

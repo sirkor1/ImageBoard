@@ -1,0 +1,241 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Xunit;
+
+namespace ImageBoard.IntegrationTests;
+
+[Collection("Telemetry")]
+[Trait("Category", "Docker")]
+public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+{
+    private const string Text = "PrivateCommentMarker\n<b>Обсуждение</b>";
+
+    [Fact]
+    public async Task ReaderCommentsAndRepliesOnCommunityPostAndGuestReadsPersistedDiscussion()
+    {
+        using var owner = fixture.CreateClient();
+        using var reader = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
+        var author = await SignInAsync(owner);
+        var visitor = await SignInAsync(reader);
+        var community = await CreateAsync(owner, "/api/communities", new { name = "Клуб читателей", rules = "Правила" });
+        var path = PathFor(await CreatePostAsync(owner, community));
+        Assert.Empty(await ReadAsync(guest, path));
+        var signals = fixture.Telemetry;
+        signals.Clear();
+
+        var root = await CreateAsync(reader, path, new { text = $" {Text} " });
+        var reply = await CreateAsync(reader, path, new { text = "Вдогонку", parentId = root });
+        var nested = await CreateAsync(owner, path, new { text = "Спасибо", parentId = reply });
+        using var renamed = await reader.PutAsJsonAsync($"/api/users/{visitor.UserId}/profile",
+            new { displayName = "Имя после публикации", bio = "" });
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        visitor = visitor with { DisplayName = "Имя после публикации" };
+        var items = await ReadAsync(guest, path);
+        Assert.Equal([root, reply, nested], items.Select(item => item.Id));
+        Assert.Equal(new Item(root, null, Text, items[0].CreatedAt, visitor), items[0]);
+        Assert.Equal(new Item(reply, root, "Вдогонку", items[1].CreatedAt, visitor), items[1]);
+        Assert.Equal(new Item(nested, reply, "Спасибо", items[2].CreatedAt, author), items[2]);
+        Assert.All(items, item => Assert.Equal(TimeSpan.Zero, item.CreatedAt.Offset));
+        Assert.Equal(items, await ReadAsync(reader, path));
+
+        signals.AssertOperations("comments.create", "success", "success", "success");
+        signals.AssertOperations("comments.list", "success", "success");
+        signals.AssertOperations("users.profile.display_names", "success", "success");
+        Assert.Equal(3, signals.Logs.Count(log => log.Id is { Id: 7001, Name: "CommentCreated" }));
+        signals.AssertNoLeaks("PrivateCommentMarker", visitor.DisplayName, visitor.UserId.ToString(), "db.query.text");
+    }
+
+    [Fact]
+    public async Task MissingCommentAuthorKeepsTheReplyContextAndEqualTimesUseIdOrder()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var id = await CreatePostAsync(client);
+        var path = PathFor(id);
+        var parent = await CreateAsync(client, path, new { text = Text });
+        var reply = await CreateAsync(client, path, new { text = "Ответ", parentId = parent });
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            UPDATE comments.comments
+            SET created_at = '2026-01-01T00:00:00Z',
+                author_id = CASE WHEN id = @parent THEN gen_random_uuid() ELSE author_id END
+            WHERE post_id = @id
+            """, connection);
+        command.Parameters.AddWithValue("parent", parent);
+        command.Parameters.AddWithValue("id", id);
+        Assert.Equal(2, await command.ExecuteNonQueryAsync());
+        var items = await ReadAsync(client, path);
+        Assert.Equal(new[] { parent, reply }.Order(), items.Select(item => item.Id));
+        Assert.Equal("Автор недоступен", items.Single(item => item.Id == parent).Author.DisplayName);
+        Assert.Equal(parent, items.Single(item => item.Id == reply).ParentId);
+    }
+
+    [Fact]
+    public async Task MissingAndCrossPostParentsAreRejectedWithoutWritingToEitherPost()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var first = PathFor(await CreatePostAsync(client));
+        var second = PathFor(await CreatePostAsync(client));
+        var parent = await CreateAsync(client, first, new { text = Text, parentId = (Guid?)null });
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        foreach (var parentId in new[] { parent, Guid.NewGuid() })
+        {
+            using var refused = await client.PostAsJsonAsync(second, new { text = Text, parentId });
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            Assert.DoesNotContain("PrivateCommentMarker", await refused.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal(parent, Assert.Single(await ReadAsync(client, first)).Id);
+        Assert.Empty(await ReadAsync(client, second));
+        signals.AssertOperations("comments.create", "rejected/parent_not_found", "rejected/parent_not_found");
+        Assert.Equal(2, signals.Logs.Count(log => log.Id is { Id: 7002, Name: "CommentRejected" }
+            && Equals(log.Fields["Reason"], "parent_not_found")));
+        signals.AssertNoLeaks("PrivateCommentMarker", parent.ToString());
+    }
+
+    [Fact]
+    public async Task HiddenAndMissingPostsBlockReadsCommentsAndRepliesEvenForPostAuthor()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var id = await CreatePostAsync(client);
+        var path = PathFor(id);
+        var root = await CreateAsync(client, path, new { text = Text });
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("UPDATE posts.posts SET is_hidden = true WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", id);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        var missing = Guid.NewGuid();
+        foreach (var target in new[] { path, PathFor(missing) })
+        {
+            fixture.Telemetry.Clear();
+            using var get = await client.GetAsync(target);
+            Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+            Assert.DoesNotContain("PrivateCommentMarker", await get.Content.ReadAsStringAsync());
+            using var reply = await client.PostAsJsonAsync(target, new { text = Text, parentId = root });
+            using var comment = await client.PostAsJsonAsync(target, new { text = Text });
+            Assert.Equal(HttpStatusCode.NotFound, reply.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, comment.StatusCode);
+            fixture.Telemetry.AssertOperations("comments.create", "rejected/post_unavailable", "rejected/post_unavailable");
+            fixture.Telemetry.AssertOperations("comments.list", "rejected/post_unavailable");
+            fixture.Telemetry.AssertNoLeaks("PrivateCommentMarker");
+        }
+        command.CommandText = "SELECT count(*) FROM comments.comments WHERE post_id IN (@id, @missing)";
+        command.Parameters.AddWithValue("missing", missing);
+        Assert.Equal(1L, await command.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task GuestForgedAuthorAndInvalidInputCannotWrite()
+    {
+        using var owner = fixture.CreateClient();
+        using var client = fixture.CreateClient();
+        var author = await SignInAsync(owner);
+        var path = PathFor(await CreatePostAsync(owner));
+        using var anonymous = await client.PostAsJsonAsync(path, new { text = Text });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        var reader = await SignInAsync(client);
+        fixture.Telemetry.Clear();
+        foreach (var invalid in new object[]
+        {
+            new { text = Text, authorId = author.UserId }, new { text = Text, userId = author.UserId },
+            new { text = Text, parentId = "bad-id" }, new { }, new { text = "" }, new { text = " \t\u200B" },
+            new { text = "a\0b" }, new { text = "a\uFFFE" }, new { text = new string('a', 1999) + "📖" }
+        })
+        {
+            using var response = await client.PostAsJsonAsync(path, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        Assert.Empty(await ReadAsync(owner, path));
+        fixture.Telemetry.AssertOperations("comments.create");
+        foreach (var length in new[] { 1, 1999, 2000 })
+        {
+            var text = new string('a', length);
+            var id = await CreateAsync(client, path, new { text });
+            var item = Assert.Single(await ReadAsync(owner, path), row => row.Id == id);
+            Assert.Equal(reader, item.Author);
+            Assert.Equal(text, item.Text);
+        }
+        fixture.Telemetry.AssertNoLeaks("PrivateCommentMarker", author.UserId.ToString());
+    }
+
+    [Theory]
+    [InlineData("SELECT ON posts.posts")]
+    [InlineData("INSERT ON comments.comments")]
+    [InlineData("SELECT ON comments.comments")]
+    public async Task StorageFailuresDoNotMasqueradeAsRejectionOrEmptyDiscussion(string privilege)
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var path = PathFor(await CreatePostAsync(client));
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"REVOKE {privilege} FROM imageboard_api", connection);
+        await command.ExecuteNonQueryAsync();
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        try
+        {
+            var reading = privilege == "SELECT ON comments.comments";
+            using var result = reading ? await client.GetAsync(path) : await client.PostAsJsonAsync(path, new { text = Text });
+            Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
+            signals.AssertOperations(reading ? "comments.list" : "comments.create", "incomplete");
+            Assert.DoesNotContain(signals.Logs, log => log.Id.Id is 7001 or 7002);
+            Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
+            signals.AssertNoLeaks("PrivateCommentMarker", "permission denied", "Host=", "db.query.text");
+        }
+        finally
+        {
+            command.CommandText = $"GRANT {privilege} TO imageboard_api";
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Empty(await ReadAsync(client, path));
+    }
+
+    private sealed record Author(Guid UserId, string DisplayName);
+    private sealed record Item(Guid Id, Guid? ParentId, string Text, DateTimeOffset CreatedAt, Author Author);
+
+    private static string PathFor(Guid id) => $"/api/posts/{id}/comments";
+
+    private static async Task<Author> SignInAsync(HttpClient client)
+    {
+        var credentials = new { username = $"User_{Guid.NewGuid():N}"[..24], password = "Sparrows over snow 27" };
+        using var registered = await client.PostAsJsonAsync("/api/identity/accounts", credentials);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        using var signedIn = await client.PostAsJsonAsync("/api/identity/session", credentials);
+        Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
+        return new((await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("userId").GetGuid(),
+            credentials.username);
+    }
+
+    private static Task<Guid> CreatePostAsync(HttpClient client, Guid? communityId = null) =>
+        CreateAsync(client, "/api/posts", new { communityId, text = "Пост для обсуждения" });
+
+    private static async Task<Guid> CreateAsync(HttpClient client, string path, object payload)
+    {
+        using var response = await client.PostAsJsonAsync(path, payload);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var property = Assert.Single((await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateObject());
+        Assert.Equal("id", property.Name);
+        var id = property.Value.GetGuid();
+        Assert.NotEqual(Guid.Empty, id);
+        return id;
+    }
+
+    private static async Task<Item[]> ReadAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        return Assert.IsType<Item[]>(await response.Content.ReadFromJsonAsync<Item[]>());
+    }
+}

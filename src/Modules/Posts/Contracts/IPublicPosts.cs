@@ -3,6 +3,9 @@ namespace ImageBoard.Modules.Posts.Contracts;
 /// <summary>Публичные посты в порядке убывания времени UTC и UUID. Доступ проверяется при каждом чтении.</summary>
 public interface IPublicPosts
 {
+    /// <summary>Проверяет доступ к посту по тем же правилам, что при переходе по прямой ссылке.</summary>
+    Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken);
+
     Task<PublicPostBatch> ReadLatestAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);
 }
 

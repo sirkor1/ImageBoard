@@ -19,14 +19,14 @@
 
 Задачи этапа собраны в [эпике DVP-2](https://sirkor.atlassian.net/browse/DVP-2). Первый сценарий — [регистрация учётной записи](specifications/0005-account-registration.md).
 
-[Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts и Feed реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
+[Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts, Feed и Comments реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
 
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
 2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md), [публикация в сообществе или без него, все доступные посты автора в профиле и чтение по ссылке](specifications/0013-text-posts.md).
 3. Feed и веб-клиент — реализована [лента «Свежее» с курсором](specifications/0014-fresh-feed.md). После появления голосов запланировано «Горячее» с зафиксированной формулой рейтинга.
-4. Comments и Voting — порционная загрузка веток, ответ, установка, изменение и отмена голоса.
+4. Comments — реализованы [комментарии и ответы на странице поста](specifications/0015-post-comments.md). [Порционная загрузка веток](https://sirkor.atlassian.net/browse/DVP-19) и [установка, изменение и отмена голоса](https://sirkor.atlassian.net/browse/DVP-20) запланированы отдельно.
 5. Moderation — жалоба, решение, скрытие контента, проверка прав и журнал действий.
 6. [ReadingHistory](adr/0004-reading-history.md) — исключение увиденных постов из лент и раздел «Просмотренное» по [DVP-60](https://sirkor.atlassian.net/browse/DVP-60).
 

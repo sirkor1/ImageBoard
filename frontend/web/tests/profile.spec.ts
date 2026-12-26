@@ -117,6 +117,7 @@ for (const viewer of ["автор", "другой пользователь", "г
     await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
       json: { items: hidden ? [newer] : [newer, older], hasMore: false },
     }));
+    await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
     await page.route(`**/api/posts/${older.id}`, route => route.fulfill({
       json: { id: older.id, publishedAt: older.publishedAt, author: profile, community, text: older.preview },
     }));

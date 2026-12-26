@@ -1,0 +1,98 @@
+using ImageBoard.Modules.Comments.Persistence;
+using ImageBoard.Modules.Posts.Contracts;
+using ImageBoard.Modules.Users.Contracts;
+using ImageBoard.Observability;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace ImageBoard.Modules.Comments.Features;
+
+public interface ICommentService
+{
+    Task<Guid?> CreateAsync(Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken);
+    Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken);
+}
+
+internal sealed class CommentService(
+    CommentsDbContext database,
+    IPublicPosts posts,
+    IPublicProfiles profiles,
+    TimeProvider clock,
+    OperationObserver observer,
+    ILogger<CommentService> logger) : ICommentService
+{
+    public async Task<Guid?> CreateAsync(
+        Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.Create.TelemetryName());
+        if (!await posts.CanReadAsync(postId, cancellationToken))
+        {
+            return Reject(CommentRejection.PostUnavailable);
+        }
+
+        if (request.ParentId is { } parentId && !await database.Comments.AnyAsync(
+            row => row.PostId == postId && row.Id == parentId, cancellationToken))
+        {
+            return Reject(CommentRejection.ParentNotFound);
+        }
+
+        var comment = new Comment
+        {
+            Id = Guid.NewGuid(),
+            PostId = postId,
+            ParentId = request.ParentId,
+            AuthorId = authorId,
+            Text = request.Text.Trim(),
+            CreatedAt = clock.GetUtcNow()
+        };
+        database.Comments.Add(comment);
+        try
+        {
+            await database.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException error) when (error.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.ForeignKeyViolation, ConstraintName: "fk_comments_parent" })
+        {
+            // Родитель мог исчезнуть после проверки.
+            return Reject(CommentRejection.ParentNotFound);
+        }
+
+        operation.Success();
+        TelemetryGuard.Write(logger, static log => log.CommentCreated());
+        return comment.Id;
+
+        Guid? Reject(CommentRejection rejection)
+        {
+            var reason = rejection.TelemetryName();
+            operation.Rejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommentRejected(entry.reason));
+            return null;
+        }
+    }
+
+    public async Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.List.TelemetryName());
+        if (!await posts.CanReadAsync(postId, cancellationToken))
+        {
+            operation.Rejected(CommentRejection.PostUnavailable.TelemetryName());
+            return null;
+        }
+
+        var rows = await database.Comments.AsNoTracking().Where(row => row.PostId == postId)
+            .OrderBy(row => row.CreatedAt).ThenBy(row => row.Id).ToArrayAsync(cancellationToken);
+        if (rows.Length == 0)
+        {
+            operation.Success();
+            return [];
+        }
+
+        var authors = await profiles.GetDisplayNamesAsync(
+            rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken);
+        var items = rows.Select(row => new CommentResponse(row.Id, row.ParentId, row.Text, row.CreatedAt,
+            new(row.AuthorId, authors.GetValueOrDefault(row.AuthorId) ?? "Автор недоступен"))).ToArray();
+        operation.Success();
+        return items;
+    }
+}

@@ -40,6 +40,7 @@ for (const reverse of [false, true]) {
       json: { items: [d, ...posts], hasMore: false },
     }));
     await page.route(`**/api/posts/${a.id}`, route => route.fulfill({ json: { ...posts[2], text: a.preview } }));
+    await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
 
     await page.goto("/register");
     await page.getByRole("link", { name: "Свежее" }).click();
@@ -150,6 +151,8 @@ test("назад из поста возвращает к догруженной 
     ? { items: [a], nextCursor: null }
     : { items: hidden ? [c] : [c, b], nextCursor: cursor } }));
   await page.route(`**/api/posts/${a.id}`, route => route.fulfill({ json: { ...a, text: a.preview } }));
+  await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.goto(path);
   await page.getByRole("button", { name: "Показать ещё" }).click();
   await page.getByRole("link", { name: a.preview }).press("Enter");

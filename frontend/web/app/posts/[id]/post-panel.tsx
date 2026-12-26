@@ -5,6 +5,7 @@ import { usePostRead } from "../use-post-read";
 import { hasContent, isUuid } from "../../api-values";
 import { AuthorLink } from "../../author-link";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
+import { Comments } from "./comments";
 
 type Post = {
   id: string;
@@ -28,7 +29,6 @@ function isPost(value: unknown, id: string): value is Post {
 export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
 
-  if (result === "loading") return <p role="status">Загружаем пост…</p>;
   if (result === "missing") return <h1>Пост недоступен</h1>;
   if (result === "failed") {
     return (
@@ -39,6 +39,15 @@ export function PostPanel({ id }: { id: string }) {
     );
   }
 
+  return (
+    <>
+      {result === "loading" ? <p role="status">Загружаем пост…</p> : <PostContent result={result} />}
+      <Comments postId={id} loadingPost={result === "loading"} />
+    </>
+  );
+}
+
+function PostContent({ result }: { result: Post }) {
   return (
     <>
       <header className="post-meta">

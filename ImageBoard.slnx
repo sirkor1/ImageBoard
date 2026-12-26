@@ -20,6 +20,7 @@
     <Project Path="src/BuildingBlocks/Observability/ImageBoard.Observability.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Comments/ImageBoard.Modules.Comments.csproj" />
     <Project Path="src/Modules/Communities/ImageBoard.Modules.Communities.csproj" />
     <Project Path="src/Modules/Feed/ImageBoard.Modules.Feed.csproj" />
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />

@@ -4,6 +4,7 @@
 @userId = 052360a7-2e6a-4a2e-8e17-dacfbce1b594
 @communityId = 44bd7c17-028e-430f-ad03-3741750bafbf
 @postId = 17f0ac13-e458-44bc-9702-0ae200011630
+@commentId = 0776bd90-156f-4d3e-80db-50c59ab44320
 
 ### Живость процесса
 GET {{api}}/health/live
@@ -77,11 +78,31 @@ Content-Type: application/json
 ### Выйти из сообщества. Для участника ожидается 204, для владельца — 409.
 DELETE {{api}}/api/communities/{{communityId}}/membership
 
+### Комментарий. Скопируй id из ответа 201 в commentId.
+POST {{api}}/api/posts/{{postId}}/comments
+Content-Type: application/json
+
+{
+  "text": "Предлагаю сборник рассказов."
+}
+
+### Ответ в том же посте
+POST {{api}}/api/posts/{{postId}}/comments
+Content-Type: application/json
+
+{
+  "parentId": "{{commentId}}",
+  "text": "С какого рассказа начнём?"
+}
+
 ### Выход из аккаунта. Ожидается 204.
 DELETE {{api}}/api/identity/session
 
 ### Прямая ссылка доступна и гостю. Для скрытого или неизвестного поста ожидается 404.
 GET {{api}}/api/posts/{{postId}}
+
+### Обсуждение доступно и после выхода
+GET {{api}}/api/posts/{{postId}}/comments
 
 ### Свежее. При наличии nextCursor передай его в параметре cursor для следующей страницы.
 GET {{api}}/api/feed/fresh?limit=2

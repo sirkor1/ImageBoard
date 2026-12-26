@@ -4,7 +4,7 @@
 
 ## Порядок запуска
 
-Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схемы `identity`, `users`, `communities` и `posts` и ведут историю в `public.goose_db_version`. Затем последовательно применяются миграции [Identity](../src/Modules/Identity/Persistence/Migrations/), [Users](../src/Modules/Users/Persistence/Migrations/), [Communities](../src/Modules/Communities/Persistence/Migrations/) и [Posts](../src/Modules/Posts/Persistence/Migrations/) с отдельной историей `goose_db_version` в каждой схеме. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.
+Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схемы `identity`, `users`, `communities`, `posts` и `comments` и ведут историю в `public.goose_db_version`. Затем последовательно применяются миграции [Identity](../src/Modules/Identity/Persistence/Migrations/), [Users](../src/Modules/Users/Persistence/Migrations/), [Communities](../src/Modules/Communities/Persistence/Migrations/), [Posts](../src/Modules/Posts/Persistence/Migrations/) и [Comments](../src/Modules/Comments/Persistence/Migrations/) с отдельной историей `goose_db_version` в каждой схеме. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.
 
 При запуске через Aspire ресурс `migrator` выполняет все группы после готовности базы. Он готовит локальную роль `imageboard_api`, а API получает её сгенерированный пароль через `PGPASSWORD`. Права роли совпадают с правами для развёртывания ниже. При ненулевом коде мигратора Aspire оставляет API в ожидании.
 
@@ -17,9 +17,12 @@
 3. Выдай мигратору Users `USAGE` и `CREATE` в схеме `users`. Выполни `imageboard-migrator -root <каталог-поставки> -phase users` с её подключением.
 4. Выдай мигратору Communities `USAGE` и `CREATE` в схеме `communities`. Выполни `imageboard-migrator -root <каталог-поставки> -phase communities` с её подключением.
 5. Выдай мигратору Posts `USAGE` и `CREATE` в схеме `posts`. Выполни `imageboard-migrator -root <каталог-поставки> -phase posts` с её подключением.
-6. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users`, `communities` и `posts`. Для `identity.accounts`, `communities.communities`, `communities.memberships` и `posts.posts` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Для [выхода из сообщества](../docs/specifications/0011-community-membership.md) выдай `SELECT, DELETE` на представление `communities.removable_memberships`. Прямое удаление из `communities.memberships` должно оставаться запрещённым. Запусти API с `ConnectionStrings__imageboard` для этой роли.
+6. Выдай мигратору Comments `USAGE` и `CREATE` в схеме `comments`. Выполни `imageboard-migrator -root <каталог-поставки> -phase comments` с её подключением.
+7. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users`, `communities`, `posts` и `comments`. Для `identity.accounts`, `communities.communities`, `communities.memberships`, `posts.posts` и `comments.comments` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Для [выхода из сообщества](../docs/specifications/0011-community-membership.md) выдай `SELECT, DELETE` на представление `communities.removable_memberships`. Прямое удаление из `communities.memberships` должно оставаться запрещённым. Запусти API с `ConnectionStrings__imageboard` для этой роли.
 
 Продолжай выкладку после кода `0` всех фаз. Мигратор отклоняет внешние ключи между схемами модулей. Связь между членством и сообществом находится внутри схемы `communities`. Для отката приложения к версии без сообществ оставь обе таблицы и историю в базе.
+
+Ответ ссылается на родителя внутри схемы `comments` по паре из UUID поста и комментария. При откате к версии без обсуждений сохрани `comments.comments` и `comments.goose_db_version`.
 
 ## Переход с EF и восстановление
 

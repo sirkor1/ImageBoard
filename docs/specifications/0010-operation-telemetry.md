@@ -33,6 +33,8 @@
 | `posts.author` | `not_found` | — |
 | `posts.latest` | — | — |
 | `feed.fresh` | `invalid_cursor`, `invalid_limit` | 6001 FreshFeedRejected |
+| `comments.create` | `post_unavailable`, `parent_not_found` | 7001 CommentCreated, 7002 CommentRejected |
+| `comments.list` | `post_unavailable` | — |
 
 Для [членства](0011-community-membership.md) события 1003 и 1004 фиксируют фактическое изменение. Повтор без изменения даёт только успешное измерение и трассировку. Событие 1005 фиксирует отказ владельцу.
 

@@ -15,6 +15,8 @@
 | `identity.register` | `username_taken` | 3001 AccountRegistered, 3002 UsernameTaken, 3006 RegistrationUnavailable |
 | `identity.signin` | `invalid_credentials`, `rate_limited` | 3003 SignedIn, 3004 SignInRejected |
 | `identity.signout` | — | 3005 SignedOut |
+| `identity.usernames` | — | — |
+| `users.profile.display_names` | — | — |
 | `users.profile.get` | `not_found` | — |
 | `users.profile.update` | `not_found` | 2001 ProfileUpdated |
 | `communities.create` | `name_taken` | 1001 CommunityCreated, 1002 CommunityNameTaken |
@@ -29,6 +31,8 @@
 | `posts.create` | `publishing_denied` | 5001 PostPublished, 5002 PostPublishingDenied |
 | `posts.get` | `not_found` | — |
 | `posts.author` | `not_found` | — |
+| `posts.latest` | — | — |
+| `feed.fresh` | `invalid_cursor`, `invalid_limit` | 6001 FreshFeedRejected |
 
 Для [членства](0011-community-membership.md) события 1003 и 1004 фиксируют фактическое изменение. Повтор без изменения даёт только успешное измерение и трассировку. Событие 1005 фиксирует отказ владельцу.
 

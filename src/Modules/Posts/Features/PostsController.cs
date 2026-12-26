@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Identity.Contracts;
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Posts.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -108,15 +109,12 @@ public sealed record CreatePostRequest(
 /// <summary>Идентификатор опубликованного поста.</summary>
 public sealed record CreatePostResponse(Guid Id);
 
-/// <summary>Ссылка на публичный профиль автора.</summary>
-public sealed record PostAuthor(Guid UserId, string DisplayName);
-
 /// <summary>Публикация, доступная читателю по прямой ссылке.</summary>
 public sealed record PostResponse(
     Guid Id, string Text, DateTimeOffset PublishedAt, PostAuthor Author, CommunitySummary? Community);
 
 /// <summary>Начало публикации и ссылки на пост и его сообщество в профиле автора.</summary>
-public sealed record AuthorPost(Guid Id, string Preview, DateTimeOffset PublishedAt, CommunitySummary? Community);
+public sealed record AuthorPost(Guid Id, string Preview, DateTimeOffset PublishedAt, PostCommunity? Community);
 
 /// <summary>Порция доступных постов одного автора, начиная с самых новых.</summary>
 public sealed record AuthorPostsPage(IReadOnlyList<AuthorPost> Items, bool HasMore);

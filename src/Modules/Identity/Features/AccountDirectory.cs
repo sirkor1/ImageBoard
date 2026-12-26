@@ -1,13 +1,25 @@
 using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Identity.Persistence;
+using ImageBoard.Observability;
 using Microsoft.EntityFrameworkCore;
 
 namespace ImageBoard.Modules.Identity.Features;
 
-internal sealed class AccountDirectory(IdentityDbContext database) : IAccountDirectory
+internal sealed class AccountDirectory(IdentityDbContext database, OperationObserver observer) : IAccountDirectory
 {
     public Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken) =>
         database.Accounts.Where(account => account.Id == userId)
             .Select(account => account.Username)
             .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(
+        Guid[] userIds, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(IdentityOperation.Usernames.TelemetryName());
+        var names = await database.Accounts.Where(account => userIds.Contains(account.Id))
+            .Select(account => new { account.Id, account.Username })
+            .ToDictionaryAsync(account => account.Id, account => account.Username, cancellationToken);
+        operation.Success();
+        return names;
+    }
 }

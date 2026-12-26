@@ -1,4 +1,5 @@
 using ImageBoard.Modules.Communities.Contracts;
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Posts.Persistence;
 using ImageBoard.Modules.Users.Contracts;
 using ImageBoard.Observability;
@@ -23,7 +24,7 @@ internal sealed class PostService(
     IPublicProfiles profiles,
     TimeProvider clock,
     OperationObserver observer,
-    ILogger<PostService> logger) : IPostService
+    ILogger<PostService> logger) : IPostService, IPublicPosts
 {
     public async Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken)
     {
@@ -75,34 +76,60 @@ internal sealed class PostService(
         Guid authorId, PostCursor? before, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.ListAuthor.TelemetryName());
-        if (await profiles.GetAsync(authorId, cancellationToken) is null)
+        if (await profiles.GetAsync(authorId, cancellationToken) is not { } author)
         {
             operation.Rejected(PostRejection.NotFound.TelemetryName());
             return null;
         }
 
-        var page = await ReadPageAsync(authorId, before, cancellationToken);
+        const int pageSize = 10;
+        var items = await ReadPageAsync(VisiblePosts.Where(row => row.AuthorId == authorId),
+            author, before, pageSize + 1, cancellationToken);
+        var page = items.Take(pageSize).Select(item =>
+            new AuthorPost(item.Id, item.Preview, item.PublishedAt, item.Community)).ToArray();
         operation.Success();
-        return page;
+        return new(page, items.Count > pageSize);
     }
 
-    private async Task<AuthorPostsPage> ReadPageAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken)
+    public async Task<PublicPostBatch> ReadLatestAsync(
+        int count, PublicationBoundary? before, CancellationToken cancellationToken)
     {
-        const int pageSize = 10;
-        var items = new List<AuthorPost>(pageSize);
-        while (true)
+        using var operation = observer.Start(PostOperation.Latest.TelemetryName());
+        // Фиксируем только состав публикаций. Скрытие и доступность ссылок проверяем сейчас.
+        var snapshot = before?.Snapshot ?? await database.Database
+            .SqlQueryRaw<string>("SELECT pg_current_snapshot()::text AS \"Value\"")
+            .SingleAsync(cancellationToken);
+        var query = database.Posts.FromSql($"""
+            SELECT * FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
+            """);
+        var items = await ReadPageAsync(Visible(query), null,
+            before is null ? null : new(before.PublishedAt, before.Id), count, cancellationToken);
+        operation.Success();
+        return new(snapshot, items);
+    }
+
+    private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
+        PostCursor? before, int count, CancellationToken cancellationToken)
+    {
+        var items = new List<PostPreview>(count);
+        while (items.Count < count)
         {
-            var query = VisiblePosts.Where(row => row.AuthorId == authorId);
+            var remaining = query;
             if (before is not null)
             {
-                query = query.Where(row => EF.Functions.LessThan(
+                remaining = query.Where(row => EF.Functions.LessThan(
                     ValueTuple.Create(row.PublishedAt, row.Id), ValueTuple.Create(before.PublishedAt, before.Id)));
             }
 
-            var rows = await query.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
-                .Take(pageSize + 1)
-                .Select(row => new { row.Id, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
+            var rows = await remaining.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
+                .Take(count)
+                .Select(row => new { row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
                 .ToArrayAsync(cancellationToken);
+            if (rows.Length == 0) break;
+
+            var authors = author is null
+                ? await profiles.GetDisplayNamesAsync(rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken)
+                : null;
             var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
             var summaries = ids.Length == 0 ? null : await communities.GetSummariesAsync(ids, cancellationToken);
             foreach (var row in rows)
@@ -113,24 +140,23 @@ internal sealed class PostService(
                     continue;
                 }
 
-                if (items.Count == pageSize)
-                {
-                    return new(items, HasMore: true);
-                }
+                var name = author?.DisplayName ?? authors?.GetValueOrDefault(row.AuthorId);
+                if (name is null) continue;
 
-                items.Add(new(row.Id, row.Preview, row.PublishedAt, community));
+                items.Add(new(row.Id, row.Preview, row.PublishedAt, new(row.AuthorId, name),
+                    community is null ? null : new(community.Id, community.Name)));
+                if (items.Count == count) break;
             }
 
-            if (rows.Length <= pageSize)
-            {
-                return new(items, HasMore: false);
-            }
-
-            // Пропуски из-за недоступных сообществ не должны обрывать страницу.
+            if (rows.Length < count) break;
+            // Пропуски из-за недоступных авторов и сообществ не должны обрывать страницу.
             before = new(rows[^1].PublishedAt, rows[^1].Id);
         }
+
+        return items;
     }
 
     // В MVP скрытый пост недоступен всем, включая автора.
-    private IQueryable<Post> VisiblePosts => database.Posts.AsNoTracking().Where(row => !row.IsHidden);
+    private IQueryable<Post> VisiblePosts => Visible(database.Posts);
+    private static IQueryable<Post> Visible(IQueryable<Post> posts) => posts.AsNoTracking().Where(row => !row.IsHidden);
 }

@@ -17,6 +17,10 @@ internal sealed class PostsDbContext(DbContextOptions<PostsDbContext> options) :
         post.Property(row => row.Text).HasColumnName("text").HasMaxLength(Post.TextMaxLength);
         post.Property(row => row.PublishedAt).HasColumnName("published_at");
         post.Property(row => row.IsHidden).HasColumnName("is_hidden");
+        post.Property<ulong>("CreatedXid").HasColumnName("created_xid")
+            .HasColumnType("xid8").HasDefaultValueSql("pg_current_xact_id()");
+        post.HasIndex(row => new { row.PublishedAt, row.Id })
+            .IsDescending().HasFilter("NOT is_hidden").HasDatabaseName("ix_posts_fresh");
         post.HasIndex(row => new { row.AuthorId, row.PublishedAt, row.Id })
             .IsDescending(false, true, true).HasFilter("NOT is_hidden")
             .HasDatabaseName("ix_posts_author");

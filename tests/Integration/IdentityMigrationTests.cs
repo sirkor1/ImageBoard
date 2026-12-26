@@ -61,6 +61,9 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226075400 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226081500 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226085000 AND is_applied"));
+        Assert.True(await ScalarAsync<bool>(connection, "SELECT to_regclass('posts.ix_posts_fresh') IS NOT NULL"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -227,6 +230,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'Личный', now(), false);
             """);
         Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM posts.posts WHERE community_id IS NULL"));
+        Assert.Equal(2L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, pg_current_snapshot())"));
     }
 
     [Fact]

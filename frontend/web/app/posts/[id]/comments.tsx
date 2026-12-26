@@ -1,34 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { accountChanges } from "../../account-changes";
 import { hasContent, isUuid } from "../../api-values";
-import { AuthorLink, authorLabel } from "../../author-link";
+import { authorLabel } from "../../author-link";
 import { usePostRead, useRefreshOnReturn } from "../use-post-read";
-
-type Comment = {
-  id: string;
-  parentId: string | null;
-  text: string;
-  createdAt: string;
-  author: { userId: string; displayName: string };
-};
+import { appendItem, isComment, isDiscussion, type Comment } from "./comment-data";
+import { CommentList } from "./comment-list";
 
 const limit = 2000;
 const unconfirmed = "Не удалось подтвердить отправку. Проверьте обсуждение перед повтором.";
-
-function isDiscussion(value: unknown): value is Comment[] {
-  if (!Array.isArray(value)) return false;
-  const ids = new Set<string>();
-  for (const item of value) {
-    if (!isUuid(item?.id) || ids.has(item.id) || !hasContent(item.text) ||
-      !isUuid(item.author?.userId) || typeof item.author.displayName !== "string" ||
-      typeof item.createdAt !== "string" || !Number.isFinite(Date.parse(item.createdAt))) return false;
-    ids.add(item.id);
-  }
-  return value.every(item => item.parentId === null || (item.parentId !== item.id && ids.has(item.parentId)));
-}
 
 type Session = "loading" | "guest" | "failed" | "signedIn";
 
@@ -77,11 +59,46 @@ function useCommentSession() {
 
 export function Comments({ postId, loadingPost }: { postId: string; loadingPost: boolean }) {
   const url = `/api/posts/${postId}/comments`;
-  const { result, refresh } = usePostRead(url, postId, isDiscussion);
+  const { result, refresh, update } = usePostRead(url, postId, isDiscussion);
   const session = useCommentSession();
 
+  const items = Array.isArray(result) ? result : undefined;
+  const byId = useMemo(() => items && new Map(items.map(item => [item.id, item])), [items]);
+  const form = useRef<FormHandle>(null);
+  const choose = useCallback((id: string) => form.current?.choose(id), []);
+  const [pending, setPending] = useState(false);
+  const [focusId, setFocusId] = useState<string>();
+  const onFocused = useCallback(() => setFocusId(undefined), []);
+
+  useEffect(() => {
+    function followHash() {
+      const id = window.location.hash.slice("#comment-".length);
+      if (window.location.hash.startsWith("#comment-") && isUuid(id)) setFocusId(id);
+    }
+    followHash();
+    window.addEventListener("hashchange", followHash);
+    return () => window.removeEventListener("hashchange", followHash);
+  }, []);
+
+  function saved(value: unknown, parentId: string | null) {
+    if (isComment(value) && value.parentId === parentId && value.author.userId === session.userId) {
+      update(current => appendItem(current, value));
+    } else {
+      refresh();
+    }
+    if (value && typeof value === "object" && "id" in value && isUuid(value.id)) setFocusId(value.id);
+  }
+
   return (
-    <section className="comments" aria-labelledby="discussion" hidden={loadingPost}>
+    <section className="comments" aria-labelledby="discussion" hidden={loadingPost}
+      onClick={event => {
+        // Повторный переход по той же ссылке не вызывает hashchange.
+        const link = event.target instanceof Element ? event.target.closest("a") : null;
+        if (link?.hash.startsWith("#comment-") && link.hash === window.location.hash &&
+          !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          setFocusId(link.hash.slice("#comment-".length));
+        }
+      }}>
       <h2 id="discussion">Комментарии{Array.isArray(result) && <span aria-hidden="true">{result.length}</span>}</h2>
       {result === "loading" && <p role="status">Загружаем комментарии…</p>}
       {result === "missing" && <p role="alert" className="error">Обсуждение недоступно.</p>}
@@ -91,39 +108,46 @@ export function Comments({ postId, loadingPost }: { postId: string; loadingPost:
           <button type="button" onClick={refresh}>Повторить загрузку</button>
         </>
       )}
-      <Discussion key={session.userId} url={url} items={Array.isArray(result) ? result : undefined}
-        session={session} refresh={refresh} />
+      {items && byId && (
+        <fieldset className="comment-list" disabled={pending}>
+          <CommentList items={items} byId={byId} signedIn={session.state === "signedIn"} choose={choose}
+            focusId={loadingPost ? undefined : focusId} onFocused={onFocused} />
+        </fieldset>
+      )}
+      <CommentForm key={session.userId} ref={form} url={url} byId={byId} session={session}
+        refresh={refresh} saved={saved} pending={pending} setPending={setPending} />
     </section>
   );
 }
 
-type DiscussionProps = {
+type FormHandle = { choose: (id: string | null) => void };
+
+type FormProps = {
+  ref: Ref<FormHandle>;
   url: string;
-  items?: Comment[];
+  byId?: Map<string, Comment>;
   session: ReturnType<typeof useCommentSession>;
   refresh: () => void;
+  saved: (value: unknown, parentId: string | null) => void;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
 };
 
-function Discussion({ url, items, session, refresh }: DiscussionProps) {
+function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPending }: FormProps) {
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [created, setCreated] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
   const submission = useRef<AbortController | null>(null);
   const signedIn = session.state === "signedIn";
 
-  useEffect(() => () => submission.current?.abort(), []);
-  useEffect(() => {
-    if (created && items) {
-      document.getElementById(`comment-${created}`)?.focus();
-      setCreated(undefined);
-    }
-  }, [created, items]);
+  useEffect(() => () => {
+    submission.current?.abort();
+    setPending(false);
+  }, [setPending]);
+  useImperativeHandle(ref, () => ({ choose }), []);
 
-  if (!items) return null;
-  const byId = new Map(items.map(item => [item.id, item]));
+  if (!byId) return null;
   const target = parentId && byId.get(parentId);
 
   function choose(id: string | null) {
@@ -153,8 +177,7 @@ function Discussion({ url, items, session, refresh }: DiscussionProps) {
         if (request.signal.aborted) return;
         setText("");
         setParentId(null);
-        if (isUuid(body?.id)) setCreated(body.id);
-        refresh();
+        saved(body, parentId);
       } else if (response.status === 401) {
         setError("Сессия завершена. Войдите снова, чтобы отправить комментарий.");
         session.refresh();
@@ -175,29 +198,6 @@ function Discussion({ url, items, session, refresh }: DiscussionProps) {
 
   return (
     <>
-      {items.length === 0 ? <p className="hint">Пока нет комментариев.</p> : (
-        <ol>
-          {items.map(item => {
-            const parent = item.parentId && byId.get(item.parentId);
-            return (
-              <li key={item.id} id={`comment-${item.id}`} tabIndex={-1}>
-                <div className="field-footer">
-                  <AuthorLink {...item.author} />
-                  <time className="hint" dateTime={item.createdAt}>
-                    {new Date(item.createdAt).toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}
-                  </time>
-                </div>
-                {parent && <a className="parent-link" href={`#comment-${parent.id}`}>
-                  В ответ на комментарий · {authorLabel(parent.author.displayName)}
-                </a>}
-                <p dir="auto">{item.text}</p>
-                {signedIn && <button className="secondary" type="button" disabled={pending}
-                  onClick={() => choose(item.id)}>Ответить</button>}
-              </li>
-            );
-          })}
-        </ol>
-      )}
       {session.state === "loading" && <p className="hint" role="status">Проверяем сессию…</p>}
       {session.state === "guest" && <p><Link href="/login">Войдите</Link>, чтобы оставить комментарий.</p>}
       {session.state === "failed" && (

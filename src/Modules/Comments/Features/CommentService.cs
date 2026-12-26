@@ -10,7 +10,7 @@ namespace ImageBoard.Modules.Comments.Features;
 
 public interface ICommentService
 {
-    Task<Guid?> CreateAsync(Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken);
+    Task<CommentResponse?> CreateAsync(Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken);
     Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken);
 }
 
@@ -22,7 +22,7 @@ internal sealed class CommentService(
     OperationObserver observer,
     ILogger<CommentService> logger) : ICommentService
 {
-    public async Task<Guid?> CreateAsync(
+    public async Task<CommentResponse?> CreateAsync(
         Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.Create.TelemetryName());
@@ -37,6 +37,9 @@ internal sealed class CommentService(
             return Reject(CommentRejection.ParentNotFound);
         }
 
+        // Сбой чтения профиля не должен превращать уже зафиксированную запись в ошибку отправки.
+        var authors = await profiles.GetDisplayNamesAsync([authorId], cancellationToken);
+        var now = clock.GetUtcNow();
         var comment = new Comment
         {
             Id = Guid.NewGuid(),
@@ -44,7 +47,8 @@ internal sealed class CommentService(
             ParentId = request.ParentId,
             AuthorId = authorId,
             Text = request.Text.Trim(),
-            CreatedAt = clock.GetUtcNow()
+            // Сохраняем ту же точность до микросекунд, с которой PostgreSQL вернёт время в GET.
+            CreatedAt = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond))
         };
         database.Comments.Add(comment);
         try
@@ -60,9 +64,9 @@ internal sealed class CommentService(
 
         operation.Success();
         TelemetryGuard.Write(logger, static log => log.CommentCreated());
-        return comment.Id;
+        return ToResponse(comment, authors);
 
-        Guid? Reject(CommentRejection rejection)
+        CommentResponse? Reject(CommentRejection rejection)
         {
             var reason = rejection.TelemetryName();
             operation.Rejected(reason);
@@ -90,9 +94,12 @@ internal sealed class CommentService(
 
         var authors = await profiles.GetDisplayNamesAsync(
             rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken);
-        var items = rows.Select(row => new CommentResponse(row.Id, row.ParentId, row.Text, row.CreatedAt,
-            new(row.AuthorId, authors.GetValueOrDefault(row.AuthorId) ?? "Автор недоступен"))).ToArray();
+        var items = rows.Select(row => ToResponse(row, authors)).ToArray();
         operation.Success();
         return items;
     }
+
+    private static CommentResponse ToResponse(Comment row, IReadOnlyDictionary<Guid, string> authors) =>
+        new(row.Id, row.ParentId, row.Text, row.CreatedAt,
+            new(row.AuthorId, authors.GetValueOrDefault(row.AuthorId) ?? "Автор недоступен"));
 }

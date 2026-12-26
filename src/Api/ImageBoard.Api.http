@@ -78,7 +78,7 @@ Content-Type: application/json
 ### Выйти из сообщества. Для участника ожидается 204, для владельца — 409.
 DELETE {{api}}/api/communities/{{communityId}}/membership
 
-### Комментарий. Скопируй id из ответа 201 в commentId.
+### Комментарий. Ответ 201 содержит реплику в формате GET. Скопируй id в commentId.
 POST {{api}}/api/posts/{{postId}}/comments
 Content-Type: application/json
 

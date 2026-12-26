@@ -44,9 +44,34 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
 
         signals.AssertOperations("comments.create", "success", "success", "success");
         signals.AssertOperations("comments.list", "success", "success");
-        signals.AssertOperations("users.profile.display_names", "success", "success");
+        signals.AssertOperations("users.profile.display_names", "success", "success", "success", "success", "success");
         Assert.Equal(3, signals.Logs.Count(log => log.Id is { Id: 7001, Name: "CommentCreated" }));
         signals.AssertNoLeaks("PrivateCommentMarker", visitor.DisplayName, visitor.UserId.ToString(), "db.query.text");
+    }
+
+    [Fact]
+    public async Task CreatedRepresentationsMatchThePersistedRootAndReply()
+    {
+        using var client = fixture.CreateClient();
+        var author = await SignInAsync(client);
+        var postId = await CreatePostAsync(client);
+        var path = PathFor(postId);
+        var root = await SubmitAsync(null);
+        var reply = await SubmitAsync(root.Id);
+        Assert.Equal([root, reply], await ReadAsync(client, path));
+
+        async Task<Item> SubmitAsync(Guid? parentId)
+        {
+            using var response = await client.PostAsJsonAsync(path, new { text = $" {Text} ", parentId });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var item = Assert.IsType<Item>(await response.Content.ReadFromJsonAsync<Item>());
+            Assert.NotEqual(Guid.Empty, item.Id);
+            Assert.Equal($"/posts/{postId}#comment-{item.Id}", response.Headers.Location?.OriginalString);
+            Assert.Equal(new Item(item.Id, parentId, Text, item.CreatedAt, author), item);
+            Assert.Equal(TimeSpan.Zero, item.CreatedAt.Offset);
+            return item;
+        }
     }
 
     [Fact]
@@ -170,6 +195,7 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
 
     [Theory]
     [InlineData("SELECT ON posts.posts")]
+    [InlineData("SELECT ON users.profiles")]
     [InlineData("INSERT ON comments.comments")]
     [InlineData("SELECT ON comments.comments")]
     public async Task StorageFailuresDoNotMasqueradeAsRejectionOrEmptyDiscussion(string privilege)
@@ -224,9 +250,17 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
     {
         using var response = await client.PostAsJsonAsync(path, payload);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var property = Assert.Single((await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateObject());
-        Assert.Equal("id", property.Name);
-        var id = property.Value.GetGuid();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        if (path.EndsWith("/comments", StringComparison.Ordinal))
+        {
+            Assert.Equal(["author", "createdAt", "id", "parentId", "text"],
+                body.EnumerateObject().Select(field => field.Name).Order(StringComparer.Ordinal));
+        }
+        else
+        {
+            Assert.Equal("id", Assert.Single(body.EnumerateObject()).Name);
+        }
+        var id = body.GetProperty("id").GetGuid();
         Assert.NotEqual(Guid.Empty, id);
         return id;
     }

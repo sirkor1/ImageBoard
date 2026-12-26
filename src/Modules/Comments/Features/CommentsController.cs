@@ -31,17 +31,17 @@ public sealed class CommentsController(ICommentService comments, ICurrentUser cu
     [Authorize]
     [EndpointSummary("Оставить комментарий или ответ от имени текущего пользователя")]
     [Consumes("application/json", "application/*+json")]
-    [ProducesResponseType<CreateCommentResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<CommentResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
-    public async Task<ActionResult<CreateCommentResponse>> CreateAsync(
+    public async Task<ActionResult<CommentResponse>> CreateAsync(
         Guid postId, [FromBody] CreateCommentRequest request, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } authorId) return Unauthorized();
 
-        var id = await comments.CreateAsync(postId, authorId, request, cancellationToken);
-        return id.HasValue ? StatusCode(StatusCodes.Status201Created, new CreateCommentResponse(id.Value)) : NotFound();
+        var item = await comments.CreateAsync(postId, authorId, request, cancellationToken);
+        return item is null ? NotFound() : Created($"/posts/{postId}#comment-{item.Id}", item);
     }
 }
 
@@ -59,9 +59,6 @@ public sealed record CreateCommentRequest(
         }
     }
 }
-
-/// <summary>Идентификатор сохранённого комментария.</summary>
-public sealed record CreateCommentResponse(Guid Id);
 
 /// <summary>Публичные данные автора комментария.</summary>
 public sealed record CommentAuthor(Guid UserId, string DisplayName);

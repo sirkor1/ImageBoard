@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // Повторно проверяем сессию или видимость постов после возврата во вкладку или из кеша навигации.
 export function useRefreshOnReturn(refresh: () => void) {
@@ -18,17 +18,26 @@ export function useRefreshOnReturn(refresh: () => void) {
   }, [refresh]);
 }
 
-export function usePostRead<T>(url: string, id: string, validate: (value: unknown, id: string) => value is T) {
+export function usePostRead<T extends object>(url: string, id: string, validate: (value: unknown, id: string) => value is T) {
   const [result, setResult] = useState<T | "loading" | "missing" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
+  const reading = useRef(true);
   const refresh = useCallback(() => {
+    reading.current = true;
     setResult("loading");
     setAttempt(value => value + 1);
   }, []);
 
+  const update = useCallback((change: (current: T) => T) => {
+    // При возврате на вкладку GET мог начаться до фиксации POST. Проверяем доступ и данные заново.
+    if (reading.current) return refresh();
+    setResult(current => typeof current === "object" ? change(current) : current);
+  }, [refresh]);
+
   useRefreshOnReturn(refresh);
 
   useEffect(() => {
+    reading.current = true;
     const request = new AbortController();
     async function read() {
       try {
@@ -39,6 +48,8 @@ export function usePostRead<T>(url: string, id: string, validate: (value: unknow
         setResult(validate(body, id) ? body : "failed");
       } catch {
         if (!request.signal.aborted) setResult("failed");
+      } finally {
+        if (!request.signal.aborted) reading.current = false;
       }
     }
 
@@ -46,5 +57,5 @@ export function usePostRead<T>(url: string, id: string, validate: (value: unknow
     return () => request.abort();
   }, [url, id, attempt, validate]);
 
-  return { result, refresh };
+  return { result, refresh, update };
 }

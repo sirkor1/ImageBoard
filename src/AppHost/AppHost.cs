@@ -22,10 +22,17 @@ var migrator = builder.AddExecutable("migrator", "go", "../../database/migrator"
 var apiConnection = ReferenceExpression.Create(
     $"Host={endpoint.Property(EndpointProperty.Host)};Port={endpoint.Property(EndpointProperty.Port)};Database={DatabaseName};Username=imageboard_api");
 
-builder.AddDotnetProject("api", "../Api/ImageBoard.Api.csproj")
+var api = builder.AddDotnetProject("api", "../Api/ImageBoard.Api.csproj")
     .WithEnvironment("ConnectionStrings__imageboard", apiConnection)
     .WithEnvironment("PGPASSWORD", apiPassword)
     .WaitForCompletion(migrator)
     .WithHttpHealthCheck("/health/ready");
+
+if (builder.ExecutionContext.IsRunMode)
+{
+    builder.AddNextJsApp("web", "../../frontend/web")
+        .WithEnvironment("IMAGEBOARD_API_URL", api.GetEndpoint("http"))
+        .WaitFor(api);
+}
 
 builder.Build().Run();

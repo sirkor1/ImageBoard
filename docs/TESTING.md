@@ -15,7 +15,7 @@ xUnit запускает приложение через `WebApplicationFactory<
 - [Проверки членства](../tests/Integration/CommunityTests.Membership.cs) сверяют роль из HTTP с правом публикации через `ICommunityPermissions`, включая конкурентное вступление, выход, запрет выхода владельца и изоляцию сообществ. [Тесты миграций](../tests/Integration/IdentityMigrationTests.cs) проверяют сохранение владельца и права удаления через представление. Для проверки интерфейса выполни `npm test -- membership.spec.ts` из [frontend/web](../frontend/web/README.md).
 - [PostgresReadinessTests](../tests/Integration/PostgresReadinessTests.cs) проверяют поведение без строки подключения и при обращении к отсутствующей базе. Отдельный сценарий приостанавливает PostgreSQL с открытым соединением и возобновляет его. На одном экземпляре API ожидаются ответы готовности `200 → 503 → 200` и живость `200` во время отказа.
 
-Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost, сетевые порты и приём трассировок панелью проверь отдельно по [инструкции запуска](../README.md).
+Фильтр `dotnet test ImageBoard.slnx --filter "Category!=Docker"` оставляет только проверки без контейнеров. Полный прогон требует поддержки `docker pause`. Запуск через AppHost и приём трассировок панелью проверь по [инструкции запуска](../README.md). Для [проверки веб-клиента через Aspire](specifications/0012-aspire-web.md#приёмка) используй реальный API со сменой порта.
 
 ### Телеметрия операций
 

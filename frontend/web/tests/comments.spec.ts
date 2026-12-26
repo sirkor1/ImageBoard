@@ -142,6 +142,143 @@ test("черновик сохраняется только в том же акк
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
+test("обрыв тела входа после смены cookie сбрасывает чужой черновик в соседней вкладке", async ({ page, context }) => {
+  let writes = 0;
+  await page.route(api, route => {
+    if (route.request().method() === "POST") writes++;
+    return route.fulfill({ json: [root] });
+  });
+  await page.route(session, async route => {
+    const cookie = await route.request().headerValue("cookie");
+    return route.fulfill({ json: cookie?.includes("ImageBoard.Session=second") ? other : author });
+  });
+  await page.goto(path);
+  await page.getByRole("button", { name: "Ответить" }).click();
+  await page.getByLabel("Ваш ответ").fill("Текст первого пользователя");
+
+  const login = await context.newPage();
+  await login.route(session, async route => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 200, body: "{", headers: {
+        "Set-Cookie": "ImageBoard.Session=second; Path=/; HttpOnly; SameSite=Strict",
+      } });
+    }
+    const cookie = await route.request().headerValue("cookie");
+    return cookie?.includes("ImageBoard.Session=second")
+      ? route.fulfill({ json: { ...other, username: "second" } })
+      : route.fulfill({ status: 401 });
+  });
+  await login.route("**/api/users/*/profile", route => route.fulfill({ json: other }));
+  await login.goto("/login");
+  await login.getByLabel("Имя пользователя").fill("second");
+  await login.getByLabel("Пароль", { exact: true }).fill("Synthetic password 18");
+  await login.getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
+  await expect(login.getByRole("heading", { name: "Вы вошли" })).toBeVisible();
+  expect(writes).toBe(0);
+});
+
+test("смена аккаунта без уведомления блокирует запись и не повторяет POST", async ({ page }) => {
+  let user = author;
+  const expectedUsers: (string | null)[] = [];
+  await page.route(session, route => route.fulfill({ json: user }));
+  await page.route(api, async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: [] });
+    expectedUsers.push(await route.request().headerValue("X-Expected-User-Id"));
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto(path);
+  const draft = page.getByLabel("Ваш комментарий");
+  await draft.fill("Чужой черновик");
+  user = other;
+  await page.getByRole("button", { name: "Отправить комментарий" }).click();
+  await expect(draft).toHaveValue("");
+  await expect(page.getByText("Аккаунт изменился. Комментарий не отправлен.")).toBeVisible();
+  await expect(page.getByText("Пока нет комментариев.")).toBeVisible();
+  await draft.fill("Текст второго пользователя");
+  await expect(page.getByText("Аккаунт изменился. Комментарий не отправлен.")).toHaveCount(0);
+  expect(expectedUsers).toEqual([author.userId]);
+});
+
+for (const status of [403, 404]) {
+  test(`скрытие поста при отправке убирает текст и автора после ${status}`, async ({ page }) => {
+    let hidden = false;
+    await page.route(`**/api${path}`, route => hidden ? route.fulfill({ status }) : route.fallback());
+    await page.route(api, route => {
+      if (route.request().method() === "POST") hidden = true;
+      return hidden ? route.fulfill({ status }) : route.fulfill({ json: [root] });
+    });
+    await page.goto(path);
+    await expect(page.getByText("Книжные новинки")).toBeVisible();
+    await page.getByLabel("Ваш комментарий").fill("Новая реплика");
+    await page.getByRole("button", { name: "Отправить комментарий" }).click();
+    await expect(page.getByRole("heading", { name: "Пост недоступен" })).toBeVisible();
+    await expect(page.getByText("Книжные новинки")).toHaveCount(0);
+    await expect(page.getByText(other.displayName)).toHaveCount(0);
+    await expect(page.getByText(root.text)).toHaveCount(0);
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+  });
+}
+
+for (const submitting of [false, true]) {
+  test(`сбой чтения поста при восстановлении сохраняет ${submitting ? "подтверждение записи" : "черновик ответа"}`, async ({ page }) => {
+    let failed = false;
+    let saved = false;
+    let writes = 0;
+    const save = Promise.withResolvers<void>();
+    await page.route(`**/api${path}`, route => failed ? route.fulfill({ status: 500 }) : route.fallback());
+    await page.route(api, async route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: saved ? [root, reply] : [root] });
+      writes++;
+      await save.promise;
+      saved = true;
+      await route.fulfill({ status: 201, json: reply });
+    });
+    await page.goto(path);
+    await page.getByRole("button", { name: "Ответить" }).click();
+    await page.getByLabel("Ваш ответ").fill(reply.text);
+    if (submitting) {
+      await page.getByRole("button", { name: "Отправить ответ" }).click();
+      await expect.poll(() => writes).toBe(1);
+    }
+    failed = true;
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect(page.getByText("Не удалось загрузить пост.")).toBeVisible();
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByText(root.text)).not.toBeVisible();
+    save.resolve();
+    if (submitting) await expect.poll(() => saved).toBe(true);
+    failed = false;
+    await page.getByRole("button", { name: "Попробовать ещё раз" }).click();
+    if (submitting) {
+      await expect(page.getByText("Ответ сохранён.", { exact: true })).toBeVisible();
+      await expect(page.locator(`#comment-${reply.id}`)).toBeFocused();
+    } else {
+      await expect(page.getByLabel("Ваш ответ")).toHaveValue(reply.text);
+      await expect(page.getByRole("link", { name: /Ответ ·/ })).toHaveAttribute("href", `#comment-${root.id}`);
+    }
+    expect(writes).toBe(submitting ? 1 : 0);
+  });
+}
+
+test("исчезновение родителя оставляет видимыми пост и черновик без повторной записи", async ({ page }) => {
+  let writes = 0;
+  await page.route(api, route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: writes ? [] : [root] });
+    writes++;
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto(path);
+  await page.getByRole("button", { name: "Ответить" }).click();
+  await page.getByLabel("Ваш ответ").fill("Текст ответа");
+  await page.getByRole("button", { name: "Отправить ответ" }).click();
+  await expect(page.getByText("Исходный комментарий недоступен.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Книжные новинки")).toBeVisible();
+  await expect(page.getByLabel("Ваш ответ")).toHaveValue("Текст ответа");
+  await expect(page.getByRole("button", { name: "Отправить ответ" })).toBeDisabled();
+  expect(writes).toBe(1);
+});
+
 test("ошибки записи сохраняют ответ, неполное тело 201 вызывает только повтор чтения", async ({ page }) => {
   let writes = 0;
   await page.route(api, route => {

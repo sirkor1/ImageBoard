@@ -190,6 +190,43 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task DraftOwnerMustMatchTheAuthenticatedAccountBeforeWriting()
+    {
+        using var first = fixture.CreateClient();
+        using var second = fixture.CreateClient();
+        var owner = await SignInAsync(first);
+        var reader = await SignInAsync(second);
+        var path = PathFor(await CreatePostAsync(first));
+        var parent = await CreateAsync(first, path, new { text = "Исходная реплика" });
+        var signals = fixture.Telemetry;
+        signals.Clear();
+
+        const string header = "X-Expected-User-Id";
+        second.DefaultRequestHeaders.Add(header, owner.UserId.ToString());
+        using var refused = await second.PostAsJsonAsync(path, new { text = Text, parentId = parent });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("application/problem+json", refused.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(parent, Assert.Single(await ReadAsync(first, path)).Id);
+        signals.AssertOperations("comments.create", "rejected/account_changed");
+        var rejection = Assert.Single(signals.Logs, log => log.Id is { Id: 7002, Name: "CommentRejected" });
+        Assert.Equal("account_changed", rejection.Fields["Reason"]);
+        Assert.DoesNotContain(signals.Logs, log => log.Id.Id == 7001);
+        signals.AssertNoLeaks("PrivateCommentMarker", owner.UserId.ToString(), reader.UserId.ToString());
+
+        second.DefaultRequestHeaders.Remove(header);
+        second.DefaultRequestHeaders.Add(header, "not-a-uuid");
+        using var invalid = await second.PostAsJsonAsync(path, new { text = Text });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Single(await ReadAsync(first, path));
+
+        second.DefaultRequestHeaders.Remove(header);
+        second.DefaultRequestHeaders.Add(header, reader.UserId.ToString());
+        var id = await CreateAsync(second, path, new { text = Text, parentId = parent });
+        Assert.Equal(reader, Assert.Single(await ReadAsync(first, path), item => item.Id == id).Author);
+        signals.AssertOperations("comments.create", "rejected/account_changed", "success");
+    }
+
+    [Fact]
     public async Task GuestForgedAuthorAndInvalidInputCannotWrite()
     {
         using var owner = fixture.CreateClient();

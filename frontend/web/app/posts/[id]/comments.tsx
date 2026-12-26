@@ -57,10 +57,18 @@ function useCommentSession() {
   return { userId, state, refresh };
 }
 
-export function Comments({ postId, loadingPost }: { postId: string; loadingPost: boolean }) {
+type CommentsProps = { postId: string; hidden: boolean; refreshPost: () => void };
+
+export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
   const url = `/api/posts/${postId}/comments`;
   const { result, refresh, update } = usePostRead(url, postId, isDiscussion);
   const session = useCommentSession();
+  const [accountChanged, setAccountChanged] = useState(false);
+
+  // Отказ POST может относиться только к родителю. Перепроверяем пост после отказа чтения всего обсуждения.
+  useEffect(() => {
+    if (result === "missing") refreshPost();
+  }, [result, refreshPost]);
 
   const items = Array.isArray(result) ? result : undefined;
   const byId = useMemo(() => items && new Map(items.map(item => [item.id, item])), [items]);
@@ -90,7 +98,8 @@ export function Comments({ postId, loadingPost }: { postId: string; loadingPost:
   }
 
   return (
-    <section className="comments" aria-labelledby="discussion" hidden={loadingPost}
+    <section className="comments" aria-labelledby="discussion" hidden={hidden}
+      onInput={accountChanged ? () => setAccountChanged(false) : undefined}
       onClick={event => {
         // Повторный переход по той же ссылке не вызывает hashchange.
         const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -111,10 +120,12 @@ export function Comments({ postId, loadingPost }: { postId: string; loadingPost:
       {items && byId && (
         <fieldset className="comment-list" disabled={pending}>
           <CommentList items={items} byId={byId} signedIn={session.state === "signedIn"} choose={choose}
-            focusId={loadingPost ? undefined : focusId} onFocused={onFocused} />
+            focusId={hidden ? undefined : focusId} onFocused={onFocused} />
         </fieldset>
       )}
+      {accountChanged && <p role="alert" className="error">Аккаунт изменился. Комментарий не отправлен.</p>}
       <CommentForm key={session.userId} ref={form} url={url} byId={byId} session={session}
+        onAccountChanged={() => setAccountChanged(true)}
         refresh={refresh} saved={saved} pending={pending} setPending={setPending} />
     </section>
   );
@@ -127,13 +138,14 @@ type FormProps = {
   url: string;
   byId?: Map<string, Comment>;
   session: ReturnType<typeof useCommentSession>;
+  onAccountChanged: () => void;
   refresh: () => void;
   saved: (value: unknown, parentId: string | null, id?: string) => void;
   pending: boolean;
   setPending: (pending: boolean) => void;
 };
 
-function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPending }: FormProps) {
+function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved, pending, setPending }: FormProps) {
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -161,7 +173,7 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!signedIn || pending || (parentId && !target)) return;
+    if (!signedIn || !session.userId || pending || (parentId && !target)) return;
     if (!hasContent(text) || text.length > limit) return setError("Проверьте текст комментария.");
     const request = new AbortController();
     submission.current = request;
@@ -171,7 +183,7 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Expected-User-Id": session.userId },
         body: JSON.stringify({ text, parentId }),
         signal: request.signal,
       });
@@ -184,6 +196,9 @@ function CommentForm({ ref, url, byId, session, refresh, saved, pending, setPend
         setText("");
         setParentId(null);
         saved(body, parentId, id);
+      } else if (response.status === 409) {
+        onAccountChanged();
+        session.refresh();
       } else if (response.status === 401) {
         setError("Сессия завершена. Войдите снова, чтобы отправить комментарий.");
         session.refresh();

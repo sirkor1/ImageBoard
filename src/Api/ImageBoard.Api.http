@@ -89,9 +89,10 @@ Content-Type: application/json
 ### Проверка Location из ответа 201. В другом посте тот же commentId даёт 404.
 GET {{api}}/api/posts/{{postId}}/comments/{{commentId}}
 
-### Ответ в том же посте
+### Ответ в том же посте. Подставь userId из сессии. Для чужого UUID ожидается 409 без записи.
 POST {{api}}/api/posts/{{postId}}/comments
 Content-Type: application/json
+X-Expected-User-Id: {{userId}}
 
 {
   "parentId": "{{commentId}}",

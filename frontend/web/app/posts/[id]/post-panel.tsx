@@ -30,19 +30,17 @@ export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
 
   if (result === "missing") return <h1>Пост недоступен</h1>;
-  if (result === "failed") {
-    return (
-      <>
-        <p role="alert" className="error">Не удалось загрузить пост.</p>
-        <button type="button" onClick={refresh}>Попробовать ещё раз</button>
-      </>
-    );
-  }
 
   return (
     <>
-      {result === "loading" ? <p role="status">Загружаем пост…</p> : <PostContent result={result} />}
-      <Comments postId={id} loadingPost={result === "loading"} />
+      {result === "loading" ? <p role="status">Загружаем пост…</p> : result === "failed" ? (
+        <>
+          <p role="alert" className="error">Не удалось загрузить пост.</p>
+          <button type="button" onClick={refresh}>Попробовать ещё раз</button>
+        </>
+      ) : <PostContent result={result} />}
+      {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
+      <Comments postId={id} hidden={typeof result === "string"} refreshPost={refresh} />
     </>
   );
 }

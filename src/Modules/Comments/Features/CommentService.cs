@@ -8,9 +8,13 @@ using Npgsql;
 
 namespace ImageBoard.Modules.Comments.Features;
 
+public enum CommentRejection { PostUnavailable, ParentNotFound, NotFound, AccountChanged }
+public sealed record CreateCommentResult(CommentResponse? Item, CommentRejection? Rejection);
+
 public interface ICommentService
 {
-    Task<CommentResponse?> CreateAsync(Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken);
+    Task<CreateCommentResult> CreateAsync(Guid postId, Guid authorId, Guid? expectedUserId,
+        CreateCommentRequest request, CancellationToken cancellationToken);
     Task<CommentResponse?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken);
     Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken);
 }
@@ -23,10 +27,15 @@ internal sealed class CommentService(
     OperationObserver observer,
     ILogger<CommentService> logger) : ICommentService
 {
-    public async Task<CommentResponse?> CreateAsync(
-        Guid postId, Guid authorId, CreateCommentRequest request, CancellationToken cancellationToken)
+    public async Task<CreateCommentResult> CreateAsync(Guid postId, Guid authorId, Guid? expectedUserId,
+        CreateCommentRequest request, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.Create.TelemetryName());
+        if (expectedUserId.HasValue && expectedUserId != authorId)
+        {
+            return Reject(CommentRejection.AccountChanged);
+        }
+
         if (!await posts.CanReadAsync(postId, cancellationToken))
         {
             return Reject(CommentRejection.PostUnavailable);
@@ -65,14 +74,14 @@ internal sealed class CommentService(
 
         operation.Success();
         TelemetryGuard.Write(logger, static log => log.CommentCreated());
-        return ToResponse(comment, authors);
+        return new(ToResponse(comment, authors), null);
 
-        CommentResponse? Reject(CommentRejection rejection)
+        CreateCommentResult Reject(CommentRejection rejection)
         {
             var reason = rejection.TelemetryName();
             operation.Rejected(reason);
             TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommentRejected(entry.reason));
-            return null;
+            return new(null, rejection);
         }
     }
 

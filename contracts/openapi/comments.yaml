@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Комментарии к постам ImageBoard
-  version: 1.2.0
+  version: 1.3.0
 paths:
   /api/posts/{postId}/comments:
     parameters:
@@ -43,6 +43,15 @@ paths:
     post:
       operationId: createComment
       summary: Оставить комментарий или ответ от имени текущего пользователя
+      parameters:
+        - name: X-Expected-User-Id
+          in: header
+          required: false
+          description: UUID владельца черновика для проверки совпадения с текущей сессией. Автор всегда определяется по сессии. Без заголовка проверка совпадения пропускается.
+          schema:
+            type: string
+            format: uuid
+          example: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
       security:
         - sessionCookie: []
       requestBody:
@@ -94,13 +103,19 @@ paths:
                   userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
                   displayName: Читатель
         '400':
-          description: Ошибка JSON, некорректный текст, неверный формат UUID или лишнее поле, включая автора
+          description: Ошибка JSON, некорректный текст, неверный формат UUID в теле или заголовке, лишнее поле, включая автора
           content:
             application/problem+json:
               schema:
                 $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '401':
           $ref: './identity.yaml#/components/responses/Unauthorized'
+        '409':
+          description: Аккаунт сессии отличается от владельца черновика. Комментарий не создан.
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '404':
           $ref: '#/components/responses/Unavailable'
         '415':

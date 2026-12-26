@@ -228,6 +228,7 @@ public sealed class OperationObserverTests
             ["CommentOperation.Get"] = "comments.get",
             ["CommentOperation.List"] = "comments.list",
             ["CommentRejection.NotFound"] = "not_found",
+            ["CommentRejection.AccountChanged"] = "account_changed",
             ["CommentRejection.PostUnavailable"] = "post_unavailable",
             ["CommentRejection.ParentNotFound"] = "parent_not_found",
             ["FeedRejection.InvalidCursor"] = "invalid_cursor",

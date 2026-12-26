@@ -2,6 +2,7 @@
 @username = test_reader
 @password = Sparrows over snow 27
 @userId = 052360a7-2e6a-4a2e-8e17-dacfbce1b594
+@communityId = 44bd7c17-028e-430f-ad03-3741750bafbf
 
 ### Живость процесса
 GET {{api}}/health/live
@@ -42,7 +43,19 @@ Content-Type: application/json
   "bio": "Заметки о книгах"
 }
 
-### Выход. Ожидается 204.
+### Укажи в communityId UUID из ссылки на сообщество. Без входа ожидается 401.
+GET {{api}}/api/communities/{{communityId}}/membership
+
+### Вступить. Повторный запрос тоже вернёт 204 и сохранит роль владельца.
+PUT {{api}}/api/communities/{{communityId}}/membership
+
+### Участник и владелец видят canPublish=true.
+GET {{api}}/api/communities/{{communityId}}/membership
+
+### Выйти из сообщества. Для участника ожидается 204, для владельца — 409.
+DELETE {{api}}/api/communities/{{communityId}}/membership
+
+### Выход из аккаунта. Ожидается 204.
 DELETE {{api}}/api/identity/session
 
 ### Неверные данные. Ожидается 401.

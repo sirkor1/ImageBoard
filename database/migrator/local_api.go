@@ -47,7 +47,8 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "communities" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA communities TO imageboard_api;
-			GRANT SELECT, INSERT ON communities.communities, communities.memberships TO imageboard_api;`); err != nil {
+			GRANT SELECT, INSERT ON communities.communities, communities.memberships TO imageboard_api;
+			GRANT SELECT, DELETE ON communities.removable_memberships TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в communities: %w", err)
 		}
 	}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { isCommunity, type Community } from "../community";
+import { MembershipPanel } from "./membership-panel";
 
 export function CommunityPanel({ id }: { id: string }) {
   const [result, setResult] = useState<Community | "loading" | "missing" | "failed">("loading");
@@ -50,6 +51,7 @@ export function CommunityPanel({ id }: { id: string }) {
       <h1>{result.name}</h1>
       <h2>Правила сообщества</h2>
       <p className="community-rules">{result.rules}</p>
+      <MembershipPanel id={result.id} />
     </>
   );
 }

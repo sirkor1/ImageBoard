@@ -19,6 +19,12 @@
 | `users.profile.update` | `not_found` | 2001 ProfileUpdated |
 | `communities.create` | `name_taken` | 1001 CommunityCreated, 1002 CommunityNameTaken |
 | `communities.get` | `not_found` | — |
+| `communities.membership.get` | `not_found` | — |
+| `communities.join` | `not_found` | 1003 CommunityJoined |
+| `communities.leave` | `not_found`, `owner_cannot_leave` | 1004 CommunityLeft, 1005 CommunityLeaveRejected |
+| `communities.can_publish` | `not_found`, `not_member` | — |
+
+Для [членства](0011-community-membership.md) события 1003 и 1004 фиксируют фактическое изменение. Повтор без изменения даёт только успешное измерение и трассировку. Событие 1005 фиксирует отказ владельцу.
 
 Дочерний span носит имя операции и содержит `imageboard.outcome` и при отказе `imageboard.reason`. Для создания сообщества есть событие `communities.membership_prepared`. При ограничении входа дополнительная гистограмма `imageboard.identity.signin.retry_after` показывает назначенную задержку в секундах без меток.
 

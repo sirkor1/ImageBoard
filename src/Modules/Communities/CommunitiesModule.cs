@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Communities.Features;
 using ImageBoard.Modules.Communities.Persistence;
 using ImageBoard.Observability;
@@ -16,5 +17,8 @@ public static class CommunitiesModule
                 postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
         services.AddScoped(provider => new CommunityService(provider.GetRequiredService<CommunitiesDbContext>(),
             provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<CommunityService>>()));
+        services.AddScoped(provider => new MembershipService(provider.GetRequiredService<CommunitiesDbContext>(),
+            provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<MembershipService>>()));
+        services.AddScoped<ICommunityPermissions>(provider => provider.GetRequiredService<MembershipService>());
     }
 }

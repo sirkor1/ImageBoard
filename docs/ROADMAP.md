@@ -19,12 +19,12 @@
 
 Задачи этапа собраны в [эпике DVP-2](https://sirkor.atlassian.net/browse/DVP-2). Первый сценарий — [регистрация учётной записи](specifications/0005-account-registration.md).
 
-Для семи операций Identity, Users и Communities реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
+Для операций Identity, Users и Communities реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
 
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
-2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца. Вступление и выход, права публикации, текстовая публикация и страница поста запланированы.
+2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md). Текстовая публикация и страница поста запланированы в [DVP-16](https://sirkor.atlassian.net/browse/DVP-16).
 3. Feed и веб-клиент — «Свежее» с курсором, затем «Горячее» с зафиксированной формулой рейтинга после появления голосов.
 4. Comments и Voting — порционная загрузка веток, ответ, установка, изменение и отмена голоса.
 5. Moderation — жалоба, решение, скрытие контента, проверка прав и журнал действий.

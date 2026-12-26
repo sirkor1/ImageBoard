@@ -210,9 +210,15 @@ public sealed class OperationObserverTests
             ["ProfileRejection.NotFound"] = "not_found",
             ["CommunityOperation.Create"] = "communities.create",
             ["CommunityOperation.Get"] = "communities.get",
+            ["CommunityOperation.GetMembership"] = "communities.membership.get",
+            ["CommunityOperation.Join"] = "communities.join",
+            ["CommunityOperation.Leave"] = "communities.leave",
+            ["CommunityOperation.CanPublish"] = "communities.can_publish",
             ["CommunityEvent.MembershipPrepared"] = "communities.membership_prepared",
             ["CommunityRejection.NameTaken"] = "name_taken",
-            ["CommunityRejection.NotFound"] = "not_found"
+            ["CommunityRejection.NotFound"] = "not_found",
+            ["CommunityRejection.NotMember"] = "not_member",
+            ["CommunityRejection.OwnerCannotLeave"] = "owner_cannot_leave"
         };
         Assert.Equal(expected.OrderBy(p => p.Key), names.OrderBy(p => p.Key));
     }

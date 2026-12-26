@@ -203,6 +203,12 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
 
     [Theory]
     [InlineData("beforeId=17f0ac13-e458-44bc-9702-0ae200011630")]
+    [InlineData("beforeId=")]
+    [InlineData("beforePublishedAt=&beforeId=")]
+    [InlineData("beforePublishedAt=2026-01-01&beforeId=17f0ac13-e458-44bc-9702-0ae200011630")]
+    [InlineData("beforePublishedAt=2026-01-01T10:00:00&beforeId=17f0ac13-e458-44bc-9702-0ae200011630")]
+    [InlineData("beforePublishedAt=2026-01-01T10:00:00Z&beforeId=17f0ac13-e458-44bc-9702-0ae200011630&beforeId=bad")]
+    [InlineData("beforePublishedAt=2026-01-01T10:00:00Z&beforePublishedAt=bad&beforeId=17f0ac13-e458-44bc-9702-0ae200011630")]
     [InlineData("beforePublishedAt=2026-01-01T00:00:00Z")]
     [InlineData("beforePublishedAt=bad&beforeId=invalid")]
     [InlineData("beforePublishedAt=2026-01-01T00:00:00Z&beforeId=00000000-0000-0000-0000-000000000000")]
@@ -213,6 +219,27 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         using var response = await guest.GetAsync($"{Posts}/author/{Guid.NewGuid()}?{query}");
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         fixture.Telemetry.AssertOperations("posts.author");
+    }
+
+    [Theory]
+    [InlineData("2026-01-01T00:00:00Z")]
+    [InlineData("2026-01-01T03:00:00.123456%2B03:00")]
+    public async Task PageBoundaryUsesTheSuppliedUtcOffset(string timestamp)
+    {
+        using var owner = fixture.CreateClient();
+        var authorId = await SignInAsync(owner);
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var insert = new NpgsqlCommand("""
+            INSERT INTO posts.posts (id, author_id, community_id, text, published_at, is_hidden) VALUES
+                (gen_random_uuid(), @author, NULL, 'Раньше', '2025-12-31T23:59:59Z', false),
+                (gen_random_uuid(), @author, NULL, 'Позже', '2026-01-01T00:00:01Z', false)
+            """, connection);
+        insert.Parameters.AddWithValue("author", authorId);
+        await insert.ExecuteNonQueryAsync();
+        var page = await ReadPageAsync(owner, $"{Posts}/author/{authorId}?beforePublishedAt={timestamp}&beforeId={Guid.NewGuid()}");
+        Assert.Equal("Раньше", Assert.Single(page.Items).Preview);
+        Assert.False(page.HasMore);
     }
 
     [Fact]

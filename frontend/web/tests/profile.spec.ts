@@ -167,6 +167,37 @@ test("продолжение списка сохраняет точное вре
   expect(attempts).toBe(2);
 });
 
+test("возврат в профиль проверяет видимость догруженных записей и сохраняет глубину списка", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  let hidden = false;
+  const last = { ...older, id: "14a65f61-695d-46b2-a0db-b9adb7c79ec6", preview: "Архив" };
+  await page.route(`**/api/posts/author/${userId}*`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: query.has("beforeId")
+      ? { items: hidden ? [last] : [older, last], hasMore: false }
+      : { items: [newer], hasMore: true } });
+  });
+  await page.goto(profilePath);
+  const posts = page.locator('ol a[href^="/posts/"]');
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  await expect(posts).toHaveText([newer.preview, older.preview, last.preview]);
+  hidden = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(posts).toHaveText([newer.preview, last.preview]);
+  await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
+});
+
+test("пост с невидимым началом текста остаётся доступен по ссылке", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
+    json: { items: [{ ...newer, preview: "\u200b".repeat(160) }], hasMore: false },
+  }));
+  await page.goto(profilePath);
+  await expect(page.getByRole("link", { name: "Открыть пост" })).toHaveAttribute("href", `/posts/${newer.id}`);
+});
+
 test("неполное сообщество не превращает запись в публикацию без сообщества", async ({ page }) => {
   await page.route(sessionApi, route => route.fulfill({ status: 401 }));
   await page.route(profileApi, route => route.fulfill({ json: profile }));

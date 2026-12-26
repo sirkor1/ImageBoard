@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
-// Повторно проверяем видимость постов после возврата во вкладку или из кеша навигации.
-export function usePostRead<T>(url: string, id: string, validate: (value: unknown, id: string) => value is T) {
-  const [result, setResult] = useState<T | "loading" | "missing" | "failed">("loading");
-  const [attempt, setAttempt] = useState(0);
-  const refresh = useCallback(() => {
-    setResult("loading");
-    setAttempt(value => value + 1);
-  }, []);
-
+// Повторно проверяем сессию или видимость постов после возврата во вкладку или из кеша навигации.
+export function useRefreshOnReturn(refresh: () => void) {
   useEffect(() => {
     function onReturn() {
       if (document.visibilityState === "visible") refresh();
@@ -23,6 +16,17 @@ export function usePostRead<T>(url: string, id: string, validate: (value: unknow
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [refresh]);
+}
+
+export function usePostRead<T>(url: string, id: string, validate: (value: unknown, id: string) => value is T) {
+  const [result, setResult] = useState<T | "loading" | "missing" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => {
+    setResult("loading");
+    setAttempt(value => value + 1);
+  }, []);
+
+  useRefreshOnReturn(refresh);
 
   useEffect(() => {
     const request = new AbortController();

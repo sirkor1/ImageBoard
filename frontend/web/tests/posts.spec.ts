@@ -10,6 +10,10 @@ const path = `/posts/${id}`;
 const text = "<b>Что читаем?</b>\n" + "Я".repeat(500);
 const post = { id, community, author, text, publishedAt: "2026-12-26T07:35:00Z" };
 
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { ...author, username: "reader" } }));
+});
+
 async function fillPost(page: Page) {
   await page.getByLabel("Где опубликовать").selectOption(community.id);
   await page.getByLabel("Текст поста").fill(text);
@@ -140,6 +144,60 @@ test("при отказе сообщества можно явно выбрат�
   await page.getByRole("button", { name: "Опубликовать" }).click();
   await expect(page).toHaveURL(path);
   expect(sent).toEqual([{ communityId: community.id, text }, { communityId: null, text }]);
+});
+
+test("при сбое проверки сессии черновик доступен только после подтверждения того же автора", async ({ page }) => {
+  let failed = false;
+  await page.route("**/api/identity/session", route => failed
+    ? route.fulfill({ status: 500 })
+    : route.fulfill({ json: author }));
+  await page.route(choices, route => route.fulfill({ json: [community] }));
+  await page.goto("/posts/new");
+  await fillPost(page);
+  failed = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Не удалось проверить сессию.")).toBeVisible();
+  await expect(page.getByLabel("Текст поста")).toHaveCount(0);
+  failed = false;
+  await page.getByRole("button", { name: "Проверить сессию" }).click();
+  await expect(page.getByLabel("Текст поста")).toHaveValue(text);
+  await expect(page.getByRole("combobox")).toHaveValue(community.id);
+});
+
+test("смена аккаунта не передаёт новому автору текст и выбор предыдущего", async ({ page }) => {
+  let userId = author.userId;
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { userId, username: "reader" } }));
+  await page.route(choices, route => route.fulfill({ json: [community] }));
+  await page.goto("/posts/new");
+  await fillPost(page);
+  const notifySession = () => page.evaluate(() => {
+    const channel = new BroadcastChannel("imageboard.account");
+    channel.postMessage("session");
+    channel.close();
+  });
+  const refreshed = page.waitForResponse(response => response.url().endsWith("/communities/publishable"));
+  await notifySession();
+  await refreshed;
+  await expect(page.getByLabel("Текст поста")).toHaveValue(text);
+  await expect(page.getByRole("combobox")).toHaveValue(community.id);
+
+  userId = "762a74be-68ab-4ce8-9423-c82bc6c23edd";
+  await notifySession();
+  await expect(page.getByLabel("Текст поста")).toHaveValue("");
+  await expect(page.getByRole("combobox")).toHaveValue("");
+});
+
+test("возврат к форме после выхода в другой вкладке скрывает черновик", async ({ page }) => {
+  let signedIn = true;
+  for (const [url, body] of [["**/api/identity/session", author], [choices, [community]]] as const) {
+    await page.route(url, route => signedIn ? route.fulfill({ json: body }) : route.fulfill({ status: 401 }));
+  }
+  await page.goto("/posts/new");
+  await fillPost(page);
+  signedIn = false;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+  await expect(page.getByLabel("Текст поста")).toHaveCount(0);
 });
 
 test("устаревшая ссылка не подставляет другое сообщество, невидимый текст отклоняется", async ({ page }) => {

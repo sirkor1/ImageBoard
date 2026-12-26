@@ -17,6 +17,9 @@ namespace ImageBoard.Modules.Posts.Features;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
 public sealed class PostsController(IPostService posts, ICurrentUser currentUser) : ControllerBase
 {
+    private static readonly string[] CursorTimeFormats =
+        ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"];
+
     [HttpPost(Name = "CreatePost")]
     [Authorize]
     [EndpointSummary("Опубликовать текст в сообществе или без него")]
@@ -47,17 +50,25 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<AuthorPostsPage>> ListAuthorAsync(
-        Guid authorId, [FromQuery] DateTimeOffset? beforePublishedAt, [FromQuery] Guid? beforeId,
+        Guid authorId, [FromQuery] string? beforePublishedAt, [FromQuery] Guid? beforeId,
         CancellationToken cancellationToken)
     {
-        if (beforePublishedAt.HasValue != beforeId.HasValue || beforeId == Guid.Empty)
+        PostCursor? before = null;
+        var times = Request.Query[nameof(beforePublishedAt)];
+        var ids = Request.Query[nameof(beforeId)];
+        if (times.Count != 0 || ids.Count != 0)
         {
-            ModelState.AddModelError(nameof(beforeId), "Для продолжения укажите время и ID последнего поста.");
-            return ValidationProblem(ModelState);
+            if (times.Count != 1 || ids.Count != 1 || beforeId is not { } id || id == Guid.Empty ||
+                !DateTimeOffset.TryParseExact(beforePublishedAt, CursorTimeFormats, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time))
+            {
+                ModelState.AddModelError(string.Empty, "Укажите время с часовым поясом и ID последнего поста по одному разу.");
+                return ValidationProblem(ModelState);
+            }
+
+            before = new(time, id);
         }
 
-        PostCursor? before = beforePublishedAt is { } time && beforeId is { } id
-            ? new(time.ToUniversalTime(), id) : null;
         var result = await posts.ListAuthorAsync(authorId, before, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }

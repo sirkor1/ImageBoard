@@ -1,13 +1,10 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { SiteHeader } from "../site-header";
 
 export default function CommunitiesLayout({ children }: { children: ReactNode }) {
   return (
     <>
-      <header className="site-header community-header">
-        ImageBoard
-        <Link href="/login">Мой аккаунт</Link>
-      </header>
+      <SiteHeader />
       <main className="registration">
         <article className="card community">{children}</article>
       </main>

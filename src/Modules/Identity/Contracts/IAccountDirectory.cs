@@ -4,4 +4,5 @@ namespace ImageBoard.Modules.Identity.Contracts;
 public interface IAccountDirectory
 {
     Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(Guid[] userIds, CancellationToken cancellationToken);
 }

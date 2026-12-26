@@ -10,6 +10,7 @@ const config: NextConfig = {
   },
   async rewrites() {
     return [
+      { source: "/api/feed/fresh", destination: `${apiOrigin}/api/feed/fresh` },
       { source: "/api/identity/accounts", destination: `${apiOrigin}/api/identity/accounts` },
       { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },

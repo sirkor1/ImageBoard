@@ -38,6 +38,19 @@ public sealed class UserProfiles : IPublicProfiles
         return new(userId, username, profile?.DisplayName ?? username, profile?.Bio);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, string>> GetDisplayNamesAsync(
+        Guid[] userIds, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(ProfileOperation.DisplayNames.TelemetryName());
+        var accountsById = await accounts.GetUsernamesAsync(userIds, cancellationToken);
+        var names = await database.Profiles.Where(row => userIds.Contains(row.UserId))
+            .Select(row => new { row.UserId, row.DisplayName })
+            .ToDictionaryAsync(row => row.UserId, row => row.DisplayName, cancellationToken);
+        var result = accountsById.ToDictionary(pair => pair.Key, pair => names.GetValueOrDefault(pair.Key) ?? pair.Value);
+        operation.Success();
+        return result;
+    }
+
     internal async Task<PublicProfile?> UpdateAsync(Guid userId, string? displayName, string? bio,
         CancellationToken cancellationToken)
     {

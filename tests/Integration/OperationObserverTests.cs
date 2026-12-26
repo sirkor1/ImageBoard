@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using ImageBoard.Modules.Communities;
+using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
@@ -191,7 +192,7 @@ public sealed class OperationObserverTests
     [Fact]
     public void EveryDeclaredTelemetryValueHasAStableExternalName()
     {
-        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule), typeof(PostsModule) };
+        var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule), typeof(PostsModule), typeof(FeedModule) };
         var names = modules.SelectMany(module => module.Assembly.GetTypes())
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
@@ -203,10 +204,12 @@ public sealed class OperationObserverTests
             ["IdentityOperation.Register"] = "identity.register",
             ["IdentityOperation.SignIn"] = "identity.signin",
             ["IdentityOperation.SignOut"] = "identity.signout",
+            ["IdentityOperation.Usernames"] = "identity.usernames",
             ["IdentityRejection.UsernameTaken"] = "username_taken",
             ["IdentityRejection.RateLimited"] = "rate_limited",
             ["IdentityRejection.InvalidCredentials"] = "invalid_credentials",
             ["ProfileOperation.Get"] = "users.profile.get",
+            ["ProfileOperation.DisplayNames"] = "users.profile.display_names",
             ["ProfileOperation.Update"] = "users.profile.update",
             ["ProfileRejection.NotFound"] = "not_found",
             ["CommunityOperation.Create"] = "communities.create",
@@ -217,6 +220,10 @@ public sealed class OperationObserverTests
             ["PostOperation.Create"] = "posts.create",
             ["PostOperation.Get"] = "posts.get",
             ["PostOperation.ListAuthor"] = "posts.author",
+            ["PostOperation.Latest"] = "posts.latest",
+            ["FeedOperation.Fresh"] = "feed.fresh",
+            ["FeedRejection.InvalidCursor"] = "invalid_cursor",
+            ["FeedRejection.InvalidLimit"] = "invalid_limit",
             ["PostRejection.PublishingDenied"] = "publishing_denied",
             ["PostRejection.NotFound"] = "not_found",
             ["CommunityOperation.GetMembership"] = "communities.membership.get",

@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Posts.Features;
 using ImageBoard.Modules.Posts.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -13,5 +14,6 @@ public static class PostsModule
             string.IsNullOrWhiteSpace(connectionString) ? null :
                 postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
         services.AddScoped<IPostService, PostService>();
+        services.AddScoped<IPublicPosts, PostService>();
     }
 }

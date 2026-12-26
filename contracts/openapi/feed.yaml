@@ -1,0 +1,99 @@
+openapi: 3.0.3
+info:
+  title: Общая лента ImageBoard
+  version: 1.0.0
+paths:
+  /api/feed/fresh:
+    get:
+      operationId: getFreshFeed
+      summary: Получить страницу «Свежего» без обязательной авторизации
+      description: >
+        Публичные посты в сообществах и вне их по убыванию времени UTC и UUID.
+        Запрос без cursor начинает новый снимок. Передайте nextCursor без изменений,
+        чтобы продолжить после последнего элемента. Новые публикации в этот снимок
+        не входят. Доступность проверяется заново. Каждый параметр указывается один раз.
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            pattern: '^[A-Za-z0-9_-]+$'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        '200':
+          description: Последняя страница содержит nextCursor со значением null, включая пустую выдачу.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [id, preview, publishedAt, author, community]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        preview:
+                          type: string
+                          maxLength: 160
+                        publishedAt:
+                          type: string
+                          format: date-time
+                        author:
+                          type: object
+                          required: [userId, displayName]
+                          properties:
+                            userId:
+                              type: string
+                              format: uuid
+                            displayName:
+                              type: string
+                        community:
+                          $ref: './posts.yaml#/components/schemas/PostCommunity'
+                  nextCursor:
+                    type: string
+                    nullable: true
+              example:
+                items:
+                  - id: 33fd404d-094d-4432-987c-334963775d27
+                    preview: Делюсь планами на январь.
+                    publishedAt: '2026-12-26T08:00:00Z'
+                    author:
+                      userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
+                      displayName: Читатель
+                    community: null
+                  - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                    preview: Что читаем в январе?
+                    publishedAt: '2026-12-26T07:35:00Z'
+                    author:
+                      userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
+                      displayName: Читатель
+                    community:
+                      id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                      name: Книжный клуб
+                nextCursor: null
+        '400':
+          description: Некорректный курсор или размер страницы. Начните заново без параметров.
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: './posts.yaml#/components/responses/PostFailure'

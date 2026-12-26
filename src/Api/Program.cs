@@ -1,5 +1,6 @@
 using ImageBoard.Api.Middleware;
 using ImageBoard.Modules.Communities;
+using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
@@ -12,6 +13,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddControllers().AddIdentityControllers()
     .AddApplicationPart(typeof(UsersModule).Assembly)
     .AddApplicationPart(typeof(PostsModule).Assembly)
+    .AddApplicationPart(typeof(FeedModule).Assembly)
     .AddApplicationPart(typeof(CommunitiesModule).Assembly);
 
 const string DatabaseName = "imageboard";
@@ -21,6 +23,7 @@ builder.Services.AddIdentityAuthentication(builder.Environment.IsDevelopment());
 builder.Services.AddUsersModule(connectionString);
 builder.Services.AddCommunitiesModule(connectionString);
 builder.Services.AddPostsModule(connectionString);
+builder.Services.AddFeedModule();
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     builder.Services.AddHealthChecks().AddCheck(DatabaseName, () =>

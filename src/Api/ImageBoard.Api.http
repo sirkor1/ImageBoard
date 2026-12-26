@@ -83,6 +83,12 @@ DELETE {{api}}/api/identity/session
 ### Прямая ссылка доступна и гостю. Для скрытого или неизвестного поста ожидается 404.
 GET {{api}}/api/posts/{{postId}}
 
+### Свежее. При наличии nextCursor передай его в параметре cursor для следующей страницы.
+GET {{api}}/api/feed/fresh?limit=2
+
+### Неверный курсор. Ожидается 400.
+GET {{api}}/api/feed/fresh?cursor=invalid
+
 ### Обе публикации в профиле автора
 GET {{api}}/api/posts/author/{{userId}}
 

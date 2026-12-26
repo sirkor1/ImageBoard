@@ -4,6 +4,7 @@ namespace ImageBoard.Modules.Users.Contracts;
 public interface IPublicProfiles
 {
     Task<PublicProfile?> GetAsync(Guid userId, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<Guid, string>> GetDisplayNamesAsync(Guid[] userIds, CancellationToken cancellationToken);
 }
 
 /// <summary>Публичные поля профиля пользователя.</summary>

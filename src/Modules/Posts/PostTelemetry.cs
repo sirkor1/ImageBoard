@@ -1,0 +1,33 @@
+using Microsoft.Extensions.Logging;
+
+namespace ImageBoard.Modules.Posts;
+
+internal enum PostOperation { Create, Get, ListAuthor }
+internal enum PostRejection { PublishingDenied, NotFound }
+internal enum PostLogEvent { Published = 5001, PublishingDenied = 5002 }
+
+internal static partial class PostTelemetry
+{
+    internal static string TelemetryName(this PostOperation value) => value switch
+    {
+        PostOperation.Create => "posts.create",
+        PostOperation.Get => "posts.get",
+        PostOperation.ListAuthor => "posts.author",
+        _ => "posts.unknown"
+    };
+
+    internal static string TelemetryName(this PostRejection value) => value switch
+    {
+        PostRejection.PublishingDenied => "publishing_denied",
+        PostRejection.NotFound => "not_found",
+        _ => "unknown"
+    };
+
+    [LoggerMessage(EventId = (int)PostLogEvent.Published, EventName = "PostPublished",
+        Level = LogLevel.Information, Message = "Пост опубликован")]
+    internal static partial void PostPublished(this ILogger logger);
+
+    [LoggerMessage(EventId = (int)PostLogEvent.PublishingDenied, EventName = "PostPublishingDenied",
+        Level = LogLevel.Information, Message = "Публикация отклонена. Причина {Reason}")]
+    internal static partial void PostPublishingDenied(this ILogger logger, string reason);
+}

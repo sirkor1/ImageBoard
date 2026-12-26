@@ -22,6 +22,7 @@
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Communities/ImageBoard.Modules.Communities.csproj" />
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />
+    <Project Path="src/Modules/Posts/ImageBoard.Modules.Posts.csproj" />
     <Project Path="src/Modules/Users/ImageBoard.Modules.Users.csproj" />
   </Folder>
   <Folder Name="/tests/">

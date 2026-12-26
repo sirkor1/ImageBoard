@@ -46,6 +46,12 @@ public sealed class ModuleBoundaryTests
             .SelectMany(assembly => assembly.Dependencies);
         Assert.Contains(communityDependencies, dependency =>
             dependency.TypeName == "ImageBoard.Modules.Identity.Contracts.ICurrentUser");
+        var postDependencies = assemblies.Where(assembly => assembly.Module == "Posts")
+            .SelectMany(assembly => assembly.Dependencies).Select(dependency => dependency.TypeName).ToArray();
+        Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", postDependencies);
+        Assert.Contains("ImageBoard.Modules.Communities.Contracts.ICommunityPermissions", postDependencies);
+        Assert.Contains("ImageBoard.Modules.Communities.Contracts.IPublicCommunities", postDependencies);
+        Assert.Contains("ImageBoard.Modules.Users.Contracts.IPublicProfiles", postDependencies);
     }
 
     [Fact]

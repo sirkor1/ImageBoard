@@ -24,7 +24,7 @@ const migrationLockID int64 = 4_962_560_059
 
 func main() {
 	root := flag.String("root", "../..", "корень репозитория или каталога поставки с SQL")
-	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users или communities")
+	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities или posts")
 	flag.Parse()
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -37,7 +37,7 @@ func main() {
 }
 
 func run(ctx context.Context, root, phase string) error {
-	if phase != "all" && phase != "bootstrap" && phase != "identity" && phase != "users" && phase != "communities" {
+	if phase != "all" && phase != "bootstrap" && phase != "identity" && phase != "users" && phase != "communities" && phase != "posts" {
 		return fmt.Errorf("неизвестный этап миграции: %s", phase)
 	}
 	config, err := pgx.ParseConfig(os.Getenv("IMAGEBOARD_MIGRATOR_DSN"))
@@ -62,6 +62,7 @@ func run(ctx context.Context, root, phase string) error {
 		{"Identity", "identity"},
 		{"Users", "users"},
 		{"Communities", "communities"},
+		{"Posts", "posts"},
 	} {
 		if phase != "all" && phase != module.schema {
 			continue
@@ -111,8 +112,8 @@ func checkForeignKeys(ctx context.Context, db *sql.DB) error {
 		JOIN pg_catalog.pg_class target_table ON target_table.oid = fk.confrelid
 		JOIN pg_catalog.pg_namespace target_schema ON target_schema.oid = target_table.relnamespace
 		WHERE fk.contype = 'f' AND source_schema.oid <> target_schema.oid
-		  AND (source_schema.nspname IN ('identity', 'users', 'communities')
-		    OR target_schema.nspname IN ('identity', 'users', 'communities'))
+		  AND (source_schema.nspname IN ('identity', 'users', 'communities', 'posts')
+		    OR target_schema.nspname IN ('identity', 'users', 'communities', 'posts'))
 		ORDER BY source_schema.nspname, target_schema.nspname, fk.conname
 		LIMIT 1`).Scan(&constraint, &source, &target)
 	if err == sql.ErrNoRows {

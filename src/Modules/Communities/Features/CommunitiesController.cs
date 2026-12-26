@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text;
+using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Communities.Persistence;
 using ImageBoard.Modules.Identity.Contracts;
 using Microsoft.AspNetCore.Authorization;
@@ -35,6 +36,24 @@ public sealed class CommunitiesController(CommunityService communities, ICurrent
         return id is { } communityId
             ? CreatedAtRoute("GetCommunity", new { id = communityId }, new CreateCommunityResponse(communityId))
             : Problem(statusCode: StatusCodes.Status409Conflict, title: "Сообщество с таким названием уже существует.");
+    }
+
+    [HttpGet("publishable", Name = "ListPublishableCommunities")]
+    [Authorize]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    [EndpointSummary("Список сообществ, в которых пользователь может публиковать")]
+    [ProducesResponseType<CommunitySummary[]>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<CommunitySummary[]>> ListPublishableAsync(
+        [FromServices] MembershipService memberships, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } userId)
+        {
+            return Unauthorized();
+        }
+
+        return Ok(await memberships.ListPublishableAsync(userId, cancellationToken));
     }
 
     [HttpGet("{id:guid}", Name = "GetCommunity")]

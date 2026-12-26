@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Communities.Persistence;
 using ImageBoard.Observability;
 using Microsoft.EntityFrameworkCore;
@@ -6,7 +7,7 @@ using Npgsql;
 
 namespace ImageBoard.Modules.Communities.Features;
 
-public sealed class CommunityService
+public sealed class CommunityService : IPublicCommunities
 {
     private readonly CommunitiesDbContext database;
     private readonly OperationObserver observer;
@@ -53,6 +54,33 @@ public sealed class CommunityService
         operation.Success();
         TelemetryGuard.Write((logger, id), static entry => entry.logger.CommunityCreated(entry.id));
         return id;
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, CommunitySummary>> GetSummariesAsync(
+        Guid[] ids, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.GetSummaries.TelemetryName());
+        var summaries = await database.Communities.Where(row => ids.Contains(row.Id))
+            .Select(row => new CommunitySummary(row.Id, row.Name))
+            .ToDictionaryAsync(row => row.Id, cancellationToken);
+        operation.Success();
+        return summaries;
+    }
+
+    public async Task<CommunitySummary?> GetSummaryAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.GetSummary.TelemetryName());
+        var summary = await database.Communities.Where(row => row.Id == id)
+            .Select(row => new CommunitySummary(row.Id, row.Name))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (summary is null)
+        {
+            operation.Rejected(CommunityRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        operation.Success();
+        return summary;
     }
 
     internal async Task<CommunityResponse?> GetAsync(Guid id, CancellationToken cancellationToken)

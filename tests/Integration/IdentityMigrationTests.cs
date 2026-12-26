@@ -53,6 +53,16 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM communities.goose_db_version WHERE version_id = 20261225214700 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM communities.goose_db_version WHERE version_id = 20261226001400 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261226073500 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226073500 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226075400 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226081500 AND is_applied"));
+        Assert.True(await ScalarAsync<bool>(connection,
+            "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }
@@ -108,13 +118,12 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, """
-            CREATE SCHEMA posts;
+            CREATE TABLE posts.replies (post_id uuid REFERENCES posts.posts (id));
             """);
         await GooseTestDatabase.MigrateAsync(ConnectionString);
 
         await ExecuteAsync(connection, """
-            CREATE TABLE posts.posts (
-                author_id uuid CONSTRAINT fk_cross_owner REFERENCES identity.accounts (id));
+            ALTER TABLE posts.posts ADD CONSTRAINT fk_cross_owner FOREIGN KEY (author_id) REFERENCES identity.accounts (id);
             """);
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString);
 
@@ -128,7 +137,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     {
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, PriorIdentity);
-        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities" })
+        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts" })
         {
             var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: phase);
             Assert.True(code == 0, log);
@@ -138,9 +147,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT username FROM identity.accounts WHERE id = '2b717705-8fab-4a1f-a99d-46e58926686e'"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM communities.memberships"));
         await ExecuteAsync(connection, """
-            CREATE SCHEMA posts;
-            CREATE TABLE posts.posts (
-                community_id uuid CONSTRAINT fk_cross_community REFERENCES communities.communities (id));
+            ALTER TABLE posts.posts ADD CONSTRAINT fk_cross_community
+                FOREIGN KEY (community_id) REFERENCES communities.communities (id);
             """);
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "communities");
         Assert.NotEqual(0, exitCode);
@@ -187,6 +195,41 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PersonalPostsUpgradePreservesCommunityLinkAndAllowsNull()
+    {
+        await using var connection = await OpenAsync();
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-posts-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Posts", "Persistence", "Migrations");
+            const string initial = "20261226073500_create_posts.sql";
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, initial),
+                Path.Combine(previous.FullName, path, initial));
+            var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "posts", sqlRoot: previous.FullName);
+            Assert.True(exitCode == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+
+        await ExecuteAsync(connection, """
+            INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Старый', now(), false);
+            """);
+        const string query = "SELECT community_id FROM posts.posts WHERE text = 'Старый'";
+        var original = await ScalarAsync<Guid>(connection, query);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal(original, await ScalarAsync<Guid>(connection, query));
+        await ExecuteAsync(connection, """
+            INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'Личный', now(), false);
+            """);
+        Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM posts.posts WHERE community_id IS NULL"));
+    }
+
+    [Fact]
     public async Task LocalApiRoleCanRegisterWithoutSchemaOrMigrationHistoryWriteAccess()
     {
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
@@ -228,6 +271,12 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(PostgresErrorCodes.CheckViolation, invalidRole.SqlState);
         var communitiesHistory = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM communities.goose_db_version"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, communitiesHistory.SqlState);
+        foreach (var statement in new[] { "DELETE FROM posts.posts", "UPDATE posts.posts SET is_hidden = true",
+                     "DELETE FROM posts.goose_db_version" })
+        {
+            var denied = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+        }
     }
 
     [Fact]
@@ -237,7 +286,6 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.True(bootstrapCode == 0, bootstrapOutput);
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, """
-            CREATE SCHEMA posts;
             CREATE ROLE test_identity_migrator LOGIN PASSWORD 'Temp role for migration tests';
             GRANT USAGE, CREATE ON SCHEMA identity TO test_identity_migrator;
             """);

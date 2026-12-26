@@ -3,6 +3,7 @@
 @password = Sparrows over snow 27
 @userId = 052360a7-2e6a-4a2e-8e17-dacfbce1b594
 @communityId = 44bd7c17-028e-430f-ad03-3741750bafbf
+@postId = 17f0ac13-e458-44bc-9702-0ae200011630
 
 ### Живость процесса
 GET {{api}}/health/live
@@ -52,11 +53,41 @@ PUT {{api}}/api/communities/{{communityId}}/membership
 ### Участник и владелец видят canPublish=true.
 GET {{api}}/api/communities/{{communityId}}/membership
 
+### Опубликовать без сообщества
+POST {{api}}/api/posts
+Content-Type: application/json
+
+{
+  "communityId": null,
+  "text": "Делюсь планами на январь."
+}
+
+### Выбери communityId из доступных сообществ
+GET {{api}}/api/communities/publishable
+
+### Опубликовать пост. Скопируй id из ответа 201 в postId.
+POST {{api}}/api/posts
+Content-Type: application/json
+
+{
+  "communityId": "{{communityId}}",
+  "text": "Что читаем в январе?"
+}
+
 ### Выйти из сообщества. Для участника ожидается 204, для владельца — 409.
 DELETE {{api}}/api/communities/{{communityId}}/membership
 
 ### Выход из аккаунта. Ожидается 204.
 DELETE {{api}}/api/identity/session
+
+### Прямая ссылка доступна и гостю. Для скрытого или неизвестного поста ожидается 404.
+GET {{api}}/api/posts/{{postId}}
+
+### Обе публикации в профиле автора
+GET {{api}}/api/posts/author/{{userId}}
+
+### Если hasMore равно true, подставь точные publishedAt и id последнего элемента
+GET {{api}}/api/posts/author/{{userId}}?beforePublishedAt=2026-12-26T08:00:00Z&beforeId={{postId}}
 
 ### Неверные данные. Ожидается 401.
 POST {{api}}/api/identity/session

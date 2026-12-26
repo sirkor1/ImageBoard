@@ -1,8 +1,35 @@
 openapi: 3.0.3
 info:
   title: Сообщества ImageBoard
-  version: 1.1.0
+  version: 1.2.0
 paths:
+  /api/communities/publishable:
+    get:
+      operationId: listPublishableCommunities
+      summary: Выбрать сообщество для публикации от имени текущего пользователя
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Сообщества участника или владельца в порядке названий. При отсутствии прав список пуст.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommunitySummary'
+              example:
+                - id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                  name: Книжный клуб
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/MembershipFailure'
   /api/communities:
     post:
       operationId: createCommunity
@@ -177,6 +204,17 @@ components:
       in: cookie
       name: ImageBoard.Session
   schemas:
+    CommunitySummary:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
     Membership:
       type: object
       required: [role, canPublish]

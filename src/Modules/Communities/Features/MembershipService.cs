@@ -102,7 +102,23 @@ public sealed class MembershipService : ICommunityPermissions
         return LeaveResult.Left;
     }
 
-    private static bool AllowsPublishing(string? role) => role is "member" or "owner";
+    private static readonly string[] PublishingRoles = ["member", "owner"];
+
+    private static bool AllowsPublishing(string? role) => PublishingRoles.Contains(role);
+
+    internal async Task<CommunitySummary[]> ListPublishableAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.ListPublishable.TelemetryName());
+        var communities = await (
+            from membership in database.Memberships
+            join community in database.Communities on membership.CommunityId equals community.Id
+            where membership.UserId == userId && PublishingRoles.Contains(membership.Role)
+            orderby community.NormalizedName
+            select new CommunitySummary(community.Id, community.Name)
+        ).ToArrayAsync(cancellationToken);
+        operation.Success();
+        return communities;
+    }
 
     // null — самого сообщества нет, none — нет членства в существующем сообществе.
     private Task<string?> ReadRoleAsync(Guid communityId, Guid userId, CancellationToken cancellationToken) =>

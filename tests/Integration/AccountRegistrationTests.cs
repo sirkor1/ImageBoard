@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
+using ImageBoard.Modules.Posts;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -22,6 +23,7 @@ public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : 
     [Theory]
     [InlineData(typeof(IdentityModule))]
     [InlineData(typeof(CommunitiesModule))]
+    [InlineData(typeof(PostsModule))]
     public async Task GooseSchemaMatchesModuleEfModel(Type module)
     {
         using var scope = fixture.Services.CreateScope();

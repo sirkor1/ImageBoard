@@ -52,5 +52,12 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 			return fmt.Errorf("не удалось выдать права локальному API в communities: %w", err)
 		}
 	}
+	if phase == "all" || phase == "posts" {
+		if _, err := tx.ExecContext(ctx, `
+			GRANT USAGE ON SCHEMA posts TO imageboard_api;
+			GRANT SELECT, INSERT ON posts.posts TO imageboard_api;`); err != nil {
+			return fmt.Errorf("не удалось выдать права локальному API в posts: %w", err)
+		}
+	}
 	return tx.Commit()
 }

@@ -7,6 +7,10 @@ const sessionApi = "**/api/identity/session";
 const user = { userId, username: "test_reader" };
 const profile = { ...user, displayName: "Читатель", bio: "Заметки о книгах" };
 
+test.beforeEach(async ({ page }) => {
+  await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({ json: { items: [], hasMore: false } }));
+});
+
 test("владелец открывает профиль по ссылке и сохраняет изменения", async ({ page }) => {
   let saved = profile;
   await page.route(sessionApi, (route) => route.fulfill({ json: user }));
@@ -29,7 +33,7 @@ test("владелец открывает профиль по ссылке и с
   await form.getByRole("button", { name: "Сохранить профиль" }).click();
   await expect(form.getByRole("status")).toHaveText("Профиль сохранён.");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Автор" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Автор", exact: true })).toBeVisible();
   await expect(page.getByRole("paragraph").filter({ hasText: "Новое описание" })).toBeVisible();
   await page.goto("/login");
   await expect(page.getByRole("link", { name: "Автор" })).toHaveAttribute("href", profilePath);
@@ -48,8 +52,28 @@ for (const authenticated of [false, true]) {
     await expect(page.getByRole("heading", { name: profile.displayName })).toBeVisible();
     await expect(page.getByText(profile.bio)).toBeVisible();
     await expect(page.getByRole("button", { name: "Сохранить профиль" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(0);
   });
 }
+
+test("ошибка списка не скрывает профиль, гость может повторить чтение постов автора", async ({ page }) => {
+  const postId = "17f0ac13-e458-44bc-9702-0ae200011630";
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  let failed = true;
+  await page.route(`**/api/posts/author/${userId}`, route => failed
+    ? route.fulfill({ status: 500 })
+    : route.fulfill({ json: {
+        items: [{ id: postId, preview: "Моя заметка", publishedAt: "2026-12-26T08:00:00Z", community: null }],
+        hasMore: false,
+      } }));
+  await page.goto(profilePath);
+  await expect(page.getByText("Не удалось загрузить посты.")).toBeVisible();
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  failed = false;
+  await page.getByRole("button", { name: "Обновить посты" }).click();
+  await expect(page.getByRole("link", { name: "Моя заметка" })).toHaveAttribute("href", `/posts/${postId}`);
+});
 
 test("неизвестный пользователь отображается как отсутствующий", async ({ page }) => {
   await page.route(sessionApi, (route) => route.fulfill({ status: 401 }));
@@ -71,4 +95,116 @@ test("отказ в сохранении сохраняет публичные �
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Редактировать профиль может только владелец.");
   await expect(page.getByRole("heading", { name: profile.displayName })).toBeVisible();
   await expect(page.getByLabel("Отображаемое имя")).toHaveValue("Автор");
+});
+
+const community = { id: "44bd7c17-028e-430f-ad03-3741750bafbf", name: "Книжный клуб" };
+const newer = {
+  id: "33fd404d-094d-4432-987c-334963775d27", preview: "Планы на январь",
+  publishedAt: "2026-12-26T08:00:00.123456+00:00", community: null,
+};
+const older = {
+  id: "17f0ac13-e458-44bc-9702-0ae200011630", preview: "Что читаем в январе?",
+  publishedAt: "2026-12-26T07:35:00Z", community,
+};
+
+for (const viewer of ["автор", "другой пользователь", "гость"]) {
+  test(`${viewer} видит оба поста один раз и переходит к тому же посту из сообщества`, async ({ page }) => {
+    await page.route(sessionApi, route => viewer === "гость"
+      ? route.fulfill({ status: 401 })
+      : route.fulfill({ json: viewer === "автор" ? user : { userId: "762a74be-68ab-4ce8-9423-c82bc6c23edd", username: "visitor" } }));
+    await page.route(profileApi, route => route.fulfill({ json: profile }));
+    let hidden = false;
+    await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
+      json: { items: hidden ? [newer] : [newer, older], hasMore: false },
+    }));
+    await page.route(`**/api/posts/${older.id}`, route => route.fulfill({
+      json: { id: older.id, publishedAt: older.publishedAt, author: profile, community, text: older.preview },
+    }));
+
+    await page.goto(profilePath);
+    const list = page.getByRole("region", { name: "Посты автора" });
+    const postLinks = list.locator('a[href^="/posts/"]');
+    await expect(postLinks).toHaveText([newer.preview, older.preview]);
+    await expect(postLinks.first()).toHaveAttribute("href", `/posts/${newer.id}`);
+    await expect(list.getByRole("link", { name: community.name })).toHaveAttribute("href", `/communities/${community.id}`);
+    await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(viewer === "автор" ? 1 : 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await postLinks.last().press("Enter");
+    await expect(page).toHaveURL(`/posts/${older.id}`);
+    await expect(page.getByText(older.preview)).toBeVisible();
+    await page.getByRole("link", { name: profile.displayName }).click();
+    await expect(postLinks).toHaveCount(2);
+    hidden = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(postLinks).toHaveText([newer.preview]);
+    await expect(list.getByText(community.name)).toHaveCount(0);
+  });
+}
+
+test("продолжение списка сохраняет точное время, переживает ошибку и не повторяет посты", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  let attempts = 0;
+  await page.route(`**/api/posts/author/${userId}*`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (!query.size) return route.fulfill({ json: { items: [newer], hasMore: true } });
+    expect(query.get("beforePublishedAt")).toBe(newer.publishedAt);
+    expect(query.get("beforeId")).toBe(newer.id);
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 500 });
+    return route.fulfill({ json: { items: [older], hasMore: false } });
+  });
+
+  await page.goto(profilePath);
+  const links = page.locator('ol a[href^="/posts/"]');
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(page.getByText("Не удалось загрузить предыдущие посты.")).toBeVisible();
+  await expect(links).toHaveText([newer.preview]);
+  await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
+  await expect(links).toHaveText([newer.preview, older.preview]);
+  await expect(links.last()).toBeFocused();
+  await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
+  expect(attempts).toBe(2);
+});
+
+test("возврат в профиль проверяет видимость догруженных записей и сохраняет глубину списка", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  let hidden = false;
+  const last = { ...older, id: "14a65f61-695d-46b2-a0db-b9adb7c79ec6", preview: "Архив" };
+  await page.route(`**/api/posts/author/${userId}*`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: query.has("beforeId")
+      ? { items: hidden ? [last] : [older, last], hasMore: false }
+      : { items: [newer], hasMore: true } });
+  });
+  await page.goto(profilePath);
+  const posts = page.locator('ol a[href^="/posts/"]');
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  await expect(posts).toHaveText([newer.preview, older.preview, last.preview]);
+  hidden = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(posts).toHaveText([newer.preview, last.preview]);
+  await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
+});
+
+test("пост с невидимым началом текста остаётся доступен по ссылке", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
+    json: { items: [{ ...newer, preview: "\u200b".repeat(160) }], hasMore: false },
+  }));
+  await page.goto(profilePath);
+  await expect(page.getByRole("link", { name: "Открыть пост" })).toHaveAttribute("href", `/posts/${newer.id}`);
+});
+
+test("неполное сообщество не превращает запись в публикацию без сообщества", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
+    json: { items: [{ ...older, community: { name: community.name } }], hasMore: false },
+  }));
+  await page.goto(profilePath);
+  await expect(page.getByText("Не удалось загрузить посты.")).toBeVisible();
+  await expect(page.getByText(older.preview)).toHaveCount(0);
 });

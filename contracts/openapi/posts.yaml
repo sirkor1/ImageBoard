@@ -1,0 +1,258 @@
+openapi: 3.0.3
+info:
+  title: Текстовые публикации ImageBoard
+  version: 3.0.0
+paths:
+  /api/posts:
+    post:
+      operationId: createPost
+      summary: Опубликовать текст от имени пользователя текущей сессии
+      description: Автор и видимость задаются сервером. Дополнительные поля запроса игнорируются. Каждый успешный запрос создаёт отдельную публикацию.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [communityId, text]
+              properties:
+                communityId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: UUID сообщества, отличный от нулевого, или явный null для публикации без сообщества
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 10000
+                  description: Обычный текст без NUL и U+FFFE. Одних пробелов, управляющих и форматирующих символов недостаточно. Лимит в единицах UTF-16 до обрезки пробелов по краям.
+            examples:
+              withoutCommunity:
+                value:
+                  communityId: null
+                  text: Делюсь планами на январь.
+              community:
+                value:
+                  communityId: 44bd7c17-028e-430f-ad03-3741750bafbf
+                  text: Что читаем в январе?
+      responses:
+        '201':
+          description: Пост опубликован
+          headers:
+            Location:
+              description: Ссылка на чтение через API
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostId'
+              example:
+                id: 17f0ac13-e458-44bc-9702-0ae200011630
+        '400':
+          description: Некорректный JSON, UUID или текст
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          description: Нет права публикации, в том числе в неизвестном сообществе
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '415':
+          description: Неподдерживаемый тип содержимого
+        '500':
+          $ref: '#/components/responses/PostFailure'
+  /api/posts/author/{authorId}:
+    get:
+      operationId: listAuthorPosts
+      summary: Получить доступные читателю посты автора в сообществах и вне их
+      description: >
+        Первая страница запрашивается без параметров продолжения. Если hasMore равно true,
+        передайте исходные publishedAt и id последнего элемента вместе, каждый параметр по одному разу.
+        Сохраните часовой пояс (Z или смещение) и дробную часть секунды.
+        Граница исключается. Каждая страница заново проверяет видимость.
+        Скрытые посты и посты с недоступным сообществом исключаются. Игнор тегов не применяется.
+      parameters:
+        - name: authorId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: beforePublishedAt
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: beforeId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: От новых к старым, при одинаковом времени по убыванию UUID. Если публикаций нет, items пуст и hasMore равен false.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, hasMore]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [id, preview, publishedAt, community]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        preview:
+                          type: string
+                          maxLength: 160
+                        publishedAt:
+                          type: string
+                          format: date-time
+                        community:
+                          $ref: '#/components/schemas/PostCommunity'
+                  hasMore:
+                    type: boolean
+              example:
+                items:
+                  - id: 33fd404d-094d-4432-987c-334963775d27
+                    preview: Делюсь планами на январь.
+                    publishedAt: '2026-12-26T08:00:00Z'
+                    community: null
+                  - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                    preview: Что читаем в январе?
+                    publishedAt: '2026-12-26T07:35:00Z'
+                    community:
+                      id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                      name: Книжный клуб
+                hasMore: false
+        '400':
+          description: Параметры продолжения пропущены частично, пусты, повторены или имеют неверный формат
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '404':
+          description: Автор не найден
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: '#/components/responses/PostFailure'
+  /api/posts/{id}:
+    get:
+      operationId: getPost
+      summary: Прочитать доступную публикацию по ссылке, в том числе без входа
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Публичный пост с актуальными данными автора. У поста без сообщества community равно null.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+              example:
+                id: 17f0ac13-e458-44bc-9702-0ae200011630
+                text: Что читаем в январе?
+                publishedAt: '2026-12-26T07:35:00Z'
+                author:
+                  userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
+                  displayName: Читатель
+                community:
+                  id: 44bd7c17-028e-430f-ad03-3741750bafbf
+                  name: Книжный клуб
+        '404':
+          description: Пост отсутствует, скрыт или недоступны данные автора либо сообщества
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: '#/components/responses/PostFailure'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
+  responses:
+    PostFailure:
+      description: Сбой чтения или записи
+      content:
+        application/problem+json:
+          schema:
+            $ref: './identity.yaml#/components/schemas/ProblemDetails'
+  schemas:
+    PostId:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          format: uuid
+    PostCommunity:
+      type: object
+      nullable: true
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    Post:
+      allOf:
+        - $ref: '#/components/schemas/PostId'
+        - type: object
+          required: [text, publishedAt, author, community]
+          properties:
+            text:
+              type: string
+              minLength: 1
+              maxLength: 10000
+            publishedAt:
+              type: string
+              format: date-time
+            author:
+              type: object
+              required: [userId, displayName]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                displayName:
+                  type: string
+            community:
+              $ref: '#/components/schemas/PostCommunity'

@@ -54,6 +54,9 @@ internal sealed class PostService(
         return post.Id;
     }
 
+    public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken) =>
+        await GetAsync(id, cancellationToken) is not null;
+
     public async Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());

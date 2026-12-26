@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { accountChanges } from "../account-changes";
+import { isUuid } from "../api-values";
 import { AuthorLink } from "../author-link";
 
 type Session = { userId: string; username: string };
@@ -77,8 +78,15 @@ export function SessionPanel() {
         body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }),
       });
       if (response.ok) {
-        setSession(await response.json() as Session);
+        // Cookie уже могла измениться, даже если чтение тела ответа прервётся.
         accountChanges?.postMessage("session");
+        const signedIn = await response.json().catch(() => null);
+        if (isUuid(signedIn?.userId) && typeof signedIn.username === "string" && signedIn.username) {
+          setSession(signedIn);
+        } else {
+          setSession(undefined);
+          setLoadAttempt(value => value + 1);
+        }
       } else if (response.status === 401) {
         setError("Неверное имя пользователя или пароль.");
       } else if (response.status === 429) {

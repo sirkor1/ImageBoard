@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageBoard.Modules.Comments;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
@@ -24,6 +25,7 @@ public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : 
     [InlineData(typeof(IdentityModule))]
     [InlineData(typeof(CommunitiesModule))]
     [InlineData(typeof(PostsModule))]
+    [InlineData(typeof(CommentsModule))]
     public async Task GooseSchemaMatchesModuleEfModel(Type module)
     {
         using var scope = fixture.Services.CreateScope();

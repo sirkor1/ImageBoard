@@ -64,6 +64,10 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226085000 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection, "SELECT to_regclass('posts.ix_posts_fresh') IS NOT NULL"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261226191300 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM comments.goose_db_version WHERE version_id = 20261226191300 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -140,7 +144,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     {
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, PriorIdentity);
-        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts" })
+        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts", "comments" })
         {
             var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: phase);
             Assert.True(code == 0, log);
@@ -235,6 +239,36 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CommentsMigrationPreservesPostsAndRejectsCrossPostForeignKeys()
+    {
+        await using var connection = await OpenAsync();
+        foreach (var phase in new[] { "bootstrap", "posts" })
+        {
+            var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: phase);
+            Assert.True(code == 0, log);
+        }
+        await ExecuteAsync(connection, """
+            INSERT INTO posts.posts (id, author_id, text, published_at, is_hidden)
+            VALUES (gen_random_uuid(), gen_random_uuid(), 'Существующий пост', now(), false);
+            """);
+
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal("Существующий пост", await ScalarAsync<string>(connection, "SELECT text FROM posts.posts"));
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at)
+            SELECT gen_random_uuid(), id, gen_random_uuid(), 'Родитель', now() FROM posts.posts;
+            """);
+        var invalid = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT gen_random_uuid(), gen_random_uuid(), id, gen_random_uuid(), 'Ответ', now() FROM comments.comments;
+            """));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, invalid.SqlState);
+        Assert.Equal("fk_comments_parent", invalid.ConstraintName);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal("Родитель", await ScalarAsync<string>(connection, "SELECT text FROM comments.comments"));
+    }
+
+    [Fact]
     public async Task LocalApiRoleCanRegisterWithoutSchemaOrMigrationHistoryWriteAccess()
     {
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
@@ -277,7 +311,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var communitiesHistory = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM communities.goose_db_version"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, communitiesHistory.SqlState);
         foreach (var statement in new[] { "DELETE FROM posts.posts", "UPDATE posts.posts SET is_hidden = true",
-                     "DELETE FROM posts.goose_db_version" })
+                     "DELETE FROM posts.goose_db_version", "DELETE FROM comments.comments",
+                     "UPDATE comments.comments SET text = 'Изменено'", "DELETE FROM comments.goose_db_version" })
         {
             var denied = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);

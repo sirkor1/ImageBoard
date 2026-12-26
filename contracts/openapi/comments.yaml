@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Комментарии к постам ImageBoard
-  version: 1.0.0
+  version: 1.2.0
 paths:
   /api/posts/{postId}/comments:
     parameters:
@@ -74,16 +74,25 @@ paths:
                   parentId: 0776bd90-156f-4d3e-80db-50c59ab44320
       responses:
         '201':
-          description: Комментарий сохранён
+          description: Сохранённая реплика с автором и временем создания в формате элемента обсуждения
+          headers:
+            Location:
+              description: Путь API для чтения сохранённой реплики
+              schema:
+                type: string
+              example: '/api/posts/17f0ac13-e458-44bc-9702-0ae200011630/comments/0776bd90-156f-4d3e-80db-50c59ab44320'
           content:
             application/json:
               schema:
-                type: object
-                required: [id]
-                properties:
-                  id:
-                    type: string
-                    format: uuid
+                $ref: '#/components/schemas/Comment'
+              example:
+                id: 0776bd90-156f-4d3e-80db-50c59ab44320
+                parentId: null
+                text: Предлагаю сборник рассказов.
+                createdAt: '2026-12-26T19:14:00Z'
+                author:
+                  userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
+                  displayName: Читатель
         '400':
           description: Ошибка JSON, некорректный текст, неверный формат UUID или лишнее поле, включая автора
           content:
@@ -96,6 +105,43 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '415':
           description: Неподдерживаемый тип содержимого
+        '500':
+          $ref: '#/components/responses/Failure'
+  /api/posts/{postId}/comments/{commentId}:
+    get:
+      operationId: getComment
+      summary: Прочитать одну реплику доступного поста
+      parameters:
+        - name: postId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Реплика указанного поста
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '404':
+          description: Пост недоступен или реплика не найдена в этом посте
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '500':
           $ref: '#/components/responses/Failure'
 components:

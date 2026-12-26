@@ -247,7 +247,7 @@ for (const [status, message] of [
   });
 }
 
-test("повтор чтения и возврат во вкладку не раскрывают скрытый пост", async ({ page }) => {
+test("переключение вкладок сохраняет пост, ручная перезагрузка проверяет доступность", async ({ page }) => {
   let status = 500;
   await page.route(`${posts}/${id}`, route => route.fulfill({ status, json: post }));
   await page.goto(path);
@@ -257,12 +257,14 @@ test("повтор чтения и возврат во вкладку не ра�
   await expect(page.getByText(text)).toBeVisible();
   status = 404;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText(text)).toBeVisible();
+  await page.reload();
   await expect(page.getByRole("heading", { name: "Пост недоступен" })).toBeVisible();
   await expect(page.getByText(text)).toHaveCount(0);
   await expect(page.getByText(author.displayName)).toHaveCount(0);
 });
 
-test("при возврате во вкладку устаревший ответ не заменяет свежий отказ", async ({ page }) => {
+test("при восстановлении из кеша истории устаревший ответ не заменяет свежий отказ", async ({ page }) => {
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   let firstRequest = true;

@@ -52,6 +52,42 @@ public sealed partial class CommunityTests
     }
 
     [Fact]
+    public async Task LeavePreservesOtherMembersAndMembershipsInOtherCommunities()
+    {
+        using var owner = fixture.CreateClient();
+        using var reader = fixture.CreateClient();
+        using var neighbour = fixture.CreateClient();
+        await SignInAsync(owner);
+        var readerId = await SignInAsync(reader);
+        var neighbourId = await SignInAsync(neighbour);
+        var id = await CreateCommunityAsync(owner);
+        var other = await CreateCommunityAsync(owner);
+        var url = $"{Path}/{id}/membership";
+        var otherUrl = $"{Path}/{other}/membership";
+        using var joined = await reader.PutAsync(url, null);
+        using var joinedOther = await reader.PutAsync(otherUrl, null);
+        using var neighbourJoined = await neighbour.PutAsync(url, null);
+        Assert.Equal(HttpStatusCode.NoContent, joined.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, joinedOther.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, neighbourJoined.StatusCode);
+        await AssertMembershipAsync(reader, url, "member", true);
+
+        using var scope = fixture.Services.CreateScope();
+        var permissions = scope.ServiceProvider.GetRequiredService<ICommunityPermissions>();
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var left = await reader.DeleteAsync(url);
+            Assert.Equal(HttpStatusCode.NoContent, left.StatusCode);
+            await AssertMembershipAsync(reader, url, "none", false);
+            await AssertMembershipAsync(neighbour, url, "member", true);
+            await AssertMembershipAsync(reader, otherUrl, "member", true);
+            Assert.False(await permissions.CanPublishAsync(id, readerId, default));
+            Assert.True(await permissions.CanPublishAsync(id, neighbourId, default));
+            Assert.True(await permissions.CanPublishAsync(other, readerId, default));
+        }
+    }
+
+    [Fact]
     public async Task ConcurrentMembershipRequestsAndRetryAddOneMember()
     {
         using var owner = fixture.CreateClient();

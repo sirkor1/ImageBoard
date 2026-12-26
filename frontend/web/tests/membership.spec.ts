@@ -33,6 +33,8 @@ test("вступление и выход обновляют права по от
   await expect(page.getByText("Публикация недоступна.")).toBeVisible();
   await join.dblclick();
   await expect(page.getByRole("button", { name: "Вступаем…" })).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("button", { name: "Вступаем…" })).toBeDisabled();
   pending.resolve();
   await expect(page.getByText("Вы участник сообщества")).toBeVisible();
   await expect(page.getByText("Можно публиковать посты.")).toBeVisible();
@@ -44,6 +46,108 @@ test("вступление и выход обновляют права по от
   await expect(page.getByText("Публикация недоступна.")).toBeVisible();
   expect(writes).toEqual(["PUT", "DELETE"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("быстрый ответ между кликами не отменяет вступление и выход", async ({ page }) => {
+  const writes: string[] = [];
+  let state = none;
+  await page.route(membership, (route) => {
+    const method = route.request().method();
+    if (method === "GET") return route.fulfill({ json: state });
+    writes.push(method);
+    state = method === "PUT" ? member : none;
+    return route.fulfill({ status: 204 });
+  });
+  await page.clock.install();
+  await page.goto(path);
+  const join = page.getByRole("button", { name: "Вступить в сообщество" });
+  const leave = page.getByRole("button", { name: "Выйти из сообщества" });
+  await expect(join).toBeEnabled();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  for (const [action, opposite] of [[join, leave], [leave, join]]) {
+    await action.click();
+    await expect(opposite).toBeVisible();
+    await page.clock.fastForward(200);
+    await expect(opposite).toBeDisabled();
+    // Второе нажатие попадает уже на кнопку противоположного действия.
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.clock.fastForward(500);
+    await expect(opposite).toBeEnabled();
+  }
+  expect(writes).toEqual(["PUT", "DELETE"]);
+  await expect(page.getByText("Публикация недоступна.")).toBeVisible();
+});
+
+test("при возврате во вкладку обновляются членство и состояние сессии", async ({ page }) => {
+  let state: typeof member | null = member;
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let delayRead = false;
+  await page.route(membership, async (route) => {
+    expect(route.request().method()).toBe("GET");
+    const response = state ? { json: state } : { status: 401 };
+    if (delayRead) {
+      started.resolve();
+      await pending.promise;
+    }
+    await route.fulfill(response);
+  });
+  await page.goto(path);
+  await expect(page.getByText("Можно публиковать посты.")).toBeVisible();
+
+  state = none;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Публикация недоступна.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Вступить в сообщество" })).toBeVisible();
+
+  // Запрос старой сессии ещё не завершён, когда пользователь возвращается после выхода.
+  delayRead = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await started.promise;
+  try {
+    delayRead = false;
+    state = null;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("link", { name: "Войдите" })).toHaveAttribute("href", "/login");
+  } finally {
+    pending.resolve();
+  }
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByText(community.rules)).toBeVisible();
+});
+
+test("две открытые вкладки видят вступление, выход и завершение сессии", async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.route(`**/api${path}`, (route) => route.fulfill({ json: community }));
+  let state: typeof member | null = none;
+  await context.route(membership, (route) => {
+    const method = route.request().method();
+    if (method === "GET") return route.fulfill(state ? { json: state } : { status: 401 });
+    state = method === "PUT" ? member : none;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(path);
+  await expect(page.getByText("Публикация недоступна.")).toBeVisible();
+  await other.goto(path);
+  await other.getByRole("button", { name: "Вступить в сообщество" }).click();
+  await expect(page.getByText("Можно публиковать посты.")).toBeVisible();
+  await other.getByRole("button", { name: "Выйти из сообщества" }).click();
+  await expect(page.getByText("Публикация недоступна.")).toBeVisible();
+
+  const user = { userId: "052360a7-2e6a-4a2e-8e17-dacfbce1b594", username: "test_reader" };
+  await other.route(`**/api/users/${user.userId}/profile`, (route) => route.fulfill({ status: 404 }));
+  await other.route("**/api/identity/session", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: user });
+    expect(route.request().method()).toBe("DELETE");
+    state = null;
+    return route.fulfill({ status: 204 });
+  });
+  await other.getByRole("link", { name: "Мой аккаунт" }).click();
+  await other.getByRole("button", { name: "Выйти", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Войдите" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
 });
 
 test("после отказа в выходе владелец видит причину и сохраняет право публикации", async ({ page }) => {

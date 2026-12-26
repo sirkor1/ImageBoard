@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { accountChanges } from "../account-changes";
 import { AuthorLink } from "../author-link";
 
 type Session = { userId: string; username: string };
@@ -77,6 +78,7 @@ export function SessionPanel() {
       });
       if (response.ok) {
         setSession(await response.json() as Session);
+        accountChanges?.postMessage("session");
       } else if (response.status === 401) {
         setError("Неверное имя пользователя или пароль.");
       } else if (response.status === 429) {
@@ -99,6 +101,7 @@ export function SessionPanel() {
       const response = await fetch(sessionUrl, { method: "DELETE" });
       if (response.status === 204 || response.status === 401) {
         setSession(null);
+        accountChanges?.postMessage("session");
       } else {
         setError("Не удалось выйти. Попробуйте ещё раз.");
       }

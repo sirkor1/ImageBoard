@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { accountChanges } from "../../account-changes";
 
 type Membership = { role: "none" | "member" | "owner"; canPublish: boolean };
 type State = Membership | "loading" | "guest" | "failed" | "unconfirmed" | "missing" | "joining" | "leaving";
@@ -15,13 +16,48 @@ function isMembership(value: unknown): value is Membership {
 export function MembershipPanel({ id }: { id: string }) {
   const url = `/api/communities/${id}/membership`;
   const [state, setState] = useState<State>("loading");
+  const [readVersion, setReadVersion] = useState(0);
+  const [clickLocked, setClickLocked] = useState(false);
+  const changing = state === "joining" || state === "leaving";
+
+  const reload = useCallback(() => {
+    setState("loading");
+    // Предыдущий GET мог начаться до смены сессии в другой вкладке.
+    setReadVersion(version => version + 1);
+  }, []);
 
   useEffect(() => {
-    if (state !== "loading") return;
+    if (changing) return;
+    function onReturn() {
+      if (document.visibilityState === "visible") reload();
+    }
+    function onAccountChange(event: MessageEvent) {
+      if (event.data === "session" || event.data === id) onReturn();
+    }
+
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    accountChanges?.addEventListener("message", onAccountChange);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+      accountChanges?.removeEventListener("message", onAccountChange);
+    };
+  }, [changing, id, reload]);
+
+  useEffect(() => {
+    if (!clickLocked) return;
+    // При быстром ответе второй клик попадает на противоположное действие.
+    const timer = window.setTimeout(() => setClickLocked(false), 500);
+    return () => window.clearTimeout(timer);
+  }, [clickLocked]);
+
+  useEffect(() => {
     const request = new AbortController();
     async function read() {
       try {
         const response = await fetch(url, { cache: "no-store", signal: request.signal });
+        if (request.signal.aborted) return;
         if (response.status === 401) return setState("guest");
         if (response.status === 404) return setState("missing");
         const body: unknown = response.status === 200 ? await response.json() : null;
@@ -33,16 +69,19 @@ export function MembershipPanel({ id }: { id: string }) {
 
     void read();
     return () => request.abort();
-  }, [state, url]);
+  }, [readVersion, url]);
 
   async function change(method: "PUT" | "DELETE") {
+    setClickLocked(true);
     setState(method === "PUT" ? "joining" : "leaving");
     try {
       const response = await fetch(url, { method, cache: "no-store" });
       if (response.status === 401) return setState("guest");
       if (response.status === 404) return setState("missing");
+      if (response.status === 204) accountChanges?.postMessage(id);
       // При конфликте роль могла измениться в другой сессии.
-      setState(response.status === 204 || response.status === 409 ? "loading" : "unconfirmed");
+      if (response.status === 204 || response.status === 409) reload();
+      else setState("unconfirmed");
     } catch {
       setState("unconfirmed");
     }
@@ -58,10 +97,10 @@ export function MembershipPanel({ id }: { id: string }) {
           <p role="alert" className="error">
             {state === "failed" ? "Не удалось проверить участие." : "Не удалось подтвердить изменение."}
           </p>
-          <button type="button" onClick={() => setState("loading")}>Проверить участие</button>
+          <button type="button" onClick={reload}>Проверить участие</button>
         </>
       )}
-      {(state === "joining" || state === "leaving") && (
+      {changing && (
         <button type="button" disabled>{state === "joining" ? "Вступаем…" : "Выходим…"}</button>
       )}
       {typeof state === "object" && (
@@ -73,10 +112,10 @@ export function MembershipPanel({ id }: { id: string }) {
               {state.role === "owner" && " Владелец не может выйти из сообщества."}</p>
           </div>
           {state.role === "none" && (
-            <button type="button" onClick={() => change("PUT")}>Вступить в сообщество</button>
+            <button type="button" disabled={clickLocked} onClick={() => change("PUT")}>Вступить в сообщество</button>
           )}
           {state.role === "member" && (
-            <button type="button" className="leave" onClick={() => change("DELETE")}>Выйти из сообщества</button>
+            <button type="button" className="leave" disabled={clickLocked} onClick={() => change("DELETE")}>Выйти из сообщества</button>
           )}
         </>
       )}

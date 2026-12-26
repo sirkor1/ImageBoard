@@ -6,18 +6,24 @@ namespace ImageBoard.Observability;
 public sealed class OperationObserver : IDisposable
 {
     public const string SourceName = "ImageBoard";
-    private readonly ActivitySource source = new(SourceName);
-    private readonly Counter<long> operations;
-    private readonly Histogram<double> duration;
+    private readonly ActivitySource? source = TelemetryGuard.TryCreate(static () => new ActivitySource(SourceName));
+    private readonly Counter<long>? operations;
+    private readonly Histogram<double>? duration;
 
     public OperationObserver(IMeterFactory meters)
     {
-        var meter = meters.Create(SourceName);
-        operations = meter.CreateCounter<long>("imageboard.operations", "{operation}");
-        duration = meter.CreateHistogram<double>("imageboard.operation.duration", "s", advice: new()
+        var meter = TelemetryGuard.TryCreate(() => meters.Create(SourceName));
+        if (meter is null)
         {
-            HistogramBucketBoundaries = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
-        });
+            return;
+        }
+
+        operations = TelemetryGuard.TryCreate(() => meter.CreateCounter<long>("imageboard.operations", "{operation}"));
+        duration = TelemetryGuard.TryCreate(() =>
+            meter.CreateHistogram<double>("imageboard.operation.duration", "s", advice: new()
+            {
+                HistogramBucketBoundaries = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
+            }));
     }
 
     public OperationScope Start(string name)
@@ -25,7 +31,7 @@ public sealed class OperationObserver : IDisposable
         Activity? activity = null;
         try
         {
-            activity = source.CreateActivity(name, ActivityKind.Internal);
+            activity = source?.CreateActivity(name, ActivityKind.Internal);
             activity?.Start();
         }
         catch (Exception)
@@ -59,9 +65,9 @@ public sealed class OperationObserver : IDisposable
             tags.Add("reason", reason);
         }
 
-        TelemetryGuard.Write((operations, tags), static m => m.operations.Add(1, m.tags));
-        TelemetryGuard.Write((duration, seconds, tags), static m => m.duration.Record(m.seconds, m.tags));
+        TelemetryGuard.Write((operations, tags), static m => m.operations?.Add(1, m.tags));
+        TelemetryGuard.Write((duration, seconds, tags), static m => m.duration?.Record(m.seconds, m.tags));
     }
 
-    public void Dispose() => source.Dispose();
+    public void Dispose() => source?.Dispose();
 }

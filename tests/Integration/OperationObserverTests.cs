@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Reflection;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Identity;
@@ -32,6 +33,33 @@ public sealed class OperationObserverTests
         {
             using var early = observer.Start("test.early");
         }
+    }
+
+    [Fact]
+    public void FailingMeterFactoryDoesNotDisableOperationTracing()
+    {
+        var stopped = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "ImageBoard",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = stopped.Enqueue
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var meters = new FailingMeterFactory();
+        using var observer = new OperationObserver(meters);
+        using var parent = new Activity("request").Start();
+
+        using (var operation = observer.Start("test.no_meter"))
+        {
+            operation.Success();
+        }
+
+        Assert.Equal(1, meters.Attempts);
+        Assert.Same(parent, Activity.Current);
+        var span = Assert.Single(stopped);
+        Assert.Equal(parent.SpanId, span.ParentSpanId);
+        Assert.Equal("success", span.GetTagItem("imageboard.outcome"));
     }
 
     [Fact]
@@ -187,5 +215,18 @@ public sealed class OperationObserverTests
             ["CommunityRejection.NotFound"] = "not_found"
         };
         Assert.Equal(expected.OrderBy(p => p.Key), names.OrderBy(p => p.Key));
+    }
+
+    private sealed class FailingMeterFactory : IMeterFactory
+    {
+        public int Attempts { get; private set; }
+
+        public Meter Create(MeterOptions options)
+        {
+            Attempts++;
+            throw new InvalidOperationException("Meter unavailable");
+        }
+
+        public void Dispose() { }
     }
 }

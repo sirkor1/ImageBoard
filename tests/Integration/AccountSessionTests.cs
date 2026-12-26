@@ -121,6 +121,7 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
             Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
         }
 
+        var before = signals.CollectApplicationMetrics();
         using var throttled = await LoginAsync(browser, username.ToUpperInvariant());
         Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
         Assert.False(throttled.Headers.Contains("Set-Cookie"));
@@ -132,6 +133,7 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.Equal("s", delay.Unit);
         Assert.Empty(delay.Tags);
         Assert.Equal(throttled.Headers.RetryAfter.Delta.Value.TotalSeconds, Math.Ceiling(delay.Value));
+        AssertRateLimitExport(before, signals.CollectApplicationMetrics(), delay.Value);
         var limited = Assert.Single(signals.Logs, l => Equals(l.Fields.GetValueOrDefault("Reason"), "rate_limited"));
         Assert.Equal((3004, "SignInRejected"), (limited.Id.Id, limited.Id.Name));
         signals.AssertNoLeaks(username, incorrectPassword, Password);
@@ -171,6 +173,43 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         finally
         {
             await fixture.ResumePostgresAsync();
+        }
+    }
+
+    private static void AssertRateLimitExport(TelemetryCapture.ExportedPoint[] before,
+        TelemetryCapture.ExportedPoint[] after, double delay)
+    {
+        const string retryAfter = "imageboard.identity.signin.retry_after";
+        var counter = Increment("imageboard.operations", "{operation}");
+        var duration = Increment("imageboard.operation.duration", "s");
+        var retry = Increment(retryAfter, "s");
+
+        Assert.Null(counter.HistogramSum);
+        Assert.True(duration.HistogramSum > 0);
+        Assert.Empty(retry.Tags);
+        Assert.Equal(delay, Assert.IsType<double>(retry.HistogramSum), precision: 9);
+        foreach (var point in new[] { counter, duration })
+        {
+            Assert.Equal(3, point.Tags.Count);
+            Assert.Equal("identity.signin", point.Tags["operation"]);
+            Assert.Equal("rejected", point.Tags["outcome"]);
+            Assert.Equal("rate_limited", point.Tags["reason"]);
+        }
+
+        TelemetryCapture.ExportedPoint Increment(string name, string unit)
+        {
+            bool Matches(TelemetryCapture.ExportedPoint p) => p.Name == name
+                && (name == retryAfter || Equals(p.Tags.GetValueOrDefault("reason"), "rate_limited"));
+            var previous = before.SingleOrDefault(Matches);
+            var current = Assert.Single(after, Matches);
+            Assert.Equal(unit, current.Unit);
+            var delta = current with
+            {
+                Value = current.Value - (previous?.Value ?? 0),
+                HistogramSum = current.HistogramSum - (previous?.HistogramSum ?? 0)
+            };
+            Assert.Equal(1, delta.Value);
+            return delta;
         }
     }
 

@@ -40,7 +40,7 @@ internal sealed class AccountSessions(
         var normalizedUsername = username.ToUpperInvariant();
         if (signInRateLimiter.AcquireOrGetRetryAfter(normalizedUsername) is { } retryAfter)
         {
-            TelemetryGuard.Write((metrics, retryAfter), static m => m.metrics.RetryAfter.Record(m.retryAfter.TotalSeconds));
+            metrics.RecordRetryAfter(retryAfter);
             return Reject(IdentityRejection.RateLimited, retryAfter);
         }
 

@@ -31,14 +31,17 @@ public static class ServiceDefaults
 
         var telemetry = builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics => metrics
-                .AddMeter(OperationObserver.SourceName)
+                .AddMeter(OperationObserver.SourceName, PostgresConnectionMetrics.MeterName)
+                .AddInstrumentation(static () => new PostgresConnectionMetrics())
                 // Exemplars могут вернуть отфильтрованные метки через Exemplar.FilteredTags.
                 .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                 // Драйвер измеряет все пулы процесса, включая созданные без явного имени.
                 // Не экспортируем адрес сервера и имя пула, которое может содержать строку подключения.
-                .AddView(instrument => instrument.Meter.Name == "Npgsql"
-                    ? new MetricStreamConfiguration { TagKeys = ["db.system.name", "db.client.connection.state"] }
-                    : null)
+                .AddView(instrument => instrument.Meter.Name != "Npgsql" ? null : instrument.Name switch
+                {
+                    PostgresConnectionMetrics.Count or PostgresConnectionMetrics.Max => MetricStreamConfiguration.Drop,
+                    _ => new MetricStreamConfiguration { TagKeys = ["db.system.name"] }
+                })
                 .AddAspNetCoreInstrumentation())
             .WithTracing(tracing => tracing
                 .AddSource(OperationObserver.SourceName, "Npgsql")

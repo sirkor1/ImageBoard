@@ -18,8 +18,11 @@ internal enum IdentityLogEvent
 
 internal sealed class SignInMetrics(IMeterFactory meters)
 {
-    internal Histogram<double> RetryAfter { get; } = meters.Create(OperationObserver.SourceName)
-        .CreateHistogram<double>("imageboard.identity.signin.retry_after", "s");
+    private readonly Histogram<double>? retryAfter = TelemetryGuard.TryCreate(() =>
+        meters.Create(OperationObserver.SourceName).CreateHistogram<double>("imageboard.identity.signin.retry_after", "s"));
+
+    internal void RecordRetryAfter(TimeSpan delay) =>
+        TelemetryGuard.Write((retryAfter, delay), static m => m.retryAfter?.Record(m.delay.TotalSeconds));
 }
 
 internal static partial class IdentityTelemetry

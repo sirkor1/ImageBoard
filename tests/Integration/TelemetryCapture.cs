@@ -49,12 +49,14 @@ internal sealed class TelemetryCapture : IDisposable
     internal record Entry(EventId Id, LogLevel Level, ActivityTraceId TraceId, string? Message,
         Dictionary<string, object?> Fields, string? Exception);
     internal record Point(string Name, string? Unit, double Value, Dictionary<string, object?> Tags);
+    internal record ExportedPoint(string Meter, string Name, string? Unit, long Value, double? HistogramSum,
+        Dictionary<string, object?> Tags);
 
     private readonly MeterListener listener = new();
     internal ConcurrentQueue<Point> Points { get; } = new();
     internal ConcurrentQueue<Activity> Spans { get; } = new();
     internal ConcurrentQueue<Entry> Logs { get; } = new();
-    private readonly DatabaseMetricExporter databaseMetrics = new();
+    private readonly MetricExporter exporter = new();
     private BaseExportingMetricReader? reader;
 
     internal TelemetryCapture()
@@ -75,7 +77,7 @@ internal sealed class TelemetryCapture : IDisposable
 
     internal void Configure(IWebHostBuilder builder)
     {
-        reader = new BaseExportingMetricReader(databaseMetrics);
+        reader = new BaseExportingMetricReader(exporter);
         builder.ConfigureServices(services => services.AddOpenTelemetry()
             .WithMetrics(metrics => metrics.AddReader(reader))
             .WithTracing(tracing => tracing.AddProcessor(new CaptureProcessor<Activity>(Spans.Enqueue))));
@@ -135,18 +137,24 @@ internal sealed class TelemetryCapture : IDisposable
 
     public void Dispose() => listener.Dispose();
 
-    internal IReadOnlyList<Point> CollectDatabaseMetrics()
+    internal ExportedPoint[] CollectDatabaseMetrics() =>
+        CollectMetrics().Where(p => p.Meter is "Npgsql" or "ImageBoard.PostgreSQL").ToArray();
+
+    internal ExportedPoint[] CollectApplicationMetrics() =>
+        CollectMetrics().Where(p => p.Meter == "ImageBoard").ToArray();
+
+    private List<ExportedPoint> CollectMetrics()
     {
         Assert.NotNull(reader);
         Assert.True(reader.Collect(5000));
-        Assert.False(databaseMetrics.HasExemplars);
-        return databaseMetrics.Exported;
+        Assert.False(exporter.HasExemplars);
+        return exporter.Exported;
     }
 
     // Проверяем результат после применения настроек SDK. MeterListener видит исходные измерения.
-    private sealed class DatabaseMetricExporter : BaseExporter<Metric>
+    private sealed class MetricExporter : BaseExporter<Metric>
     {
-        internal List<Point> Exported { get; } = [];
+        internal List<ExportedPoint> Exported { get; } = [];
         internal bool HasExemplars { get; private set; }
 
         public override ExportResult Export(in Batch<Metric> batch)
@@ -155,7 +163,7 @@ internal sealed class TelemetryCapture : IDisposable
             HasExemplars = false;
             foreach (var metric in batch)
             {
-                if (metric.MeterName != "Npgsql")
+                if (metric.MeterName is not ("Npgsql" or "ImageBoard.PostgreSQL" or "ImageBoard"))
                 {
                     continue;
                 }
@@ -175,7 +183,8 @@ internal sealed class TelemetryCapture : IDisposable
                         MetricType.LongSum or MetricType.LongSumNonMonotonic => point.GetSumLong(),
                         _ => 0
                     };
-                    Exported.Add(new(metric.Name, metric.Unit, value, tags));
+                    Exported.Add(new(metric.MeterName, metric.Name, metric.Unit, value,
+                        metric.MetricType == MetricType.Histogram ? point.GetHistogramSum() : null, tags));
                 }
             }
             return ExportResult.Success;

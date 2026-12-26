@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using ImageBoard.Observability;
@@ -30,6 +31,72 @@ public sealed class RequestTelemetryTests : IDisposable
             capture.Configure(builder);
         });
         client = api.CreateClient();
+    }
+
+    [Fact]
+    public async Task FailingSourceRegistrationPreservesFirstRequestAndBothMetrics()
+    {
+        var calls = 0;
+        var listening = false;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source =>
+            {
+                if (!listening || source.Name != "ImageBoard")
+                {
+                    return false;
+                }
+
+                calls++;
+                throw new InvalidOperationException("Source registration failed");
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        // При подключении слушатель обходит в том числе источники прежних фабрик.
+        listening = true;
+
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "PrivateMarker", password = "PrivateMarker password"
+        });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(1, calls);
+        capture.AssertOperations("identity.register", "failed");
+        Assert.Single(capture.Logs, log => log.Id.Id == 3006);
+        Assert.DoesNotContain(capture.Logs, log => log.Level >= LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData("imageboard.operations", "imageboard.operation.duration")]
+    [InlineData("imageboard.operation.duration", "imageboard.operations")]
+    [InlineData("imageboard.identity.signin.retry_after", "imageboard.operations")]
+    public async Task FailingInstrumentRegistrationPreservesFirstRequestAndOtherSignals(string failing, string healthy)
+    {
+        var calls = 0;
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (instrument.Meter.Name == "ImageBoard" && instrument.Name == failing)
+                {
+                    calls++;
+                    throw new InvalidOperationException("Instrument registration failed");
+                }
+            }
+        };
+        listener.Start();
+
+        using var response = await client.PostAsJsonAsync("/api/identity/accounts", new
+        {
+            username = "PrivateMarker", password = "PrivateMarker password"
+        });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(1, calls);
+        Assert.Equal("failed", Assert.Single(capture.Points, p => p.Name == healthy).Tags["outcome"]);
+        Assert.Single(capture.Spans, span => span.DisplayName == "identity.register");
+        Assert.DoesNotContain(capture.Logs, log => log.Level >= LogLevel.Error);
     }
 
     [Fact]

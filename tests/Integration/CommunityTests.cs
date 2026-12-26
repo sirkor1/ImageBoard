@@ -54,8 +54,48 @@ public sealed class CommunityTests(IdentityPostgresFixture fixture) : IClassFixt
                 or ("db.client.connection.state", "idle" or "used"), $"Unexpected database tag: {tag.Key}");
         });
 
-        static double CommandCount(IEnumerable<TelemetryCapture.Point> metrics) =>
+        static long CommandCount(IEnumerable<TelemetryCapture.ExportedPoint> metrics) =>
             metrics.Where(p => p.Name == "db.client.operation.duration" && p.Unit == "s").Sum(p => p.Value);
+    }
+
+    [Fact]
+    public async Task ConnectionMetricsSumPoolsWithoutExposingTheirNames()
+    {
+        using var ready = await fixture.Client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var baseline = fixture.Telemetry.CollectDatabaseMetrics();
+        var first = new NpgsqlDataSourceBuilder(fixture.ConnectionString) { Name = "PrivateMarkerA" };
+        var second = new NpgsqlDataSourceBuilder(fixture.ConnectionString) { Name = "PrivateMarkerB" };
+        first.ConnectionStringBuilder.MaxPoolSize = 3;
+        second.ConnectionStringBuilder.MaxPoolSize = 5;
+        await using var a = first.Build();
+        await using var b = second.Build();
+        await using var one = await a.OpenConnectionAsync();
+        await using var two = await b.OpenConnectionAsync();
+        await using var three = await b.OpenConnectionAsync();
+
+        var busy = fixture.Telemetry.CollectDatabaseMetrics();
+        Assert.Equal(Count(baseline, "used") + 3, Count(busy, "used"));
+        Assert.Equal(Max(baseline) + 8, Max(busy));
+        Assert.All(busy.Where(p => p.Name is "db.client.connection.count" or "db.client.connection.max"), p =>
+        {
+            Assert.Equal("ImageBoard.PostgreSQL", p.Meter);
+            Assert.Equal("{connection}", p.Unit);
+        });
+        Assert.DoesNotContain(busy.SelectMany(p => p.Tags), tag => tag.Key == "db.client.connection.pool.name"
+            || tag.Value?.ToString()?.Contains("PrivateMarker") == true);
+
+        await two.CloseAsync();
+        var released = fixture.Telemetry.CollectDatabaseMetrics();
+        Assert.Equal(Count(baseline, "used") + 2, Count(released, "used"));
+        Assert.Equal(Count(busy, "idle") + 1, Count(released, "idle"));
+        Assert.Equal(Max(busy), Max(released));
+
+        static long Count(TelemetryCapture.ExportedPoint[] metrics, string state) =>
+            Assert.Single(metrics, p => p.Name == "db.client.connection.count"
+                && Equals(p.Tags.GetValueOrDefault("db.client.connection.state"), state)).Value;
+        static long Max(TelemetryCapture.ExportedPoint[] metrics) =>
+            Assert.Single(metrics, p => p.Name == "db.client.connection.max").Value;
     }
 
     [Fact]

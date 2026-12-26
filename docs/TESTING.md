@@ -44,7 +44,9 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 2. Ожидаются `201`, `200`, `201`, `409`. В трассировках ресурса `api` найди оба запроса создания. В дочерних `communities.create` видны `success` и `rejected` с `imageboard.reason=name_taken`. Найди по каждому TraceId структурированный лог `CommunityCreated` или `CommunityNameTaken`. Убедись, что в логах и атрибутах нет значения `$suffix`, пароля и текста правил.
 3. Дождись экспорта метрик. В группе `ImageBoard` для `operation=communities.create` счётчик `imageboard.operations` увеличился на два, гистограмма `imageboard.operation.duration` получила два измерения. Успех и отказ различимы по метке `outcome`.
-4. В группе `Npgsql` проверь рост числа измерений `db.client.operation.duration` после запроса и наличие `db.client.connection.count`. У метрик БД не должно быть имени пула, адреса и порта сервера. Автоматическая проверка `DatabaseMetricsReachExporterWithoutConnectionDetails` собирает метрики после фильтрации в SDK.
+4. В группе `Npgsql` проверь рост числа измерений `db.client.operation.duration` после запроса. В группе `ImageBoard.PostgreSQL` найди `db.client.connection.count` с состояниями `idle` и `used` и суммарный лимит `db.client.connection.max`. У метрик БД не должно быть имени пула, адреса и порта сервера.
+
+Тест `ConnectionMetricsSumPoolsWithoutExposingTheirNames` добавляет два пула с лимитами 3 и 5. Он проверяет рост общего лимита на 8 и переход одного из трёх занятых подключений в свободные. Тест `LimitsPasswordChecksAcrossCaseVariants` сверяет приращения счётчика и двух гистограмм на выходе SDK для ответа `429`. Проверки регистрации в `RequestTelemetryTests` подключают неисправный слушатель до первого запроса.
 
 #### Проверка без AppHost
 

@@ -82,10 +82,65 @@ for (const reverse of [false, true]) {
     await page.goto(path);
     await expect(page.getByRole("article")).toHaveCount(2);
     hidden = true;
-    await page.getByRole("button", { name: "Показать ещё" }).click();
+    await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
     await expect(page.getByText("Конец ленты")).toBeVisible();
+    await expect(page.getByText("Конец ленты")).toBeFocused();
     await expect(page.getByRole("article")).toHaveCount(2);
     await expect(page.getByText(a.preview)).toHaveCount(0);
+  });
+}
+
+test("невидимое имя автора не мешает чтению остальных карточек и переходу в профиль", async ({ page }) => {
+  const invisible = { userId: "00000000-0000-4000-8000-000000000005", displayName: "\u200b" };
+  await page.route(api, route => route.fulfill({
+    json: { items: [c, { ...b, author: invisible }, a], nextCursor: null },
+  }));
+  await page.goto(path);
+  await expect(page.locator("article a[href^='/posts/']")).toHaveText([c.preview, b.preview, a.preview]);
+  const link = page.getByRole("article").nth(1).getByRole("link", { name: "Профиль автора" });
+  await expect(link).toHaveAttribute("href", `/users/${invisible.userId}`);
+  await expect(page.getByRole("link", { name: author.displayName, exact: true })).toHaveCount(2);
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+  await page.route(`**/api/users/${invisible.userId}/profile`, route => route.fulfill({
+    json: { ...invisible, username: "reader", bio: null },
+  }));
+  await page.route(`**/api/posts/author/${invisible.userId}`, route => route.fulfill({
+    json: { items: [{ id: b.id, preview: b.preview, publishedAt: b.publishedAt, community }], hasMore: false },
+  }));
+  await link.press("Enter");
+  await expect(page.getByRole("heading", { name: "Профиль автора", level: 1 })).toBeVisible();
+  await expect(page.getByText("@reader")).toBeVisible();
+});
+
+for (const [label, target, destination] of [
+  ["профиля", author.displayName, `/users/${author.userId}`],
+  ["сообщества", community.name, `/communities/${community.id}`],
+] as const) {
+  test(`возврат из ${label} восстанавливает фокус на ссылке догруженной карточки`, async ({ page }) => {
+    let updated = false;
+    await page.route(api, route => route.fulfill({ json: new URL(route.request().url()).search
+      ? { items: [b, a], nextCursor: null }
+      : { items: updated ? [d] : [c], nextCursor: cursor } }));
+    await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+    await page.route(`**/api/users/${author.userId}/profile`, route => route.fulfill({
+      json: { ...author, username: "reader", bio: null },
+    }));
+    await page.route(`**/api/posts/author/${author.userId}`, route => route.fulfill({
+      json: { items: [b, a], hasMore: false },
+    }));
+    await page.route(`**/api/communities/${community.id}`, route => route.fulfill({
+      json: { ...community, rules: "Правила" },
+    }));
+    await page.route(`**/api/communities/${community.id}/membership`, route => route.fulfill({ status: 401 }));
+    await page.goto(path);
+    await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+    const link = page.getByRole("article").nth(1).getByRole("link", { name: target });
+    await link.press("Enter");
+    await expect(page).toHaveURL(destination);
+    updated = true;
+    await page.goBack();
+    await expect(page.locator("article a[href^='/posts/']")).toHaveText([d.preview, b.preview, a.preview]);
+    await expect(link).toBeFocused();
   });
 }
 

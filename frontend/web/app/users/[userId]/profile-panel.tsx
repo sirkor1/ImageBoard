@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { authorLabel } from "../../author-link";
 import { AuthorPosts } from "../../posts/author-posts";
 
 type PublicProfile = { userId: string; username: string; displayName: string; bio: string | null };
@@ -71,7 +72,7 @@ export function ProfilePanel({ userId }: { userId: string }) {
   const { profile } = state;
   return (
     <section className="card profile" aria-labelledby="profile-title">
-      <h1 id="profile-title">{profile.displayName}</h1>
+      <h1 id="profile-title">{authorLabel(profile.displayName)}</h1>
       <p className="hint">@{profile.username}</p>
       {profile.bio && <p className="profile-bio">{profile.bio}</p>}
       {viewerId === profile.userId && <p><Link href="/posts/new">Написать пост</Link></p>}

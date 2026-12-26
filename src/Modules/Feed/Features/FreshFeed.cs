@@ -23,8 +23,9 @@ internal sealed class FreshFeed(IPublicPosts posts, IDataProtectionProvider prot
     {
         using var operation = observer.Start(FeedOperation.Fresh.TelemetryName());
         var size = 10;
-        if (limit is not null && (!int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out size)
-            || size is < 1 or > 50))
+        // TryParse допускает нулевые символы в конце даже с NumberStyles.None.
+        if (limit is not null && (limit.Contains('\0') ||
+            !int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size is < 1 or > 50))
         {
             return Reject(FeedRejection.InvalidLimit);
         }

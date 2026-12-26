@@ -19,7 +19,7 @@ function parseAuthorPage(value: unknown): PostPage<Preview> | null {
 
 export function AuthorPosts({ authorId }: { authorId: string }) {
   const url = `/api/posts/author/${encodeURIComponent(authorId)}`;
-  const { page, state, section, loadingHeight, focusNewPost, rememberPosition, restart, loadMore } =
+  const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parseAuthorPage);
 
   if (state === "missing") return null;
@@ -41,12 +41,12 @@ export function AuthorPosts({ authorId }: { authorId: string }) {
           <ol>
             {page.items.map(post => (
               <li key={post.id}>
-                <Link href={`/posts/${post.id}`} dir="auto" onNavigate={() => rememberPosition(post.id)}
-                  ref={link => focusNewPost(post.id, link)}>
+                <Link href={`/posts/${post.id}`} dir="auto" {...linkProps(post.id)}>
                   {hasContent(post.preview) ? post.preview.trim() : "Открыть пост"}
                 </Link>
                 <p className="hint">
-                  {post.community && <><Link href={`/communities/${post.community.id}`}>{post.community.name}</Link> · </>}
+                  {post.community && <><Link href={`/communities/${post.community.id}`}
+                    {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
                   <time dateTime={post.publishedAt}>
                     {new Date(post.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
                   </time>
@@ -61,6 +61,9 @@ export function AuthorPosts({ authorId }: { authorId: string }) {
         <button type="button" disabled={state === "appending"} onClick={loadMore}>
           {state === "appending" ? "Загружаем…" : state === "appendFailed" ? "Попробовать ещё раз" : "Показать ещё"}
         </button>
+      )}
+      {atEnd && (
+        <p className="hint" role="status" tabIndex={-1} ref={endRef}>Конец списка</p>
       )}
     </section>
   );

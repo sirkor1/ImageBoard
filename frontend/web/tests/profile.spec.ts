@@ -167,6 +167,22 @@ test("продолжение списка сохраняет точное вре
   expect(attempts).toBe(2);
 });
 
+test("пустая последняя страница в профиле переводит фокус на конец списка", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  await page.route(`**/api/posts/author/${userId}*`, route => route.fulfill({
+    json: new URL(route.request().url()).searchParams.has("beforeId")
+      ? { items: [], hasMore: false }
+      : { items: [newer], hasMore: true },
+  }));
+  await page.goto(profilePath);
+  const list = page.getByRole("region", { name: "Посты автора" });
+  await list.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(list.getByRole("status")).toHaveText("Конец списка");
+  await expect(list.getByRole("status")).toBeFocused();
+  await expect(list.getByRole("link", { name: newer.preview })).toBeVisible();
+});
+
 test("возврат в профиль проверяет видимость догруженных записей и сохраняет глубину списка", async ({ page }) => {
   await page.route(sessionApi, route => route.fulfill({ status: 401 }));
   await page.route(profileApi, route => route.fulfill({ json: profile }));

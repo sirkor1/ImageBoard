@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit;
@@ -65,6 +66,13 @@ public sealed class FeedTests : IAsyncLifetime
 
         using var newer = await owner.PostAsJsonAsync("/api/posts", new { communityId = (Guid?)null, text = "НовыйМаркер" });
         Assert.Equal(HttpStatusCode.Created, newer.StatusCode);
+        var newerId = (await newer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        // Порядок относительно фиксированных дат набора не должен зависеть от часов машины.
+        await using var timestamp = new NpgsqlCommand("""
+            UPDATE posts.posts SET published_at = '2026-01-02T00:00:00Z' WHERE id = @id
+            """, db);
+        timestamp.Parameters.AddWithValue("id", newerId);
+        Assert.Equal(1, await timestamp.ExecuteNonQueryAsync());
         var continuation = $"?cursor={first.NextCursor}";
         var second = await ReadAsync(reader, continuation);
         Assert.Equal(A, Assert.Single(second.Items).Id);
@@ -75,7 +83,8 @@ public sealed class FeedTests : IAsyncLifetime
         Assert.Equal(["C", "B", "A"], posts.Select(item => item.Preview));
         Assert.Equal(first.Items[1].PublishedAt, second.Items[0].PublishedAt);
         var list = await reader.GetFromJsonAsync<JsonElement>($"/api/posts/author/{author}");
-        Assert.Equal([C, B, A], list.GetProperty("items").EnumerateArray().Skip(1).Select(p => p.GetProperty("id").GetGuid()));
+        Assert.Equal([newerId, C, B, A],
+            list.GetProperty("items").EnumerateArray().Select(p => p.GetProperty("id").GetGuid()));
         foreach (var post in posts)
         {
             Assert.Equal(new Author(author, "АвторМаркер"), post.Author);
@@ -195,7 +204,9 @@ public sealed class FeedTests : IAsyncLifetime
         {
             await AssertInvalidAsync(query, "invalid_cursor");
         }
-        foreach (var query in new[] { "limit=", "limit=0", "limit=51", "limit=-1", "limit=PrivateMarker", "limit=2&limit=2" })
+        string[] invalidLimits =
+            ["limit=", "limit=0", "limit=51", "limit=-1", "limit=PrivateMarker", "limit=2&limit=2", "limit=1%00"];
+        foreach (var query in invalidLimits)
         {
             await AssertInvalidAsync(query, "invalid_limit");
         }
@@ -270,8 +281,9 @@ public sealed class FeedTests : IAsyncLifetime
         return Assert.IsType<Page>(await response.Content.ReadFromJsonAsync<Page>());
     }
 
-    private sealed record Page(Item[] Items, string? NextCursor);
-    private sealed record Item(Guid Id, string Preview, DateTimeOffset PublishedAt, Author Author, Community? Community);
+    private sealed record Page(Item[] Items, [property: JsonRequired] string? NextCursor);
+    private sealed record Item(Guid Id, string Preview, DateTimeOffset PublishedAt, Author Author,
+        [property: JsonRequired] Community? Community);
     private sealed record Author(Guid UserId, string DisplayName);
     private sealed record Community(Guid Id, string Name);
 }

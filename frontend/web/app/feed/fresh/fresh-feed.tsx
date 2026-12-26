@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { hasContent, isUuid } from "../../api-values";
-import { AuthorLink } from "../../author-link";
+import { AuthorLink, authorLabel } from "../../author-link";
 import { isPreview, usePostPages, type PostPage, type Preview } from "../../posts/use-post-pages";
 
 type FeedItem = Preview & { author: { userId: string; displayName: string } };
@@ -10,7 +10,7 @@ type FeedItem = Preview & { author: { userId: string; displayName: string } };
 function isFeedItem(item: unknown): item is FeedItem {
   return isPreview(item) && "author" in item && typeof item.author === "object" && item.author !== null &&
     "userId" in item.author && isUuid(item.author.userId) &&
-    "displayName" in item.author && hasContent(item.author.displayName);
+    "displayName" in item.author && typeof item.author.displayName === "string" && item.author.displayName.length > 0;
 }
 
 function parseFeed(value: unknown): PostPage<FeedItem> | null {
@@ -24,7 +24,7 @@ function parseFeed(value: unknown): PostPage<FeedItem> | null {
 }
 
 export function FreshFeed() {
-  const { page, state, section, loadingHeight, focusNewPost, rememberPosition, restart, loadMore } =
+  const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages("/api/feed/fresh", parseFeed);
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
 
@@ -46,18 +46,17 @@ export function FreshFeed() {
               <li key={post.id}>
                 <article>
                   <header>
-                    <span className="feed-initial" aria-hidden="true">{Array.from(post.author.displayName)[0]}</span>
+                    <span className="feed-initial" aria-hidden="true">{Array.from(authorLabel(post.author.displayName))[0]}</span>
                     <div>
-                      <AuthorLink {...post.author} />
-                      {post.community && <> · <Link href={`/communities/${post.community.id}`}>{post.community.name}</Link></>}
+                      <AuthorLink {...post.author} {...linkProps(post.id, "author")} />
+                      {post.community && <> · <Link href={`/communities/${post.community.id}`}
+                        {...linkProps(post.id, "community")}>{post.community.name}</Link></>}
                       <time dateTime={post.publishedAt}>
                         {new Date(post.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
                       </time>
                     </div>
                   </header>
-                  <Link className="feed-preview" dir="auto" href={`/posts/${post.id}`}
-                    onNavigate={() => rememberPosition(post.id)}
-                    ref={link => focusNewPost(post.id, link)}>
+                  <Link className="feed-preview" dir="auto" href={`/posts/${post.id}`} {...linkProps(post.id)}>
                     {hasContent(post.preview) ? post.preview.trim() : "Открыть пост"}
                   </Link>
                 </article>
@@ -77,7 +76,9 @@ export function FreshFeed() {
           {state === "appending" ? "Загружаем…" : state === "appendFailed" ? "Попробовать ещё раз" : "Показать ещё"}
         </button>
       )}
-      {state === "ready" && page.items.length > 0 && !page.next && <p className="hint" role="status">Конец ленты</p>}
+      {atEnd && (
+        <p className="hint" role="status" tabIndex={-1} ref={endRef}>Конец ленты</p>
+      )}
     </section>
   );
 }

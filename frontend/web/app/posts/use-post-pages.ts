@@ -22,9 +22,9 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
   const [loadingHeight, setLoadingHeight] = useState(0);
   const pending = useRef<AbortController | null>(null);
   const depth = useRef(1);
-  const focusId = useRef<string | null>(null);
+  const focusTarget = useRef<string | null>(null);
 
-  const read = useCallback(async (previous?: PostPage<T>, restoreId?: string) => {
+  const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string) => {
     if (previous && pending.current) return;
     pending.current?.abort();
     const request = new AbortController();
@@ -59,7 +59,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
         loaded++;
       }
       depth.current = loaded;
-      focusId.current = previous ? items[previous.items.length]?.id : restoreId ?? null;
+      focusTarget.current = previous ? items[previous.items.length]?.id ?? "end" : restoreTarget ?? null;
       setPage({ items, next: query });
       setState("ready");
     } catch {
@@ -73,20 +73,27 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
   useEffect(() => {
     const saved = history.state?.postList;
     if (saved?.url === url) depth.current = saved.depth;
-    void read(undefined, saved?.url === url ? saved.id : undefined);
+    void read(undefined, saved?.url === url ? saved.target : undefined);
     return () => pending.current?.abort();
   }, [read, url]);
 
-  function rememberPosition(id: string) {
-    // В историю попадает только позиция. При возврате читаем страницы с актуальными правами.
-    history.replaceState({ ...history.state, postList: { url, id, depth: depth.current } }, "");
+  function focus(target: string, element: HTMLElement | null) {
+    if (element && target === focusTarget.current) {
+      focusTarget.current = null;
+      element.focus();
+    }
   }
 
-  function focusNewPost(id: string, link: HTMLAnchorElement | null) {
-    if (link && id === focusId.current) {
-      focusId.current = null;
-      link.focus();
-    }
+  function linkProps(postId: string, kind: "post" | "author" | "community" = "post") {
+    // У одного автора может быть несколько карточек. Сохраняем ссылку в конкретной карточке.
+    const target = kind === "post" ? postId : `${kind}:${postId}`;
+    return {
+      ref: (link: HTMLAnchorElement | null) => focus(target, link),
+      onNavigate() {
+        const postList = { url, target, depth: depth.current };
+        history.replaceState({ ...history.state, postList }, "");
+      },
+    };
   }
 
   function restart() {
@@ -94,5 +101,9 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     void read();
   }
 
-  return { page, state, section, loadingHeight, focusNewPost, rememberPosition, restart, loadMore: () => read(page) };
+  return {
+    page, state, section, loadingHeight, linkProps, restart, loadMore: () => read(page),
+    atEnd: state === "ready" && page.items.length > 0 && !page.next,
+    endRef: (element: HTMLElement | null) => focus("end", element),
+  };
 }

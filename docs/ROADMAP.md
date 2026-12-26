@@ -19,7 +19,7 @@
 
 Задачи этапа собраны в [эпике DVP-2](https://sirkor.atlassian.net/browse/DVP-2). Первый сценарий — [регистрация учётной записи](specifications/0005-account-registration.md).
 
-Для семи операций Identity, Users и Communities реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
+[Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для семи операций Identity, Users и Communities реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
 
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 

@@ -12,6 +12,7 @@ using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
+[Collection("Telemetry")]
 [Trait("Category", "Docker")]
 public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
@@ -103,6 +104,8 @@ public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : 
     [Fact]
     public async Task ConcurrentCaseVariantsCreateExactlyOneAccount()
     {
+        var signals = fixture.Telemetry;
+        signals.Clear();
         var username = NewUsername();
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstRequest = RegisterWhenReleasedAsync(username);
@@ -127,6 +130,17 @@ public sealed class AccountRegistrationTests(IdentityPostgresFixture fixture) : 
             """, connection);
         command.Parameters.AddWithValue("username", username.ToUpperInvariant());
         Assert.Equal(await ReadUserIdAsync(created), Assert.IsType<Guid>(await command.ExecuteScalarAsync()));
+        signals.AssertOperations("identity.register", "success", "rejected/username_taken", "rejected/username_taken");
+        var registered = Assert.Single(signals.Logs, l => l.Id.Id == 3001);
+        Assert.Equal("AccountRegistered", registered.Id.Name);
+        var conflicts = signals.Logs.Where(l => l.Id.Id == 3002).ToArray();
+        Assert.Equal(2, conflicts.Length);
+        Assert.All(conflicts, log =>
+        {
+            Assert.Equal("UsernameTaken", log.Id.Name);
+            Assert.Equal("username_taken", log.Fields["Reason"]);
+        });
+        signals.AssertNoLeaks(username, Password, "Test database API password", "db.query.text", "Host=", "23505:");
 
         async Task<HttpResponseMessage> RegisterWhenReleasedAsync(string name)
         {

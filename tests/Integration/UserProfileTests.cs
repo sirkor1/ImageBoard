@@ -5,6 +5,7 @@ using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
+[Collection("Telemetry")]
 [Trait("Category", "Docker")]
 public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
@@ -25,6 +26,8 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         var (_, visitorName) = await RegisterAsync(visitor);
         await SignInAsync(visitor, visitorName);
 
+        var signals = fixture.Telemetry;
+        signals.Clear();
         using var updated = await owner.PutAsJsonAsync(path, new { displayName = "  Читатель  ", bio = "  Заметки о книгах  " });
         await AssertProfileAsync(updated, userId, username, "Читатель", "Заметки о книгах");
         using var ownerRead = await owner.GetAsync(path);
@@ -38,6 +41,10 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         await AssertProfileAsync(reset, userId, username, username, null);
         using var afterReset = await guest.GetAsync(path);
         await AssertProfileAsync(afterReset, userId, username, username, null);
+        signals.AssertOperations("users.profile.get", "success", "success", "success", "success");
+        signals.AssertOperations("users.profile.update", "success", "success");
+        Assert.Equal(2, signals.Logs.Count(l => l.Id.Id == 2001 && l.Id.Name == "ProfileUpdated"));
+        signals.AssertNoLeaks(username, visitorName, "Читатель", "Заметки о книгах", "db.query.text");
     }
 
     [Fact]
@@ -72,6 +79,7 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
     [Fact]
     public async Task UnknownProfileReturnsNotFound()
     {
+        fixture.Telemetry.Clear();
         using var guest = fixture.CreateClient();
         var path = ProfilePath(Guid.NewGuid());
 
@@ -79,6 +87,7 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         using var malformed = await guest.GetAsync("/api/users/not-a-uuid/profile");
         Assert.Equal(HttpStatusCode.NotFound, malformed.StatusCode);
+        fixture.Telemetry.AssertOperations("users.profile.get", "rejected/not_found");
     }
 
     [Fact]

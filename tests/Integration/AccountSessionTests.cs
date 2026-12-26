@@ -7,6 +7,7 @@ using Xunit;
 
 namespace ImageBoard.IntegrationTests;
 
+[Collection("Telemetry")]
 [Trait("Category", "Docker")]
 public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
@@ -21,6 +22,8 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         using var replayClient = fixture.CreateClient(handleCookies: false);
         var (userId, username) = await RegisterAsync(browser);
 
+        var signals = fixture.Telemetry;
+        signals.Clear();
         using var login = await LoginAsync(browser, username.ToUpperInvariant());
         await AssertUserAsync(login, userId, username);
         var cookie = ReadCookie(login);
@@ -44,6 +47,11 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.Unauthorized, replayed.StatusCode);
         using var stillCurrent = await otherBrowser.GetAsync(SessionPath);
         await AssertUserAsync(stillCurrent, userId, username);
+        signals.AssertOperations("identity.signin", "success", "success");
+        signals.AssertOperations("identity.signout", "success");
+        Assert.Equal(2, signals.Logs.Count(l => l.Id.Id == 3003 && l.Id.Name == "SignedIn"));
+        Assert.Single(signals.Logs, l => l.Id.Id == 3005 && l.Id.Name == "SignedOut");
+        signals.AssertNoLeaks(username, Password, cookie.Value.ToString(), "ImageBoard.Session", "db.query.text");
     }
 
     [Fact]
@@ -104,6 +112,8 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         var (otherUserId, otherUsername) = await RegisterAsync(browser);
         var username = accountExists ? (await RegisterAsync(browser)).Username : $"unknown_{Guid.NewGuid():N}"[..26];
         const string incorrectPassword = "An incorrect password 27";
+        var signals = fixture.Telemetry;
+        signals.Clear();
 
         for (var attempt = 0; attempt < 15; attempt++)
         {
@@ -111,11 +121,30 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
             Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
         }
 
+        var before = signals.CollectApplicationMetrics();
         using var throttled = await LoginAsync(browser, username.ToUpperInvariant());
         Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
         Assert.False(throttled.Headers.Contains("Set-Cookie"));
         Assert.NotNull(throttled.Headers.RetryAfter?.Delta);
         Assert.InRange(throttled.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
+        signals.AssertOperations("identity.signin",
+            [.. Enumerable.Repeat("rejected/invalid_credentials", 15), "rejected/rate_limited"]);
+        var delay = Assert.Single(signals.Points, p => p.Name == "imageboard.identity.signin.retry_after");
+        Assert.Equal("s", delay.Unit);
+        Assert.Empty(delay.Tags);
+        Assert.Equal(throttled.Headers.RetryAfter.Delta.Value.TotalSeconds, Math.Ceiling(delay.Value));
+        AssertRateLimitExport(before, signals.CollectApplicationMetrics(), delay.Value);
+        var limited = Assert.Single(signals.Logs, l => Equals(l.Fields.GetValueOrDefault("Reason"), "rate_limited"));
+        Assert.Equal((3004, "SignInRejected"), (limited.Id.Id, limited.Id.Name));
+        signals.AssertNoLeaks(username, incorrectPassword, Password);
+
+        signals.Clear();
+        using var listener = new FailingMetricListener("imageboard.identity.signin.retry_after");
+        using var repeated = await LoginAsync(browser, username);
+        Assert.Equal(1, listener.Calls);
+        Assert.Equal(HttpStatusCode.TooManyRequests, repeated.StatusCode);
+        Assert.NotNull(repeated.Headers.RetryAfter?.Delta);
+        signals.AssertOperations("identity.signin", "rejected/rate_limited");
 
         using var otherLogin = await LoginAsync(browser, otherUsername);
         await AssertUserAsync(otherLogin, otherUserId, otherUsername);
@@ -144,6 +173,43 @@ public sealed class AccountSessionTests(IdentityPostgresFixture fixture) : IClas
         finally
         {
             await fixture.ResumePostgresAsync();
+        }
+    }
+
+    private static void AssertRateLimitExport(TelemetryCapture.ExportedPoint[] before,
+        TelemetryCapture.ExportedPoint[] after, double delay)
+    {
+        const string retryAfter = "imageboard.identity.signin.retry_after";
+        var counter = Increment("imageboard.operations", "{operation}");
+        var duration = Increment("imageboard.operation.duration", "s");
+        var retry = Increment(retryAfter, "s");
+
+        Assert.Null(counter.HistogramSum);
+        Assert.True(duration.HistogramSum > 0);
+        Assert.Empty(retry.Tags);
+        Assert.Equal(delay, Assert.IsType<double>(retry.HistogramSum), precision: 9);
+        foreach (var point in new[] { counter, duration })
+        {
+            Assert.Equal(3, point.Tags.Count);
+            Assert.Equal("identity.signin", point.Tags["operation"]);
+            Assert.Equal("rejected", point.Tags["outcome"]);
+            Assert.Equal("rate_limited", point.Tags["reason"]);
+        }
+
+        TelemetryCapture.ExportedPoint Increment(string name, string unit)
+        {
+            bool Matches(TelemetryCapture.ExportedPoint p) => p.Name == name
+                && (name == retryAfter || Equals(p.Tags.GetValueOrDefault("reason"), "rate_limited"));
+            var previous = before.SingleOrDefault(Matches);
+            var current = Assert.Single(after, Matches);
+            Assert.Equal(unit, current.Unit);
+            var delta = current with
+            {
+                Value = current.Value - (previous?.Value ?? 0),
+                HistogramSum = current.HistogramSum - (previous?.HistogramSum ?? 0)
+            };
+            Assert.Equal(1, delta.Value);
+            return delta;
         }
     }
 

@@ -1,5 +1,7 @@
 using ImageBoard.Modules.Communities.Persistence;
+using ImageBoard.Observability;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace ImageBoard.Modules.Communities.Features;
@@ -7,11 +9,19 @@ namespace ImageBoard.Modules.Communities.Features;
 public sealed class CommunityService
 {
     private readonly CommunitiesDbContext database;
+    private readonly OperationObserver observer;
+    private readonly ILogger<CommunityService> logger;
 
-    internal CommunityService(CommunitiesDbContext database) => this.database = database;
+    internal CommunityService(CommunitiesDbContext database, OperationObserver observer, ILogger<CommunityService> logger)
+    {
+        this.database = database;
+        this.observer = observer;
+        this.logger = logger;
+    }
 
     internal async Task<Guid?> CreateAsync(Guid creatorId, string name, string rules, CancellationToken cancellationToken)
     {
+        using var operation = observer.Start(CommunityOperation.Create.TelemetryName());
         var id = Guid.NewGuid();
         var trimmedName = name.Trim();
         database.Communities.Add(new Community
@@ -22,11 +32,11 @@ public sealed class CommunityService
             Rules = rules.Trim()
         });
         database.Memberships.Add(new Membership { CommunityId = id, UserId = creatorId, Role = "owner" });
+        operation.AddEvent(CommunityEvent.MembershipPrepared.TelemetryName());
 
         try
         {
             await database.SaveChangesAsync(cancellationToken);
-            return id;
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException
         {
@@ -34,12 +44,30 @@ public sealed class CommunityService
             ConstraintName: CommunitiesDbContext.UniqueNameIndex
         })
         {
+            var reason = CommunityRejection.NameTaken.TelemetryName();
+            operation.Rejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommunityNameTaken(entry.reason));
             return null;
         }
+
+        operation.Success();
+        TelemetryGuard.Write((logger, id), static entry => entry.logger.CommunityCreated(entry.id));
+        return id;
     }
 
-    internal Task<CommunityResponse?> GetAsync(Guid id, CancellationToken cancellationToken) =>
-        database.Communities.Where(row => row.Id == id)
+    internal async Task<CommunityResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.Get.TelemetryName());
+        var community = await database.Communities.Where(row => row.Id == id)
             .Select(row => new CommunityResponse(row.Id, row.Name, row.Rules))
             .SingleOrDefaultAsync(cancellationToken);
+        if (community is null)
+        {
+            operation.Rejected(CommunityRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        operation.Success();
+        return community;
+    }
 }

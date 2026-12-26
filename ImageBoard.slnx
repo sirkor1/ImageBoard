@@ -16,7 +16,9 @@
     <Project Path="src/AppHost/ImageBoard.AppHost.csproj" />
     <Project Path="src/ServiceDefaults/ImageBoard.ServiceDefaults.csproj" />
   </Folder>
-  <Folder Name="/src/BuildingBlocks/" />
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/Observability/ImageBoard.Observability.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Communities/ImageBoard.Modules.Communities.csproj" />
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />

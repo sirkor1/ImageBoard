@@ -65,6 +65,29 @@ test("переключение лент с клавиатуры сохраняе
   await expect(links).toHaveText([/Третья запись/, /Вторая запись/]);
 });
 
+test("при возврате после переключения лент заново читает открытые страницы своей ленты", async ({ page }) => {
+  let returning = false;
+  const continuations: string[] = [];
+  await page.route(hotApi, route => {
+    const query = new URL(route.request().url()).search;
+    if (returning && query) continuations.push(query);
+    return route.fulfill({ json: query
+      ? { items: [returning ? d : c], nextCursor: null }
+      : { items: [a], nextCursor: returning ? "new" : "old" } });
+  });
+  await page.route(api, route => route.fulfill({ json: { items: [b], nextCursor: "fresh" } }));
+  await page.goto(hotPath);
+  const links = page.locator('article a[href^="/posts/"]');
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(links).toHaveText([/Первая запись/, /Третья запись/]);
+  await page.getByRole("link", { name: "Свежее" }).press("Enter");
+  await expect(links).toHaveText([/Вторая запись/]);
+  returning = true;
+  await page.goBack();
+  await expect(links).toHaveText([/Первая запись/, /Новый пост/]);
+  expect(continuations).toEqual(["?cursor=new"]);
+});
+
 for (const reverse of [false, true]) {
   const posts = [c, b, a].map(post => reverse ? { ...post, community: post.community ? null : community } : post);
 
@@ -259,6 +282,49 @@ for (const [url, endpoint, status] of [[path, api, 400], [hotPath, hotApi, 400],
     await expect(page.getByRole("article")).toHaveCount(0);
   });
 }
+
+test("обновление после 410 запрашивает рейтинги повторно в новом порядке", async ({ page }) => {
+  let expired = false;
+  await page.route(hotApi, route => {
+    if (new URL(route.request().url()).search) {
+      expired = true;
+      return route.fulfill({ status: 410 });
+    }
+    return route.fulfill({ json: { items: expired ? [b, a] : [a, b], nextCursor: cursor } });
+  });
+  const batches: string[][] = [];
+  await page.route("**/api/votes/post/summary", route => {
+    const ids: string[] = route.request().postDataJSON().ids;
+    batches.push(ids);
+    const items = ids.map(id => ({ id, score: id === a.id ? 10 : expired ? 20 : 2, choice: 0 }));
+    return route.fulfill({ json: { viewerId: null, items } });
+  });
+  await page.goto(hotPath);
+  const ratings = page.locator("article .rating");
+  await expect(ratings).toHaveText(["Рейтинг 10", "Рейтинг 2"]);
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+  await expect(ratings).toHaveText(["Рейтинг 20", "Рейтинг 10"]);
+  expect(batches).toEqual([[a.id, b.id], [b.id, a.id]]);
+});
+
+test("обновление после 410 возвращает фокус и прокрутку к первому посту", async ({ page }) => {
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    ...a, id: a.id.slice(0, -1) + i, preview: "Пост " + i,
+  }));
+  await page.route(hotApi, route => new URL(route.request().url()).search
+    ? route.fulfill({ status: 410 })
+    : route.fulfill({ json: { items, nextCursor: cursor } }));
+  await page.goto(hotPath);
+  const first = page.getByRole("link", { name: "Пост 0" });
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  const restart = page.getByRole("button", { name: "Обновить ленту" });
+  await expect(restart).toBeVisible();
+  await expect(first).not.toBeInViewport();
+  await restart.press("Enter");
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport();
+});
 
 test("«Горячее» показывает ожидание, повторяет сбой и убирает посты при запрете доступа", async ({ page }) => {
   const first = Promise.withResolvers<void>();

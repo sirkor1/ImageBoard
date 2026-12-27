@@ -1,6 +1,6 @@
 "use client";
 
-import { Vote, VoteProvider } from "../voting/votes";
+import { Vote, useVoteStore } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
 import { memo } from "react";
@@ -52,9 +52,15 @@ const FeedRow = memo(function FeedRow({ post, linkProps }: {
 });
 
 export function FeedList({ url }: { url: string }) {
+  const votes = useVoteStore("post");
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parseFeed);
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
+
+  function restartFeed() {
+    votes.resetSummaries();
+    restart();
+  }
 
   return (
     <section ref={section} tabIndex={-1} aria-label="Публикации"
@@ -63,23 +69,21 @@ export function FeedList({ url }: { url: string }) {
       {(state === "failed" || state === "missing") && (
         <>
           <Message kind="error">{state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</Message>
-          <Button variant="secondary" onClick={restart}>Попробовать ещё раз</Button>
+          <Button variant="secondary" onClick={restartFeed}>Попробовать ещё раз</Button>
         </>
       )}
-      <VoteProvider>
-        {showPosts && (page.items.length === 0
-          ? <Message kind="empty">Здесь пока нет постов.</Message>
-          : (
-            <ol className="entries">
-              {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
-            </ol>
-          ))}
-      </VoteProvider>
+      {showPosts && (page.items.length === 0
+        ? <Message kind="empty">Здесь пока нет постов.</Message>
+        : (
+          <ol className="entries">
+            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
+          </ol>
+        ))}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>
           <Message kind="error">Продолжение ленты недоступно. Обновите список.</Message>
-          <Button variant="secondary" onClick={restart}>Обновить ленту</Button>
+          <Button variant="secondary" onClick={restartFeed}>Обновить ленту</Button>
         </>
       )}
       {showPosts && state !== "invalidCursor" && page.next && (

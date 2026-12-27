@@ -1,5 +1,6 @@
 import { ActionLink } from "../../components/ui/controls";
 import { feedTitles, SiteHeader } from "../site-header";
+import { VoteProvider } from "../voting/votes";
 import { FeedList } from "./feed-list";
 
 export function FeedPage({ feed }: { feed: keyof typeof feedTitles }) {
@@ -17,7 +18,9 @@ export function FeedPage({ feed }: { feed: keyof typeof feedTitles }) {
             Написать пост
           </ActionLink>
         </div>
-        <FeedList url={`/api/feed/${feed}`} />
+        <VoteProvider>
+          <FeedList url={`/api/feed/${feed}`} />
+        </VoteProvider>
       </main>
     </>
   );

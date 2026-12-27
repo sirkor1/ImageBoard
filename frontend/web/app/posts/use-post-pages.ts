@@ -15,6 +15,10 @@ export function isPreview(post: unknown): post is Preview {
 
 type ListState = "loading" | "ready" | "missing" | "failed" | "appending" | "appendFailed" | "invalidCursor";
 
+function rememberList(url: string, depth: number, target?: string) {
+  history.replaceState({ ...history.state, postList: { url, depth, target } }, "");
+}
+
 export function usePostPages<T extends Preview>(url: string, parse: (body: unknown) => PostPage<T> | null) {
   const [page, setPage] = useState<PostPage<T>>({ items: [], next: null });
   const [state, setState] = useState<ListState>("loading");
@@ -42,10 +46,13 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     // При восстановлении сохраняем только заново проверенные страницы и их границу.
     function showLoaded(result: "ready" | "appendFailed" | "invalidCursor") {
       if (!loaded) return setState("failed");
+      // При уходе через шапку у карточек не вызывается onNavigate.
+      // Для возврата сохраняем глубину, а курсоры при каждом чтении получаем заново.
+      if (loaded !== depth.current) rememberList(url, loaded);
       depth.current = loaded;
-      focusTarget.current = previous && result === "ready"
-        ? items[previous.items.length]?.id ?? "end"
-        : restoreTarget ?? null;
+      focusTarget.current = restoreTarget ?? null;
+      if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
+      if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
       setPage({ items, next: result === "invalidCursor" ? null : query });
       setState(result);
     }
@@ -117,15 +124,15 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
         focus(target, link);
       },
       onNavigate() {
-        const postList = { url, target, depth: depth.current };
-        history.replaceState({ ...history.state, postList }, "");
+        rememberList(url, depth.current, target);
       },
     };
   }, [url, focus]);
 
   function restart() {
     depth.current = 1;
-    void read();
+    rememberList(url, 1);
+    void read(undefined, "first");
   }
 
   return {

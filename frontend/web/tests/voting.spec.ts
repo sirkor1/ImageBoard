@@ -235,6 +235,62 @@ test("ошибка маршрута при записи не скрывает у
   await expect(group).toHaveText("4");
 });
 
+async function expireHotFeed(page: Page) {
+  await page.route("**/api/feed/hot*", route => new URL(route.request().url()).search
+    ? route.fulfill({ status: 410 })
+    : route.fulfill({ json: { items: [post], nextCursor: "cursor" } }));
+}
+
+test("обновление после 410 не прерывает отправку голоса и откат при отказе", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  await expireHotFeed(page);
+  await page.route(summary, route => route.fulfill({
+    json: { viewerId: author.userId, items: [{ id: post.id, score: 2, choice: 0 }] },
+  }));
+  await page.route(put, async route => {
+    await pending.promise;
+    await route.fulfill({ status: 503 });
+  });
+  await page.goto("/feed/hot");
+  const group = page.getByRole("group", { name: "Оценка поста" });
+  const plus = group.getByRole("button", { name: "За" });
+  await plus.click();
+  await expect(plus).toBeDisabled();
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+  await expect(page.getByRole("link", { name: post.preview })).toBeFocused();
+  await expect(plus).toBeDisabled();
+  await expect(group).toHaveText("3");
+  pending.resolve();
+  await expect(page.getByText("Голос не принят. Попробуйте ещё раз.")).toBeVisible();
+  await expect(group).toHaveText("2");
+  await expect(plus).toBeEnabled();
+});
+
+test("обновление после 410 учитывает локальный голос ровно один раз до и после записи", async ({ page }) => {
+  await expireHotFeed(page);
+  let score = 2;
+  let choice = 0;
+  await page.route(summary, route => route.fulfill({
+    json: { viewerId: author.userId, items: [{ id: post.id, score, choice }] },
+  }));
+  await page.route(put, route => route.fulfill({ status: 202 }));
+  await page.goto("/feed/hot");
+  const group = page.getByRole("group", { name: "Оценка поста" });
+  const plus = group.getByRole("button", { name: "За" });
+  await plus.click();
+  await expect(plus).toBeEnabled();
+  await expect(group).toHaveText("3");
+  for (const persisted of [false, true]) {
+    score = persisted ? 12 : 9;
+    choice = persisted ? 1 : 0;
+    await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+    await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+    await expect(group).toHaveText(persisted ? "12" : "10");
+    await expect(plus).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
 for (const [label, url, list] of [
   ["Свежее", "/feed/fresh", "**/api/feed/fresh"],
   ["Горячее", "/feed/hot", "**/api/feed/hot"],

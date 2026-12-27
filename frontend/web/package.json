@@ -7,6 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "catalog": "next dev catalog --hostname 127.0.0.1",
+    "test:catalog": "playwright test --config catalog/playwright.config.ts",
+    "test:visual": "playwright test --config visual/playwright.config.ts",
     "test": "playwright test"
   },
   "dependencies": {

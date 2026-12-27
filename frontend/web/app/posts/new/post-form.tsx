@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -84,7 +85,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
     }
   }, [choices]);
 
-  const selected = Array.isArray(choices) && choices.some(choice => choice.id === destination);
+  const selected = Array.isArray(choices) ? choices.find(choice => choice.id === destination) : undefined;
   const withoutCommunity = destination === "none";
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,53 +125,52 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
     setPending(false);
   }
 
-  if (choices === "loading") return <p role="status">Загружаем сообщества…</p>;
+  if (choices === "loading") return <Message>Загружаем сообщества…</Message>;
   if (choices === "guest") return <p>Чтобы опубликовать пост, <Link href="/login">войдите в аккаунт</Link>.</p>;
   if (choices === "sessionFailed") return (
     <>
-      <p className="error" role="alert">Не удалось проверить сессию.</p>
-      <button type="button" onClick={refresh}>Проверить сессию</button>
+      <Message kind="error">Не удалось проверить сессию.</Message>
+      <Button variant="secondary" onClick={refresh}>Проверить сессию</Button>
     </>
   );
 
   return (
     <form method="post" onSubmit={publish} aria-busy={pending}>
-      <div className="field">
-        <label htmlFor="destination">Где опубликовать</label>
-        <select id="destination" required disabled={locked} value={selected || withoutCommunity ? destination : ""}
-          onChange={event => { setDestination(event.target.value); setError(undefined); }}>
-          <option value="" disabled>Выберите место публикации</option>
-          <option value="none">Без сообщества</option>
-          {Array.isArray(choices) && choices.length > 0 && (
-            <optgroup label="Сообщества">
-              {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
-            </optgroup>
-          )}
-        </select>
-        {selected && <Link className="hint" href={`/communities/${destination}`} target="_blank">Правила сообщества ↗</Link>}
-        {choices === "failed" ? (
-          <>
-            <p role="alert" className="error">Не удалось загрузить сообщества. Можно опубликовать без сообщества.</p>
-            <button type="button" disabled={locked} onClick={refresh}>Попробовать ещё раз</button>
-          </>
-        ) : !selected && !withoutCommunity && destination ? (
-          <p className="hint">Публикация в выбранном сообществе недоступна. Выберите другое место.</p>
-        ) : null}
-        {(selected || withoutCommunity) && <p className="hint">Пост появится в вашем публичном профиле.</p>}
-      </div>
-      <div className="field">
-        <label htmlFor="text">Текст поста</label>
-        <textarea id="text" rows={9} required maxLength={limit} value={text} readOnly={locked}
-          onChange={event => { setText(event.target.value); if (error === "invalid") setError(undefined); }}
-          aria-invalid={error === "invalid"} aria-describedby="post-hint" />
-        <div className="hint field-footer" id="post-hint">
+      <Field as="select" label="Где опубликовать" id="destination" required disabled={locked}
+        value={selected || withoutCommunity ? destination : ""}
+        onChange={event => { setDestination(event.target.value); setError(undefined); }}
+        hint={selected || withoutCommunity ? "Пост увидят все в «Свежем» и в вашем профиле."
+          : destination && choices !== "failed" ? "Публикация в выбранном сообществе недоступна. Выберите другое место." : undefined}>
+        <option value="" disabled>Выберите место публикации</option>
+        <option value="none">Без сообщества</option>
+        {Array.isArray(choices) && choices.length > 0 && (
+          <optgroup label="Сообщества">
+            {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+          </optgroup>
+        )}
+      </Field>
+      {selected && (
+        <Link href={`/communities/${destination}`} target="_blank">
+          Правила сообщества «<bdi>{selected.name}</bdi>» ↗
+        </Link>
+      )}
+      {choices === "failed" && (
+        <>
+          <Message kind="error">Не удалось загрузить сообщества. Можно опубликовать без сообщества.</Message>
+          <Button variant="secondary" disabled={locked} onClick={refresh}>Попробовать ещё раз</Button>
+        </>
+      )}
+      <Field as="textarea" label="Текст поста" id="text" rows={9} required maxLength={limit} value={text}
+        readOnly={locked} dir="auto" aria-invalid={error === "invalid"}
+        aria-describedby={error === "invalid" ? "post-error" : undefined}
+        onChange={event => { setText(event.target.value); if (error === "invalid") setError(undefined); }}
+        hint={<div className="field-footer">
           <span>Пост смогут прочитать все, у кого есть ссылка.</span>
           <span>{text.length} / {limit}</span>
-        </div>
-      </div>
+        </div>} />
       {error && (
-        <p className="error" role="alert">
-          {error === "invalid" && "Проверьте текст поста. Он не должен быть пустым."}
+        <p id="post-error" className="error" role="alert">
+          {error === "invalid" && "Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно."}
           {error === "session" && <>Сессия завершена. <Link href="/login" target="_blank">Войдите снова</Link>.</>}
           {error === "denied" && "Вы больше не можете публиковать в этом сообществе. Проверьте участие или выберите другое место."}
           {error === "failed" && "Не удалось подтвердить публикацию. Повторная отправка может создать копию."}
@@ -178,9 +178,9 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
         </p>
       )}
       {error === "denied" || error === "session"
-        ? <button type="button" onClick={refresh}>Обновить список сообществ</button>
+        ? <Button variant="secondary" onClick={refresh}>Обновить список сообществ</Button>
         : error !== "missingId" && (
-          <button type="submit" disabled={pending}>{pending ? "Публикуем…" : "Опубликовать"}</button>
+          <Button type="submit" pending={pending}>{pending ? "Публикуем…" : "Опубликовать"}</Button>
         )}
     </form>
   );

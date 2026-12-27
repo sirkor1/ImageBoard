@@ -21,6 +21,8 @@
 
 [Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts, Feed и Comments реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
 
+По [DVP-85](https://sirkor.atlassian.net/browse/DVP-85) восемь областей веб-клиента перенесены на [«Чтение»](specifications/0016-reading-interface.md). [Приёмка и известные ограничения](audits/dvp-103/README.md) отделены от задач по изменению сессий и серверных контрактов.
+
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).

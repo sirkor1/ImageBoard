@@ -63,6 +63,10 @@ for (const [status, message] of [
     await submit.click();
     const alert = page.getByRole("main").getByRole("alert");
     await expect(alert).toContainText(message);
+    if (status === 409) {
+      await expect(page.getByLabel("Название")).toHaveAccessibleDescription(/Это название уже занято/);
+      await expect(page.getByLabel("Название")).toHaveAttribute("aria-invalid", "true");
+    }
     if (status === 401) await expect(alert.getByRole("link")).toHaveAttribute("href", "/login");
     await expect(page.getByLabel("Название")).toHaveValue(fields.name);
     await expect(page.getByLabel("Правила сообщества")).toHaveValue(fields.rules);

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Button, Field, Message } from "../../components/ui/controls";
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type FieldErrors = Partial<Record<"username" | "password", string[]>>;
 type RegistrationProblem = { errors?: FieldErrors };
@@ -11,8 +13,17 @@ export function RegisterForm() {
   const [error, setError] = useState<string>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!error || !form || (document.activeElement !== document.body && !form.contains(document.activeElement))) return;
+    form.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+  }, [error]);
+
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const username = String(fields.get("username") ?? "");
@@ -57,7 +68,8 @@ export function RegisterForm() {
     return (
       <section role="status" className="card">
         <h1>Учётная запись создана</h1>
-        <p>Ваше имя пользователя — <strong>{createdUsername}</strong>.</p>
+        <p>Теперь войдите с именем <strong>{createdUsername}</strong> и выбранным паролем.</p>
+        <Link href="/login">Войти</Link>
       </section>
     );
   }
@@ -68,40 +80,22 @@ export function RegisterForm() {
   return (
     <section className="card" aria-labelledby="registration-title">
       <h1 id="registration-title">Создать учётную запись</h1>
-      <form method="post" onSubmit={register} aria-busy={pending}>
-        <div className="field">
-          <label htmlFor="username">Имя пользователя</label>
-          <input
-            id="username"
-            name="username"
-            type="text"
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            required
-            aria-invalid={Boolean(usernameError)}
-            aria-describedby={usernameError ? "username-hint username-error" : "username-hint"}
-          />
-          <p id="username-hint" className="hint">От 3 до 32 латинских букв, цифр или знаков подчёркивания.</p>
-          {usernameError && <p id="username-error" className="error">{usernameError}</p>}
-        </div>
-        <div className="field">
-          <label htmlFor="password">Пароль</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            required
-            aria-invalid={Boolean(passwordError)}
-            aria-describedby={passwordError ? "password-hint password-error" : "password-hint"}
-          />
-          <p id="password-hint" className="hint">От 15 до 128 символов, включая хотя бы один непробельный.</p>
-          {passwordError && <p id="password-error" className="error">{passwordError}</p>}
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" disabled={pending}>{pending ? "Регистрация…" : "Зарегистрироваться"}</button>
+      <form ref={formRef} method="post" onSubmit={register} aria-busy={pending} onInput={event => {
+        if (event.target instanceof HTMLInputElement) {
+          const key = event.target.name;
+          setFieldErrors(current => ({ ...current, [key]: undefined }));
+          setError(undefined);
+        }
+      }}>
+        <Field id="username" label="Имя пользователя" name="username" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} required error={usernameError}
+          hint="3–32 знака. Латинские буквы, цифры и знак «_»." />
+        <Field id="password" label="Пароль" name="password" type="password" autoComplete="new-password"
+          required error={passwordError} hint="15–128 символов. Одних пробелов недостаточно." />
+        {error && <Message kind="error">{error}</Message>}
+        <Button type="submit" pending={pending}>{pending ? "Регистрация…" : "Зарегистрироваться"}</Button>
       </form>
+      <p>Уже есть учётная запись? <Link href="/login">Войти</Link></p>
     </section>
   );
 }

@@ -1,0 +1,48 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: #20232c;
+  background: #eef0f4;
+  font: 1rem/1.5 "Segoe UI", sans-serif;
+}
+main { width: min(96%, 96rem); margin: auto; padding: 1.25rem 0 1rem; }
+h1, h2 { margin: 0; font-weight: 650; letter-spacing: -.025em; }
+h1 { font-size: 1.5rem; }
+h1 span { color: #8c939e; margin-inline: .35rem; font-weight: 400; }
+h2 { font-size: 1.125rem; }
+.top, .controls, .label, .sizes, .options { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.top, .label { justify-content: space-between; }
+button, a { color: #414958; font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; }
+button { min-height: 44px; padding: .5rem .85rem; border: 0; background: transparent; border-radius: .45rem; }
+button:hover { background: #dfe3ec; }
+button[aria-pressed=true] { color: #fff; background: #242a38; }
+.sizes span { margin-left: .35rem; font-size: .8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.sizes { border: 1px solid #c9cdd5; padding: 3px; border-radius: .625rem; gap: 0; }
+.controls { margin-top: .75rem; border-bottom: 1px solid #c9cdd5; }
+.controls button { border-radius: 0; border-bottom: 3px solid transparent; }
+.controls button[aria-pressed=true] { color: #243f95; border-color: currentColor; background: transparent; }
+.options { display: none; margin-top: 1rem; }
+.boards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.875rem, 1.6vw, 2rem); }
+section { min-width: 0; }
+.label { padding: .55rem 0; }
+a { display: inline-flex; align-items: center; min-height: 44px; gap: .375rem; text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 3px solid #294dcc; outline-offset: 2px; }
+.frame { position: relative; overflow: hidden; border-radius: .625rem; outline: 1px solid #c9cdd5; background: white; }
+iframe { display: block; position: absolute; inset: 0; transform-origin: 0 0; border: none; }
+p { color: #515967; font-size: .9375rem; }
+@media (max-width: 60rem) {
+  main { width: min(94%, 38rem); }
+  .options { display: flex; }
+  .boards { grid-template-columns: minmax(0, 1fr); }
+  .boards section { grid-area: 1 / 1; }
+  .boards[data-current=read] section:not(.read),
+  .boards[data-current=club] section:not(.club),
+  .boards[data-current=compact] section:not(.compact) { visibility: hidden; }
+}
+@media (max-width: 34rem) {
+  h1 { font-size: 1.2rem; }
+  button { padding: .4rem; }
+  .sizes span { display: block; margin: 0; }
+  .controls, .options { gap: .25rem; }
+}

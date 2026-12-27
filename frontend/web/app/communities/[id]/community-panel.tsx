@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Message } from "../../../components/ui/controls";
 import { useEffect, useState } from "react";
 import { isCommunity, type Community } from "../community";
 import { MembershipPanel } from "./membership-panel";
@@ -35,22 +36,22 @@ export function CommunityPanel({ id }: { id: string }) {
     return () => request.abort();
   }, [id, result]);
 
-  if (result === "loading") return <p role="status">Загружаем сообщество…</p>;
+  if (result === "loading") return <Message>Загружаем сообщество…</Message>;
   if (result === "missing") return <h1>Сообщество не найдено</h1>;
   if (result === "failed") {
     return (
       <>
-        <p role="alert" className="error">Не удалось загрузить сообщество.</p>
-        <button type="button" onClick={() => setResult("loading")}>Попробовать ещё раз</button>
+        <Message kind="error">Не удалось загрузить сообщество.</Message>
+        <Button variant="secondary" onClick={() => setResult("loading")}>Попробовать ещё раз</Button>
       </>
     );
   }
 
   return (
     <>
-      <h1>{result.name}</h1>
+      <h1 dir="auto">{result.name}</h1>
       <h2>Правила сообщества</h2>
-      <p className="community-rules">{result.rules}</p>
+      <p className="reading-text" dir="auto">{result.rules}</p>
       <MembershipPanel id={result.id} />
     </>
   );

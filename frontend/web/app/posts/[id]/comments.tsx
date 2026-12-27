@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { accountChanges } from "../../account-changes";
@@ -99,6 +100,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
 
   return (
     <section className="comments" aria-labelledby="discussion" hidden={hidden}
+      aria-describedby={Array.isArray(result) ? "comments-count" : undefined}
       onInput={accountChanged ? () => setAccountChanged(false) : undefined}
       onClick={event => {
         // Повторный переход по той же ссылке не вызывает hashchange.
@@ -108,13 +110,13 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
           setFocusId(link.hash.slice("#comment-".length));
         }
       }}>
-      <h2 id="discussion">Комментарии{Array.isArray(result) && <span aria-hidden="true">{result.length}</span>}</h2>
-      {result === "loading" && <p role="status">Загружаем комментарии…</p>}
-      {result === "missing" && <p role="alert" className="error">Обсуждение недоступно.</p>}
+      <h2 id="discussion">Комментарии{Array.isArray(result) && <span id="comments-count" aria-hidden="true">{result.length}</span>}</h2>
+      {result === "loading" && <Message>Загружаем комментарии…</Message>}
+      {result === "missing" && <Message kind="error">Обсуждение недоступно.</Message>}
       {result === "failed" && (
         <>
-          <p role="alert" className="error">Не удалось загрузить комментарии.</p>
-          <button type="button" onClick={refresh}>Повторить загрузку</button>
+          <Message kind="error">Не удалось загрузить комментарии.</Message>
+          <Button variant="secondary" onClick={refresh}>Повторить загрузку</Button>
         </>
       )}
       {items && byId && (
@@ -123,7 +125,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
             focusId={hidden ? undefined : focusId} onFocused={onFocused} />
         </fieldset>
       )}
-      {accountChanged && <p role="alert" className="error">Аккаунт изменился. Комментарий не отправлен.</p>}
+      {accountChanged && <Message kind="error">Аккаунт изменился. Комментарий не отправлен.</Message>}
       <CommentForm key={session.userId} ref={form} url={url} byId={byId} session={session}
         onAccountChanged={() => setAccountChanged(true)}
         refresh={refresh} saved={saved} pending={pending} setPending={setPending} />
@@ -160,7 +162,7 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
   }, [setPending]);
   useImperativeHandle(ref, () => ({ choose }), []);
 
-  const receipt = confirmation && <p className="hint" role="status">{confirmation}</p>;
+  const receipt = confirmation && <Message>{confirmation}</Message>;
   if (!byId) return receipt;
   const target = parentId && byId.get(parentId);
 
@@ -174,7 +176,8 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!signedIn || !session.userId || pending || (parentId && !target)) return;
-    if (!hasContent(text) || text.length > limit) return setError("Проверьте текст комментария.");
+    if (!hasContent(text)) return setError("Проверьте текст комментария. Одних пробелов или невидимых знаков недостаточно.");
+    if (text.length > limit) return setError("Проверьте текст комментария.");
     const request = new AbortController();
     submission.current = request;
     setPending(true);
@@ -219,12 +222,12 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
 
   return (
     <>
-      {session.state === "loading" && <p className="hint" role="status">Проверяем сессию…</p>}
+      {session.state === "loading" && <Message>Проверяем сессию…</Message>}
       {session.state === "guest" && <p><Link href="/login">Войдите</Link>, чтобы оставить комментарий.</p>}
       {session.state === "failed" && (
         <>
-          <p role="alert" className="error">Не удалось проверить сессию.</p>
-          <button type="button" onClick={session.refresh}>Проверить сессию</button>
+          <Message kind="error">Не удалось проверить сессию.</Message>
+          <Button variant="secondary" onClick={session.refresh}>Проверить сессию</Button>
         </>
       )}
       {signedIn && (
@@ -233,20 +236,21 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
             <div className="reply-target field-footer">
               {target ? <a href={`#comment-${target.id}`}>Ответ · {authorLabel(target.author.displayName)}</a>
                 : <span>Исходный комментарий недоступен.</span>}
-              <button type="button" className="secondary" disabled={pending}
-                onClick={() => choose(null)}>Отменить ответ</button>
+              <Button variant="text" disabled={pending}
+                onClick={() => choose(null)}>Отменить ответ</Button>
             </div>
           )}
-          <label htmlFor="comment-text">{parentId ? "Ваш ответ" : "Ваш комментарий"}</label>
-          <textarea id="comment-text" ref={input} rows={3} required maxLength={limit} disabled={pending}
-            value={text} onChange={event => { setText(event.target.value); setError(""); setConfirmation(""); }} />
+          <Field as="textarea" label={parentId ? "Ваш ответ" : "Ваш комментарий"} id="comment-text"
+            ref={input} rows={3} dir="auto" required maxLength={limit} disabled={pending}
+            value={text} onChange={event => { setText(event.target.value); setError(""); setConfirmation(""); }}
+            aria-describedby={error ? "comment-error" : undefined}
+            hint={`${text.length} / ${limit}`} />
           {receipt}
-          {error && <p role="alert" className="error">{error}</p>}
+          {error && <p id="comment-error" role="alert" className="error">{error}</p>}
           <div className="field-footer">
-            <span className="hint">{text.length} / {limit}</span>
-            <button type="submit" disabled={pending || (!!parentId && !target)}>
+            <Button type="submit" pending={pending} disabled={!!parentId && !target}>
               {pending ? "Отправляем…" : parentId ? "Отправить ответ" : "Отправить комментарий"}
-            </button>
+            </Button>
           </div>
         </form>
       )}

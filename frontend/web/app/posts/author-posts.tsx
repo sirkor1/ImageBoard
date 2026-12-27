@@ -1,5 +1,7 @@
 "use client";
 
+import { Button, Message } from "../../components/ui/controls";
+import { PostTime, PreviewLink } from "../../components/ui/reading";
 import Link from "next/link";
 import { hasContent } from "../api-values";
 import { isPreview, usePostPages, type PostPage, type Preview } from "./use-post-pages";
@@ -28,39 +30,36 @@ export function AuthorPosts({ authorId }: { authorId: string }) {
     <section ref={section} className="author-posts" aria-labelledby="author-posts-title"
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
       <h2 id="author-posts-title">Посты автора</h2>
-      {state === "loading" && <p className="hint" role="status">Загружаем посты…</p>}
+      {state === "loading" && <Message>Загружаем посты…</Message>}
       {state === "failed" && (
         <>
-          <p className="error" role="alert">Не удалось загрузить посты.</p>
-          <button type="button" onClick={restart}>Обновить посты</button>
+          <Message kind="error">Не удалось загрузить посты.</Message>
+          <Button variant="secondary" onClick={restart}>Обновить посты</Button>
         </>
       )}
       {showPosts && (page.items.length === 0
-        ? <p className="hint">Здесь пока нет постов.</p>
+        ? <Message kind="empty">Здесь пока нет постов.</Message>
         : (
-          <ol>
+          <ol className="entries">
             {page.items.map(post => (
               <li key={post.id}>
-                <Link href={`/posts/${post.id}`} dir="auto" {...linkProps(post.id)}>
-                  {hasContent(post.preview) ? post.preview.trim() : "Открыть пост"}
-                </Link>
+                <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
+                  preview={hasContent(post.preview) ? post.preview.trim() : ""} />
                 <p className="hint">
                   {post.community && <><Link href={`/communities/${post.community.id}`}
                     {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
-                  <time dateTime={post.publishedAt}>
-                    {new Date(post.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
-                  </time>
+                  <PostTime value={post.publishedAt} />
                 </p>
               </li>
             ))}
           </ol>
         ))}
-      {state === "appendFailed" && <p role="alert" className="error">Не удалось загрузить предыдущие посты.</p>}
-      {state === "invalidCursor" && <button type="button" onClick={restart}>Обновить посты</button>}
+      {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
+      {state === "invalidCursor" && <Button variant="secondary" onClick={restart}>Обновить посты</Button>}
       {page.next && showPosts && state !== "invalidCursor" && (
-        <button type="button" disabled={state === "appending"} onClick={loadMore}>
+        <Button variant="secondary" pending={state === "appending"} onClick={loadMore}>
           {state === "appending" ? "Загружаем…" : state === "appendFailed" ? "Попробовать ещё раз" : "Показать ещё"}
-        </button>
+        </Button>
       )}
       {atEnd && (
         <p className="hint" role="status" tabIndex={-1} ref={endRef}>Конец списка</p>

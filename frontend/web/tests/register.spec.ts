@@ -36,8 +36,9 @@ test("занятое имя отмечено в форме, доступна п�
   await fillForm(page);
   const username = page.getByLabel("Имя пользователя");
   const button = page.getByRole("button", { name: "Зарегистрироваться" });
-  await button.click();
+  await button.press("Space");
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Выберите другое имя пользователя.");
+  await expect(username).toBeFocused();
   await expect(username).toHaveAttribute("aria-invalid", "true");
   await expect(username).toHaveAccessibleDescription(/Это имя пользователя уже занято/);
   await username.fill("another_reader");
@@ -54,5 +55,48 @@ test("ошибка валидации API привязана к полю пар�
   await input.fill("short");
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Проверьте данные регистрации.");
+  await expect(input).toBeFocused();
   await expect(input).toHaveAccessibleDescription(/Введите от 15 до 128 символов/);
+});
+
+test("длинное имя, менеджер паролей и блокировка повторной отправки", async ({ page }) => {
+  const confirm = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route(api, async route => {
+    count++;
+    await confirm.promise;
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await fillForm(page);
+  await page.getByLabel("Имя пользователя").fill("W".repeat(32));
+  await expect(page.getByLabel("Пароль", { exact: true })).toHaveAttribute("autocomplete", "new-password");
+  await page.getByRole("button", { name: "Зарегистрироваться" }).dblclick();
+  await expect(page.getByRole("button", { name: "Регистрация…" })).toHaveAttribute("aria-busy", "true");
+  confirm.resolve();
+  await expect(page.getByRole("status")).toContainText("W".repeat(32));
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(count).toBe(1);
+});
+
+test("пустые поля блокируют отправку, после обрыва возможен явный повтор", async ({ page }) => {
+  let writes = 0;
+  await page.route(api, route => ++writes === 1 ? route.abort() : route.fulfill({ status: 201, json: {} }));
+  await page.goto("/register");
+  const submit = page.getByRole("button", { name: "Зарегистрироваться" });
+  await submit.press("Enter");
+  const username = page.getByLabel("Имя пользователя");
+  await expect(username).toBeFocused();
+  expect(writes).toBe(0);
+  await username.fill("reader");
+  await page.getByLabel("Пароль", { exact: true }).fill(password);
+  await submit.press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("временно недоступна");
+  await expect(username).toHaveValue("reader");
+  expect(writes).toBe(1);
+  await username.fill("reader_again");
+  await submit.press("Enter");
+  await expect(page.getByRole("status")).toContainText("reader_again");
+  await expect(page.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+  expect(writes).toBe(2);
 });

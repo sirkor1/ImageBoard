@@ -1,5 +1,7 @@
 "use client";
 
+import { Button, Message } from "../../../components/ui/controls";
+import { Initial, PostTime, PreviewLink } from "../../../components/ui/reading";
 import Link from "next/link";
 import { hasContent, isUuid } from "../../api-values";
 import { AuthorLink, authorLabel } from "../../author-link";
@@ -31,50 +33,47 @@ export function FreshFeed() {
   return (
     <section ref={section} aria-label="Публикации"
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
-      {state === "loading" && <p role="status">Загружаем ленту…</p>}
+      {state === "loading" && <Message>Загружаем ленту…</Message>}
       {(state === "failed" || state === "missing") && (
         <>
-          <p role="alert" className="error">{state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</p>
-          <button type="button" onClick={restart}>Попробовать ещё раз</button>
+          <Message kind="error">{state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</Message>
+          <Button variant="secondary" onClick={restart}>Попробовать ещё раз</Button>
         </>
       )}
       {showPosts && (page.items.length === 0
-        ? <p className="hint">Здесь пока нет постов.</p>
+        ? <Message kind="empty">Здесь пока нет постов.</Message>
         : (
-          <ol>
+          <ol className="entries">
             {page.items.map(post => (
               <li key={post.id}>
                 <article>
-                  <header>
-                    <span className="feed-initial" aria-hidden="true">{Array.from(authorLabel(post.author.displayName))[0]}</span>
+                  <header className="byline">
+                    <Initial name={authorLabel(post.author.displayName)} />
                     <div>
                       <AuthorLink {...post.author} {...linkProps(post.id, "author")} />
                       {post.community && <> · <Link href={`/communities/${post.community.id}`}
                         {...linkProps(post.id, "community")}>{post.community.name}</Link></>}
-                      <time dateTime={post.publishedAt}>
-                        {new Date(post.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
-                      </time>
+                      <PostTime value={post.publishedAt} />
                     </div>
                   </header>
-                  <Link className="feed-preview" dir="auto" href={`/posts/${post.id}`} {...linkProps(post.id)}>
-                    {hasContent(post.preview) ? post.preview.trim() : "Открыть пост"}
-                  </Link>
+                  <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
+                    preview={hasContent(post.preview) ? post.preview.trim() : ""} />
                 </article>
               </li>
             ))}
           </ol>
         ))}
-      {state === "appendFailed" && <p role="alert" className="error">Не удалось загрузить предыдущие посты.</p>}
+      {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>
-          <p role="alert" className="error">Продолжение ленты недоступно. Обновите список.</p>
-          <button type="button" onClick={restart}>Обновить ленту</button>
+          <Message kind="error">Продолжение ленты недоступно. Обновите список.</Message>
+          <Button variant="secondary" onClick={restart}>Обновить ленту</Button>
         </>
       )}
       {showPosts && state !== "invalidCursor" && page.next && (
-        <button type="button" disabled={state === "appending"} onClick={loadMore}>
+        <Button variant="secondary" pending={state === "appending"} onClick={loadMore}>
           {state === "appending" ? "Загружаем…" : state === "appendFailed" ? "Попробовать ещё раз" : "Показать ещё"}
-        </button>
+        </Button>
       )}
       {atEnd && (
         <p className="hint" role="status" tabIndex={-1} ref={endRef}>Конец ленты</p>

@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light;
+  font: 100%/1.5 var(--font-ui);
+  color: var(--ink);
+  background: var(--page);
+  caret-color: var(--action);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; overflow-wrap: anywhere; }
+::selection { color: var(--ink); background: var(--soft); }
+h1, h2 {
+  margin: 0 0 calc(4 * var(--step));
+  font: 700 var(--subtitle)/1.15 var(--font-reading);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+h1 { font-size: var(--title); }
+a { color: var(--action); text-underline-offset: 0.2em; }
+a:hover { color: var(--action-hover); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+form, .field { display: grid; min-width: 0; gap: calc(5 * var(--step)); }
+.field { gap: calc(2 * var(--step)); }
+label { font-weight: 600; }
+input, textarea, select, button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+  border-radius: var(--radius);
+  font: inherit;
+  color: inherit;
+}
+input, textarea, select {
+  width: 100%;
+  padding: calc(2 * var(--step)) calc(3 * var(--step));
+  border: 1px solid var(--field-border);
+  background: var(--surface);
+}
+textarea { resize: vertical; }
+:is(input, textarea, select)[aria-invalid="true"] { border-color: var(--error); }
+.hint, .error { margin: 0; font-size: var(--text-small); }
+.hint { color: var(--muted); text-wrap: pretty; }
+.error { color: var(--error); }
+button {
+  padding: calc(2 * var(--step)) calc(4 * var(--step));
+  border: 1px solid transparent;
+  color: var(--surface);
+  background: var(--action);
+  cursor: pointer;
+  font-weight: 600;
+}
+button:not(:disabled):hover { background: var(--action-hover); }
+button:disabled { background: var(--muted); cursor: not-allowed; }
+[aria-busy="true"] button:disabled, button[aria-busy="true"] { cursor: wait; }

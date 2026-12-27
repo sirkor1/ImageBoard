@@ -31,6 +31,8 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
+    "catalog/.next",
+    "catalog/next-env.d.ts",
     "node_modules"
   ]
 }

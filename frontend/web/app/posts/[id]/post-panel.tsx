@@ -1,9 +1,11 @@
 "use client";
 
+import { Button, Message } from "../../../components/ui/controls";
+import { Initial, PostTime } from "../../../components/ui/reading";
 import Link from "next/link";
 import { usePostRead } from "../use-post-read";
 import { hasContent, isUuid } from "../../api-values";
-import { AuthorLink } from "../../author-link";
+import { AuthorLink, authorLabel } from "../../author-link";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
 import { Comments } from "./comments";
 
@@ -33,10 +35,10 @@ export function PostPanel({ id }: { id: string }) {
 
   return (
     <>
-      {result === "loading" ? <p role="status">Загружаем пост…</p> : result === "failed" ? (
+      {result === "loading" ? <Message>Загружаем пост…</Message> : result === "failed" ? (
         <>
-          <p role="alert" className="error">Не удалось загрузить пост.</p>
-          <button type="button" onClick={refresh}>Попробовать ещё раз</button>
+          <Message kind="error">Не удалось загрузить пост.</Message>
+          <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
         </>
       ) : <PostContent result={result} />}
       {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
@@ -52,12 +54,15 @@ function PostContent({ result }: { result: Post }) {
         <h1>{result.community
           ? <Link href={`/communities/${result.community.id}`}>{result.community.name}</Link>
           : "Пост без сообщества"}</h1>
-        <time dateTime={result.publishedAt}>
-          {new Date(result.publishedAt).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}
-        </time>
-        <span>Автор · <AuthorLink {...result.author} /></span>
+        <div className="byline">
+          <Initial name={authorLabel(result.author.displayName)} />
+          <div>
+            <AuthorLink {...result.author} />
+            <PostTime value={result.publishedAt} />
+          </div>
+        </div>
       </header>
-      <p className="post-text" dir="auto">{result.text}</p>
+      <p className="post-text reading-text" dir="auto">{result.text}</p>
     </>
   );
 }

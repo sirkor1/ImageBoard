@@ -46,10 +46,10 @@ for (const reverse of [false, true]) {
     await page.getByRole("link", { name: "Свежее" }).click();
     await expect(page).toHaveURL(path);
     const links = page.locator('article a[href^="/posts/"]');
-    await expect(links).toHaveText([c.preview, b.preview]);
+    await expect(links).toHaveText([c.preview, b.preview].map(text => text + "Открыть пост"));
     inserted = true;
     await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
-    await expect(links).toHaveText([c.preview, b.preview, a.preview]);
+    await expect(links).toHaveText([c.preview, b.preview, a.preview].map(text => text + "Открыть пост"));
     await expect(links.last()).toBeFocused();
     await expect(page.getByText("Конец ленты")).toBeVisible();
     await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
@@ -72,7 +72,7 @@ for (const reverse of [false, true]) {
     await profile.getByRole("link", { name: a.preview }).click();
     await expect(page).toHaveURL(`/posts/${a.id}`);
     await page.getByRole("link", { name: "Свежее" }).click();
-    await expect(links).toHaveText([d.preview, c.preview, b.preview, a.preview]);
+    await expect(links).toHaveText([d.preview, c.preview, b.preview, a.preview].map(text => text + "Открыть пост"));
   });
 
   test(`скрытый пост ${reverse ? "в сообществе" : "без сообщества"} не появляется при догрузке`, async ({ page }) => {
@@ -97,7 +97,7 @@ test("невидимое имя автора не мешает чтению ос
     json: { items: [c, { ...b, author: invisible }, a], nextCursor: null },
   }));
   await page.goto(path);
-  await expect(page.locator("article a[href^='/posts/']")).toHaveText([c.preview, b.preview, a.preview]);
+  await expect(page.locator("article a[href^='/posts/']")).toHaveText([c.preview, b.preview, a.preview].map(text => text + "Открыть пост"));
   const link = page.getByRole("article").nth(1).getByRole("link", { name: "Профиль автора" });
   await expect(link).toHaveAttribute("href", `/users/${invisible.userId}`);
   await expect(page.getByRole("link", { name: author.displayName, exact: true })).toHaveCount(2);
@@ -140,7 +140,7 @@ for (const [label, target, destination] of [
     await expect(page).toHaveURL(destination);
     updated = true;
     await page.goBack();
-    await expect(page.locator("article a[href^='/posts/']")).toHaveText([d.preview, b.preview, a.preview]);
+    await expect(page.locator("article a[href^='/posts/']")).toHaveText([d.preview, b.preview, a.preview].map(text => text + "Открыть пост"));
     await expect(link).toBeFocused();
   });
 }
@@ -159,7 +159,7 @@ test("назад из поста возвращает к догруженной 
   await expect(page).toHaveURL(`/posts/${a.id}`);
   hidden = true;
   await page.goBack();
-  await expect(page.locator('article a[href^="/posts/"]')).toHaveText([c.preview, a.preview]);
+  await expect(page.locator('article a[href^="/posts/"]')).toHaveText([c.preview, a.preview].map(text => text + "Открыть пост"));
   await expect(page.getByRole("link", { name: a.preview })).toBeFocused();
 });
 
@@ -183,14 +183,14 @@ test("ошибки и повторы при догрузке сохраняют 
   await page.getByRole("button", { name: "Показать ещё" }).click();
   for (let i = 0; i < 2; i++) {
     await expect(page.getByText("Не удалось загрузить предыдущие посты.")).toBeVisible();
-    await expect(links).toHaveText([c.preview]);
+    await expect(links).toHaveText([c.preview].map(text => text + "Открыть пост"));
     await page.getByRole("button", { name: "Попробовать ещё раз" }).click();
   }
-  await expect(links).toHaveText([c.preview, b.preview, a.preview]);
+  await expect(links).toHaveText([c.preview, b.preview, a.preview].map(text => text + "Открыть пост"));
   expect(attempt).toBe(3);
   hidden = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(links).toHaveText([c.preview, a.preview]);
+  await expect(links).toHaveText([c.preview, a.preview].map(text => text + "Открыть пост"));
   await expect(page.getByText(community.name)).toHaveCount(0);
 });
 
@@ -251,4 +251,20 @@ test("повреждённая карточка, повтор и запрет д
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect(page.getByText("Лента недоступна.")).toBeVisible();
   await expect(page.getByText(long.preview)).toHaveCount(0);
+});
+
+test("пустое начало сохраняет действие, переносы и длинные имена помещаются при увеличении", async ({ page }) => {
+  await page.route(api, route => route.fulfill({ json: {
+    items: [{ ...b, preview: " \n\u200b ", author: { ...author, displayName: "я".repeat(64) } },
+      { ...a, preview: "Первая  строка\nВторая строка" }],
+    nextCursor: null,
+  } }));
+  await page.goto(path);
+  await page.addStyleTag({ content: ":root { font-size: 150% }" });
+  const first = page.getByRole("article").first();
+  await expect(first.getByRole("link", { name: "Открыть пост", exact: true })).toHaveAttribute("href", `/posts/${b.id}`);
+  await expect(page.getByText("Первая строка Вторая строка")).toHaveCSS("white-space", "pre-wrap");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "Написать пост" }).press("Enter");
+  await expect(page).toHaveURL("/posts/new");
 });

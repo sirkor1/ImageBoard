@@ -291,3 +291,36 @@ test("ответ с другим ID не показывается под зап�
   await page.goto("/posts/bad-id");
   await expect(page.getByRole("heading", { name: "Пост недоступен" })).toBeVisible();
 });
+
+test("у гостя длинные имена и текст справа налево не обрезают дату и ссылки", async ({ page }) => {
+  const name = "Ю".repeat(100);
+  const displayName = "А".repeat(64);
+  const story = "سلام\n\n" + "я".repeat(500);
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: {
+    ...post, community: { ...community, name }, author: { ...author, displayName }, text: story,
+  } }));
+  await page.goto(path);
+  await page.addStyleTag({ content: ":root { font-size: 150% }" });
+  await expect(page.getByRole("link", { name })).toHaveAttribute("href", `/communities/${community.id}`);
+  await expect(page.getByRole("link", { name: displayName })).toHaveAttribute("href", `/users/${author.userId}`);
+  await expect(page.locator("time")).toHaveAttribute("datetime", post.publishedAt);
+  await expect(page.locator(".post-text")).toHaveCSS("direction", "rtl");
+  await expect(page.locator(".post-text")).toHaveCSS("white-space", "pre-wrap");
+  expect(await page.locator(".post-text").textContent()).toBe(story);
+  await expectFits(page);
+});
+
+test("в узком окне видно полное место публикации и кто прочитает запись", async ({ page }) => {
+  const name = "Ю".repeat(100);
+  await page.route(choices, route => route.fulfill({ json: [{ ...community, name }] }));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(`/posts/new?communityId=${community.id}`);
+  await page.addStyleTag({ content: ":root { font-size: 200% }" });
+  await expect(page.getByRole("combobox")).toHaveValue(community.id);
+  const rules = page.getByRole("link", { name: /Правила сообщества/ });
+  await expect(rules).toContainText(name);
+  await expect(rules).toHaveAttribute("href", `/communities/${community.id}`);
+  await expect(page.getByRole("combobox")).toHaveAccessibleDescription(/«Свежем»/);
+  await expectFits(page);
+});

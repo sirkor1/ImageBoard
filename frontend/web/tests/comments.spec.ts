@@ -476,10 +476,19 @@ test("большое обсуждение раскрывает скрытый о
   const last = page.locator(`#comment-${children[79].id}`);
   await expect(last).toBeFocused();
   await expect(last).toBeInViewport();
+  const height = await last.evaluate(item => item.getBoundingClientRect().height);
+  await page.addStyleTag({ content: ":root { font-size: 125% }" });
+  await expect.poll(() => page.locator(".thread-viewport li").evaluateAll(items => {
+    const boxes = items.map(item => item.getBoundingClientRect());
+    return boxes.length > 1 && boxes.every((box, i) => !i || box.top >= boxes[i - 1].bottom - 1);
+  })).toBe(true);
+  await expect(last).toBeFocused();
   const reads: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname.startsWith("/api/")) reads.push(request.url());
   });
+  await expect.poll(() => last.evaluate(item => item.getBoundingClientRect().height)).toBeGreaterThan(height);
+  await expect(last).toBeInViewport();
   const viewport = page.locator(".thread-viewport");
   const scroll = await viewport.evaluate(element => element.scrollTop);
   expect(scroll).toBeGreaterThan(0);

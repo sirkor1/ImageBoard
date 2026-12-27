@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button, Message } from "../../../components/ui/controls";
 import { AuthorLink, authorLabel } from "../../author-link";
 import type { Comment } from "./comment-data";
 
@@ -32,13 +33,13 @@ const CommentRow = memo(function CommentRow({ item, parent, signedIn, choose, re
       {parent && <a className="parent-link" href={`#comment-${parent.id}`}>
         В ответ на комментарий · {authorLabel(parent.author.displayName)}
       </a>}
-      <p dir="auto">{item.text}</p>
+      <p className="reading-text" dir="auto">{item.text}</p>
       <div className="comment-actions">
-        {signedIn && <button className="secondary" type="button" onClick={() => choose(item.id)}>Ответить</button>}
+        {signedIn && <Button variant="text" onClick={() => choose(item.id)}>Ответить</Button>}
         {replies > 0 && (
-          <button type="button" className="secondary" aria-expanded={expanded} onClick={() => toggle(item.id)}>
+          <Button variant="text" aria-expanded={expanded} onClick={() => toggle(item.id)}>
             {expanded ? "Свернуть ответы" : `Показать ответы (${replies})`}
-          </button>
+          </Button>
         )}
       </div>
     </>
@@ -92,6 +93,22 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
     overscan: 5,
   });
   const windowRows = virtual.getVirtualItems();
+  const previousWindow = useRef(windowRows);
+
+  useLayoutEffect(() => {
+    const before = previousWindow.current;
+    previousWindow.current = windowRows;
+    const active = document.activeElement;
+    if (!active || !viewport.current?.contains(active)) return;
+
+    // После изменения кегля виртуализатор уточняет высоты. Обычная прокрутка
+    // не меняет размер строки в фокусе и не должна возвращать к ней читателя.
+    const index = active.closest("li")?.dataset.index;
+    if (index === undefined) return;
+    const row = windowRows.find(item => item.index === Number(index));
+    const old = row && before.find(item => item.key === row.key);
+    if (old && row && old.size !== row.size) active.scrollIntoView({ block: "nearest" });
+  }, [windowRows]);
 
   useLayoutEffect(() => {
     if (!focusId) return;
@@ -128,11 +145,12 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
       expanded={expanded.has(item.id)} toggle={toggle} />;
   }
 
-  if (!items.length) return <p className="hint">Пока нет комментариев.</p>;
+  if (!items.length) return <Message kind="empty">Пока нет комментариев.</Message>;
   if (!groups) return (
     <ol>
       {items.map(item => (
-        <li key={item.id} id={`comment-${item.id}`} tabIndex={-1}>{content(item)}</li>
+        <li key={item.id} className={item.parentId ? "reply" : undefined}
+          id={`comment-${item.id}`} tabIndex={-1}>{content(item)}</li>
       ))}
     </ol>
   );
@@ -140,7 +158,8 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
     <div className="thread-viewport" ref={viewport} tabIndex={0} role="group" aria-label="Ветки комментариев">
       <ol style={{ height: virtual.getTotalSize() }}>
         {windowRows.map(({ index, start }) => (
-          <li key={rows[index].id} id={`comment-${rows[index].id}`} tabIndex={-1}
+          <li key={rows[index].id} className={rows[index].parentId ? "reply" : undefined}
+            id={`comment-${rows[index].id}`} tabIndex={-1}
             aria-setsize={rows.length} aria-posinset={index + 1}
             data-index={index} ref={virtual.measureElement} style={{ transform: `translateY(${start}px)` }}>
             {content(rows[index])}

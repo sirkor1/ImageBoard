@@ -65,26 +65,49 @@
 .post-text { margin: calc(6 * var(--step)) 0 0; }
 .post > .error { margin-bottom: calc(4 * var(--step)); }
 
-.comments { margin-top: 2rem; border-top: 1px solid var(--line); }
-.comments h2 { font-size: 1.15rem; margin: 1.5rem 0 1rem; }
-.comments h2 span { color: var(--muted); font-size: 0.9rem; margin-left: 0.4rem; }
+.comments { margin-top: calc(8 * var(--step)); border-top: 1px solid var(--line); }
+.comments h2 { margin-top: calc(6 * var(--step)); }
+.comments h2 span {
+  color: var(--muted);
+  font: 600 var(--text-ui) var(--font-ui);
+  margin-left: calc(2 * var(--step));
+}
 .comment-list { margin: 0; border: 0; padding: 0; min-width: 0; }
-.comment-actions { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
-.thread-viewport { max-height: min(60vh, 42rem); overflow-y: auto; overflow-anchor: none; padding: 0 0.4rem; }
+.comment-actions { display: flex; flex-wrap: wrap; column-gap: calc(5 * var(--step)); }
+.thread-viewport {
+  max-height: min(60vh, var(--measure));
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding-inline: calc(2 * var(--step));
+}
 .thread-viewport ol { position: relative; }
 .thread-viewport li { position: absolute; top: 0; left: 0; width: 100%; }
-.thread-viewport li:focus-visible { outline-offset: -2px; }
-.comments ol { list-style: none; padding: 0; margin: 0 0 1.25rem; }
-.comments li { padding: 1rem 0; border-bottom: 1px solid var(--line); scroll-margin-top: 1.25rem; }
-.comments li:target, .comments li:focus { background: var(--soft); }
-.comments li p { white-space: pre-wrap; line-height: 1.55; margin: 0.55rem 0 0; }
-.comments .parent-link { display: inline-block; font-size: 0.875rem; margin-top: 0.4rem; }
-.comments .secondary { background: transparent; color: var(--action); font-size: 0.9rem; padding: 0.4rem 0; }
-.comments .secondary:not(:disabled):hover { background: transparent; text-decoration: underline; }
-.comments form { gap: 0.65rem; margin-top: 1rem; }
-.comments .reply-target { background: var(--soft); padding: 0 0.75rem; border-left: 3px solid var(--action); }
-.comments .error + button { margin-top: 0.75rem; }
+.thread-viewport li:focus-visible { outline-offset: -3px; }
+.comments ol { list-style: none; padding: 0; margin: 0; }
+.comments li {
+  padding-block: calc(4 * var(--step));
+  border-bottom: 1px solid var(--line);
+  scroll-margin-block: calc(2 * var(--step));
+}
+.comments li.reply { padding-inline-start: var(--gutter); border-inline-start: 2px solid var(--line); }
+.comments li:is(:target, :focus) { background: var(--soft); }
+.comments li p { margin: calc(2 * var(--step)) 0 0; }
+.comments .parent-link {
+  display: inline-block;
+  max-width: 100%;
+  font-size: var(--text-small);
+  margin-top: calc(2 * var(--step));
+}
+.comments form { gap: calc(3 * var(--step)); margin-top: calc(6 * var(--step)); }
+.comments .reply-target {
+  background: var(--soft);
+  padding: calc(2 * var(--step)) calc(3 * var(--step));
+  border-left: 3px solid var(--action);
+}
+.comments .error + button { margin-top: calc(3 * var(--step)); }
 .comments .field-footer { align-items: center; }
+.comments form > .field-footer:last-child { justify-content: flex-end; }
+
 .feed {
   width: min(var(--measure), 100% - 2 * var(--gutter));
   margin: clamp(2rem, 5vw, 3.25rem) auto;

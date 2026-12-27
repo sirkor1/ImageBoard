@@ -23,7 +23,8 @@ public sealed class ModuleSqlTests(IdentityPostgresFixture fixture) : IClassFixt
             .Invoke(null, [database, id])!);
         await DeniedAsync(database, () => database.Database.ExecuteSqlInterpolatedAsync(
             $"INSERT INTO users.profiles (user_id, bio) VALUES ({id}, {"PrivateMarker"})"));
-        fixture.Telemetry.AssertNoLeaks("PrivateMarker", id.ToString());
+        fixture.Telemetry.AssertNoLeaks("PrivateMarker", id.ToString(), "db.query.text", "db.statement",
+            "JOIN users.profiles", "INSERT INTO users.profiles");
     }
 
     private static Task ReadAsync<TEntity>(DbContext database, Guid id) where TEntity : class =>

@@ -1,4 +1,4 @@
-using System.Globalization;
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Identity.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -12,9 +12,6 @@ namespace ImageBoard.Modules.Posts.Features;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
 public sealed class PostsController(IPostService posts, ICurrentUser currentUser) : ControllerBase
 {
-    private static readonly string[] CursorTimeFormats =
-        ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"];
-
     [HttpPost(Name = "CreatePost")]
     [Authorize]
     [EndpointSummary("Опубликовать текст в сообществе или без него")]
@@ -45,11 +42,16 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
             expectedUserId = expected;
         }
 
-        var input = new CreatePostInput(request.Text, request.CommunityId);
+        var input = new CreatePostInput(request.Text, request.CommunityId, request.Tags);
         var result = await posts.CreateAsync(authorId, expectedUserId, input, cancellationToken);
         if (result.Id is { } id)
         {
             return CreatedAtRoute("GetPost", new { id }, new CreatePostResponse(id));
+        }
+        if (result.Rejection == PostRejection.InvalidTags)
+        {
+            ModelState.AddModelError("tags", "Укажите до пяти тегов длиной от 1 до 32 символов.");
+            return ValidationProblem(ModelState);
         }
         if (result.Rejection == PostRejection.PublishingDenied)
         {
@@ -74,21 +76,6 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
         return result is null ? NotFound() : Ok(result);
     }
 
-    [HttpGet("community/{communityId:guid}", Name = "ListCommunityPosts")]
-    [AllowAnonymous]
-    [EndpointSummary("Доступные читателю посты сообщества")]
-    [ProducesResponseType<CommunityPostsPage>(StatusCodes.Status200OK)]
-    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<CommunityPostsPage>> ListCommunityAsync(
-        Guid communityId, [FromQuery] string? beforePublishedAt, [FromQuery] Guid? beforeId,
-        CancellationToken cancellationToken)
-    {
-        if (!TryReadCursor(beforePublishedAt, beforeId, out var before)) return ValidationProblem(ModelState);
-        var result = await posts.ListCommunityAsync(communityId, before, cancellationToken);
-        return result is null ? NotFound() : Ok(result);
-    }
-
     private bool TryReadCursor(string? beforePublishedAt, Guid? beforeId, out PostCursor? before)
     {
         before = null;
@@ -96,15 +83,11 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
         var ids = Request.Query[nameof(beforeId)];
         if (times.Count != 0 || ids.Count != 0)
         {
-            if (times.Count != 1 || ids.Count != 1 || beforeId is not { } id || id == Guid.Empty ||
-                !DateTimeOffset.TryParseExact(beforePublishedAt, CursorTimeFormats, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time))
+            if (times.Count != 1 || ids.Count != 1 || !PostCursor.TryParse(beforePublishedAt, beforeId, out before))
             {
                 ModelState.AddModelError(string.Empty, "Укажите время с часовым поясом и ID последнего поста по одному разу.");
                 return false;
             }
-
-            before = new(time, id);
         }
 
         return true;

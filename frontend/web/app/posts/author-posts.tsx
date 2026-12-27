@@ -1,5 +1,7 @@
 "use client";
 
+import { TagPreferences } from "../tags/preferences";
+import { PostTags } from "../tags/post-tags";
 import { Vote, VoteProvider } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { PostTime, PreviewLink } from "../../components/ui/reading";
@@ -20,6 +22,7 @@ const AuthorRow = memo(function AuthorRow({ post, linkProps }: {
     <li>
       <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
         preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+      <PostTags tags={post.tags} />
       <p className="hint">
         {post.community && <><Link href={`/communities/${post.community.id}`}
           {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
@@ -39,6 +42,11 @@ export function AuthorPosts({ authorId, confirmed, viewerId }: {
 
   if (!confirmed || state === "missing") return null;
   const showPosts = state !== "loading" && state !== "failed";
+  const list = (
+    <ol className="entries">
+      {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
+    </ol>
+  );
   return (
     <section ref={section} tabIndex={-1} className="author-posts" aria-labelledby="author-posts-title"
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
@@ -53,11 +61,9 @@ export function AuthorPosts({ authorId, confirmed, viewerId }: {
       <VoteProvider viewerId={viewerId}>
         {showPosts && (page.items.length === 0
           ? <Message kind="empty">Здесь пока нет постов.</Message>
-          : (
-            <ol className="entries">
-              {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
-            </ol>
-          ))}
+          : viewerId && page.items.some(post => post.tags?.length)
+            ? <TagPreferences key={viewerId} viewerId={viewerId}>{list}</TagPreferences>
+            : list)}
       </VoteProvider>
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && <Button variant="secondary" onClick={restart}>Обновить посты</Button>}

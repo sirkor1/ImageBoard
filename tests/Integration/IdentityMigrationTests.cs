@@ -63,6 +63,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226081500 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM posts.goose_db_version WHERE version_id = 20261226085000 AND is_applied"));
+        Assert.True(await ScalarAsync<bool>(connection, "SELECT to_regclass('users.ignored_tags') IS NOT NULL"));
         Assert.True(await ScalarAsync<bool>(connection, "SELECT to_regclass('posts.ix_posts_fresh') IS NOT NULL"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261226191300 AND is_applied"));
@@ -279,6 +280,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var original = await ScalarAsync<Guid>(connection, query);
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         Assert.Equal(original, await ScalarAsync<Guid>(connection, query));
+        Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM posts.post_tags"));
         await ExecuteAsync(connection, """
             INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'Личный', now(), false);
             """);

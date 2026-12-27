@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Posts.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -28,6 +29,17 @@ internal sealed class PostsDbContext(DbContextOptions<PostsDbContext> options) :
         post.HasIndex(row => new { row.CommunityId, row.PublishedAt, row.Id })
             .IsDescending(false, true, true).HasFilter("NOT is_hidden AND community_id IS NOT NULL")
             .HasDatabaseName("ix_posts_community");
+
+        var tag = modelBuilder.Entity<PostTag>();
+        tag.ToTable("post_tags", "posts");
+        tag.HasKey(row => new { row.PostId, row.TagKey }).HasName("pk_post_tags");
+        tag.Property(row => row.PostId).HasColumnName("post_id");
+        tag.Property(row => row.TagKey).HasColumnName("tag_key").HasMaxLength(TagKey.MaxLength).UseCollation("C");
+        tag.Property(row => row.Position).HasColumnName("tag_order");
+        tag.HasOne<Post>().WithMany(row => row.Tags).HasForeignKey(row => row.PostId)
+            .HasConstraintName("fk_post_tags_post");
+        tag.HasIndex(row => new { row.PostId, row.Position }).IsUnique().HasDatabaseName("ux_post_tags_position");
+        tag.HasIndex(row => new { row.TagKey, row.PostId }).HasDatabaseName("ix_post_tags_key");
     }
 }
 
@@ -38,5 +50,6 @@ internal sealed class Post
     public required Guid? CommunityId { get; init; }
     public required string Text { get; init; }
     public required DateTimeOffset PublishedAt { get; init; }
+    public List<PostTag> Tags { get; } = [];
     public bool IsHidden { get; init; }
 }

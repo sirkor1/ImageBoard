@@ -57,6 +57,10 @@ public sealed class ModuleBoundaryTests
         var feedDependencies = assemblies.Where(assembly => assembly.Module == "Feed")
             .SelectMany(assembly => assembly.Dependencies);
         Assert.Contains(feedDependencies, dependency =>
+            dependency.TypeName == "ImageBoard.Modules.Users.Contracts.IIgnoredTags");
+        Assert.Contains(feedDependencies, dependency =>
+            dependency.TypeName == "ImageBoard.Modules.Identity.Contracts.ICurrentUser");
+        Assert.Contains(feedDependencies, dependency =>
             dependency.TypeName == "ImageBoard.Modules.Posts.Contracts.IPublicPosts");
         Assert.Contains(feedDependencies, dependency =>
             dependency.TypeName == "ImageBoard.Modules.Voting.Contracts.IPostScores");

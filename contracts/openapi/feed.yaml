@@ -1,11 +1,40 @@
 openapi: 3.0.3
 info:
   title: Общая лента ImageBoard
-  version: 1.1.0
+  version: 1.2.0
+  description: >
+    В свежей и горячей лентах сессия необязательна. При каждом запросе, включая
+    продолжение, исключаются посты с любым игнорируемым тегом читателя. При сбое
+    чтения настройки обычная выдача сохраняет проверки доступа и не кешируется.
 paths:
+  /api/posts/by-tag:
+    get:
+      operationId: getPostsByTag
+      summary: Доступные посты с точным совпадением тега
+      description: >
+        Порядок как в «Свежем». Курсор связан с нормализованным тегом и снимком.
+        Личный игнор не применяется. Для неизвестной темы возвращается пустая страница.
+        Ответ всегда содержит нормализованный ключ tag, даже если постов нет.
+      parameters:
+        - name: tag
+          in: query
+          required: true
+          description: Один тег по правилам POST /api/posts
+          schema: { type: string }
+          example: кино
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/FeedPage'
+        '400':
+          $ref: '#/components/responses/InvalidPage'
+        '500':
+          $ref: './posts.yaml#/components/responses/PostFailure'
   /api/feed/fresh:
     get:
       operationId: getFreshFeed
+      security: [{ sessionCookie: [] }, {}]
       summary: Получить страницу «Свежего» без обязательной авторизации
       description: >
         Публичные посты в сообществах и вне их по убыванию времени UTC и UUID.
@@ -25,6 +54,7 @@ paths:
   /api/feed/hot:
     get:
       operationId: getHotFeed
+      security: [{ sessionCookie: [] }, {}]
       summary: Получить страницу «Горячего» без обязательной авторизации
       description: >
         Публичные посты в сообществах и вне их ранжируются одинаково.
@@ -50,6 +80,11 @@ paths:
         '500':
           $ref: './posts.yaml#/components/responses/PostFailure'
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
   parameters:
     Cursor:
       name: cursor
@@ -80,16 +115,23 @@ components:
             type: object
             required: [items, nextCursor]
             properties:
+              tag:
+                type: string
+                minLength: 1
+                maxLength: 32
+                description: Нормализованный ключ, возвращается только на /api/posts/by-tag.
+                example: кино
               items:
                 type: array
                 maxItems: 50
                 items:
                   type: object
-                  required: [id, preview, publishedAt, author, community]
+                  required: [id, preview, publishedAt, author, community, tags]
                   properties:
                     id:
                       type: string
                       format: uuid
+                    tags: { $ref: './posts.yaml#/components/schemas/PostTags' }
                     preview:
                       type: string
                       maxLength: 160
@@ -113,6 +155,7 @@ components:
           example:
             items:
               - id: 33fd404d-094d-4432-987c-334963775d27
+                tags: []
                 preview: Делюсь планами на январь.
                 publishedAt: '2026-12-26T08:00:00Z'
                 author:
@@ -120,6 +163,7 @@ components:
                   displayName: Читатель
                 community: null
               - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                tags: [книги, научная-фантастика]
                 preview: Что читаем в январе?
                 publishedAt: '2026-12-26T07:35:00Z'
                 author:
@@ -130,7 +174,7 @@ components:
                   name: Книжный клуб
             nextCursor: null
     InvalidPage:
-      description: Некорректный курсор или размер страницы. Начните заново без параметров.
+      description: Некорректный тег, курсор или размер страницы. Начните заново без параметров.
       content:
         application/problem+json:
           schema:

@@ -37,6 +37,14 @@ internal sealed class PostService(
             return new(null, PostRejection.PublishingDenied);
         }
 
+        if (TagKey.NormalizeAll(input.Tags) is not { } keys)
+        {
+            var reason = PostRejection.InvalidTags.TelemetryName();
+            operation.Rejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.PostPublishingDenied(entry.reason));
+            return new(null, PostRejection.InvalidTags);
+        }
+
         var post = new Post
         {
             Id = Guid.NewGuid(),
@@ -45,6 +53,8 @@ internal sealed class PostService(
             Text = input.Text.Trim(),
             PublishedAt = clock.GetUtcNow()
         };
+        for (var position = 0; position < keys.Count; position++)
+            post.Tags.Add(new PostTag { TagKey = keys[position], Position = position });
         database.Posts.Add(post);
         await database.SaveChangesAsync(cancellationToken);
 
@@ -89,7 +99,7 @@ internal sealed class PostService(
     public async Task<PostDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());
-        var post = await VisiblePosts.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        var post = await VisiblePosts.Include(row => row.Tags).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         var community = post?.CommunityId is { } communityId
             ? await communities.GetSummaryAsync(communityId, cancellationToken)
             : null;
@@ -101,7 +111,8 @@ internal sealed class PostService(
         }
 
         operation.Success();
-        return new(post.Id, post.Text, post.PublishedAt, new(author.UserId, author.DisplayName), community);
+        return new(post.Id, post.Text, post.PublishedAt, new(author.UserId, author.DisplayName), community,
+            post.Tags.OrderBy(tag => tag.Position).Select(tag => tag.TagKey).ToArray());
     }
 
     public async Task<AuthorPostsPage?> ListAuthorAsync(
@@ -118,13 +129,13 @@ internal sealed class PostService(
         var items = await ReadPageAsync(VisiblePosts.Where(row => row.AuthorId == authorId),
             author, before, pageSize + 1, cancellationToken);
         var page = items.Take(pageSize).Select(item =>
-            new AuthorPost(item.Id, item.Preview, item.PublishedAt, item.Community)).ToArray();
+            new AuthorPost(item.Id, item.Preview, item.PublishedAt, item.Community, item.Tags)).ToArray();
         operation.Success();
         return new(page, items.Count > pageSize);
     }
 
     public async Task<CommunityPostsPage?> ListCommunityAsync(
-        Guid communityId, PostCursor? before, CancellationToken cancellationToken)
+        Guid communityId, PostCursor? before, string[] excludedTags, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.ListCommunity.TelemetryName());
         var community = await communities.GetSummaryAsync(communityId, cancellationToken);
@@ -135,7 +146,8 @@ internal sealed class PostService(
         }
 
         const int pageSize = 10;
-        var items = await ReadPageAsync(VisiblePosts.Where(row => row.CommunityId == communityId),
+        var query = VisiblePosts.Where(row => row.CommunityId == communityId);
+        var items = await ReadPageAsync(ExcludeTags(query, excludedTags),
             null, before, pageSize + 1, cancellationToken, community);
         var page = items.Take(pageSize).ToArray();
         operation.Success();
@@ -143,14 +155,17 @@ internal sealed class PostService(
     }
 
     public async Task<PublicPostBatch> ReadLatestAsync(
-        int count, PublicationBoundary? before, CancellationToken cancellationToken)
+        int count, PublicationBoundary? before, CancellationToken cancellationToken, string? tagKey = null,
+        string[]? excludedTags = null)
     {
         using var operation = observer.Start(PostOperation.Latest.TelemetryName());
         var snapshot = await SnapshotAsync(before, cancellationToken);
         var query = database.Posts.FromSql($"""
             SELECT * FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
             """);
-        var items = await ReadPageAsync(Visible(query), null, Cursor(before), count, cancellationToken);
+        if (tagKey is not null)
+            query = query.Where(row => row.Tags.Any(tag => tag.TagKey == tagKey));
+        var items = await ReadPageAsync(ExcludeTags(Visible(query), excludedTags), null, Cursor(before), count, cancellationToken);
         operation.Success();
         return new(snapshot, items);
     }
@@ -192,6 +207,11 @@ internal sealed class PostService(
     private static PostCursor? Cursor(PublicationBoundary? before) =>
         before is null ? null : new(before.PublishedAt, before.Id);
 
+    private static IQueryable<Post> ExcludeTags(IQueryable<Post> query, string[]? excludedTags) =>
+        excludedTags is { Length: > 0 }
+            ? query.Where(post => !post.Tags.Any(tag => excludedTags.Contains(tag.TagKey)))
+            : query;
+
     private static IQueryable<Post> Ordered(IQueryable<Post> query, PostCursor? before)
     {
         if (before is not null)
@@ -204,7 +224,8 @@ internal sealed class PostService(
     }
 
     private static IQueryable<PreviewRow> PreviewRows(IQueryable<Post> query) =>
-        query.Select(row => new PreviewRow(row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, row.Text.Substring(0, 160)));
+        query.Select(row => new PreviewRow(row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, row.Text.Substring(0, 160),
+            row.Tags.OrderBy(tag => tag.Position).Select(tag => tag.TagKey).ToArray()));
 
     private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
         PostCursor? before, int count, CancellationToken cancellationToken, CommunitySummary? knownCommunity = null)
@@ -248,7 +269,7 @@ internal sealed class PostService(
             if (name is null) continue;
 
             items.Add(new(row.Id, row.Preview, row.PublishedAt, new(row.AuthorId, name),
-                community is null ? null : new(community.Id, community.Name)));
+                community is null ? null : new(community.Id, community.Name), row.Tags));
             if (items.Count == count) break;
         }
     }

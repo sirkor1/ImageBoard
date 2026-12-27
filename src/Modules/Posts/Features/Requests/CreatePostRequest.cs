@@ -11,6 +11,8 @@ public sealed record CreatePostRequest(
     [property: JsonRequired] Guid? CommunityId,
     [Required, StringLength(PostLimits.TextMaxLength)] string Text) : IValidatableObject
 {
+    public string?[]? Tags { get; init; } = [];
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (CommunityId == Guid.Empty)

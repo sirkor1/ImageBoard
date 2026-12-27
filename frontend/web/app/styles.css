@@ -62,6 +62,29 @@
   flex-wrap: wrap;
 }
 .post-meta h1 { font-size: var(--subtitle); }
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(2 * var(--step)) calc(3 * var(--step));
+  margin-top: calc(2 * var(--step));
+  color: var(--action);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.tags > *, .tags bdi { min-width: 0; max-width: 100%; }
+.tags:has(.tag) { margin-bottom: calc(3 * var(--step)); }
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--step);
+  background: var(--soft);
+  padding-inline: calc(2 * var(--step));
+  border-radius: var(--radius);
+}
+.tag a { min-width: 0; padding-block: var(--step); font-weight: 600; }
+.tag .action.text { min-width: var(--control-height); padding: 0; }
+.tag .action.text:hover { color: var(--ink); }
 .post-text { margin: calc(6 * var(--step)) 0 0; }
 .post-text + .comment-actions, .author-posts .hint + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
 .post > .error { margin-bottom: calc(4 * var(--step)); }

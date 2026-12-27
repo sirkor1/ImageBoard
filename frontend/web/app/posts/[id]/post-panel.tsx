@@ -1,5 +1,8 @@
 "use client";
 
+import { TagPreferences } from "../../tags/preferences";
+import { PostTags } from "../../tags/post-tags";
+import { validTags } from "../../tags/tag-key";
 import { Vote, VoteProvider } from "../../voting/votes";
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime } from "../../../components/ui/reading";
@@ -14,6 +17,7 @@ import { Comments, useCommentSession } from "./comments";
 type Post = {
   id: string;
   text: string;
+  tags?: string[];
   publishedAt: string;
   author: { userId: string; displayName: string };
   community: CommunitySummary | null;
@@ -22,6 +26,7 @@ type Post = {
 function isPost(value: unknown, id: string): value is Post {
   return typeof value === "object" && value !== null &&
     "id" in value && isUuid(value.id) && value.id.toLowerCase() === id.toLowerCase() &&
+    (!("tags" in value) || validTags(value.tags)) &&
     "text" in value && hasContent(value.text) &&
     "publishedAt" in value && typeof value.publishedAt === "string" && Number.isFinite(Date.parse(value.publishedAt)) &&
     "author" in value && typeof value.author === "object" && value.author !== null &&
@@ -45,7 +50,7 @@ export function PostPanel({ id }: { id: string }) {
             <Message kind="error">Не удалось загрузить пост.</Message>
             <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
           </>
-        ) : <PostContent result={result} />}
+        ) : <PostContent result={result} viewerId={session.state === "signedIn" ? session.userId : undefined} />}
         {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
         <Comments postId={id} hidden={hidden} refreshPost={refresh} session={session} />
       </ReportProvider>
@@ -53,7 +58,7 @@ export function PostPanel({ id }: { id: string }) {
   );
 }
 
-function PostContent({ result }: { result: Post }) {
+function PostContent({ result, viewerId }: { result: Post; viewerId?: string }) {
   return (
     <>
       <header className="post-meta">
@@ -69,6 +74,9 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
+      {viewerId && result.tags?.length
+        ? <TagPreferences key={viewerId} viewerId={viewerId}><PostTags tags={result.tags} /></TagPreferences>
+        : <PostTags tags={result.tags} />}
       <div className="comment-actions">
         <Vote id={result.id} />
         <ReportButton targetType="post" targetId={result.id} />

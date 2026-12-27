@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Feed.Features;
 
-internal sealed class HotFeed(IPublicPosts posts, IPostScores scores, HotSnapshots snapshots,
+internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPostScores scores, HotSnapshots snapshots,
     IDataProtectionProvider protection, OperationObserver observer, ILogger<HotFeed> logger) : IHotFeed
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.Feed.Hot.v1");
@@ -69,8 +69,10 @@ internal sealed class HotFeed(IPublicPosts posts, IPostScores scores, HotSnapsho
     private async Task<FeedPage> ReadPageAsync(
         HotSnapshot snapshot, int position, int size, CancellationToken cancellationToken)
     {
+        var excluded = (await exclusions.ReadAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
         var items = new List<PostPreview>(size);
         var batchSize = size + 1;
+        var continuation = position;
         while (position < snapshot.PostIds.Length)
         {
             var count = Math.Min(batchSize, snapshot.PostIds.Length - position);
@@ -78,16 +80,18 @@ internal sealed class HotFeed(IPublicPosts posts, IPostScores scores, HotSnapsho
             var visible = await posts.ReadPreviewsAsync(ids, cancellationToken);
             foreach (var id in ids)
             {
-                if (visible.TryGetValue(id, out var post))
+                if (visible.TryGetValue(id, out var post) && !post.Tags.Any(excluded.Contains))
                 {
                     if (items.Count == size)
                     {
-                        // Курсор указывает на первую ещё не выданную доступную карточку.
-                        var next = new HotCursor(snapshot.Id, position);
+                        // Проверка наличия следующей карточки не сдвигает курсор через игнорируемые темы.
+                        // На следующей странице читатель уже мог снять игнор.
+                        var next = new HotCursor(snapshot.Id, continuation);
                         return new(items, protector.Protect(JsonSerializer.Serialize(next)));
                     }
 
                     items.Add(post);
+                    continuation = position + 1;
                 }
 
                 position++;

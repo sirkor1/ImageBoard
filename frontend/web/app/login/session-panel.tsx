@@ -111,6 +111,7 @@ export function SessionPanel() {
           displayName={author?.userId === session.userId ? author.displayName : session.username} /></strong></p>
         <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>
         <p><ActionLink variant="secondary" href="/communities/new">Создать сообщество</ActionLink></p>
+        <p><Link href="/settings/ignored-tags">Игнорируемые теги</Link></p>
         {signal && <ModerationLink key={session.userId} userId={session.userId} signal={signal} update={update} />}
         {error && <Message kind="error">{error}</Message>}
         <Button variant="text" onClick={signOut} pending={pending}>{pending ? "Выходим…" : "Выйти"}</Button>

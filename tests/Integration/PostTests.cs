@@ -9,7 +9,7 @@ namespace ImageBoard.IntegrationTests;
 
 [Collection("Telemetry")]
 [Trait("Category", "Docker")]
-public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+public sealed partial class PostTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Posts = "/api/posts";
     private const string Choices = "/api/communities/publishable";
@@ -79,6 +79,7 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         var post = await guest.GetFromJsonAsync<JsonElement>(created.Headers.Location);
         Assert.Equal(id, post.GetProperty("id").GetGuid());
         Assert.Equal(authorId, post.GetProperty("author").GetProperty("userId").GetGuid());
+        Assert.Empty(post.GetProperty("tags").EnumerateArray());
         Assert.Equal(Text, post.GetProperty("text").GetString());
         Assert.Equal(JsonValueKind.Null, post.GetProperty("community").ValueKind);
         using var profile = await guest.GetAsync(list);
@@ -375,7 +376,8 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         Assert.True(read.Headers.CacheControl?.NoStore);
         var post = await read.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(5, post.EnumerateObject().Count());
+        Assert.Equal(6, post.EnumerateObject().Count());
+        Assert.Empty(post.GetProperty("tags").EnumerateArray());
         Assert.Equal(id, post.GetProperty("id").GetGuid());
         Assert.Equal(Text, post.GetProperty("text").GetString());
         Assert.Equal(TimeSpan.Zero, post.GetProperty("publishedAt").GetDateTimeOffset().Offset);
@@ -587,6 +589,7 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
     [Theory]
     [InlineData("SELECT ON communities.memberships")]
     [InlineData("INSERT ON posts.posts")]
+    [InlineData("INSERT ON posts.post_tags")]
     public async Task FailureCheckingRightsOrSavingDoesNotPublish(string privilege)
     {
         using var client = fixture.CreateClient();
@@ -601,7 +604,7 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         signals.Clear();
         try
         {
-            using var response = await client.PostAsJsonAsync(Posts, new { communityId, text = Text });
+            using var response = await client.PostAsJsonAsync(Posts, new { communityId, text = Text, tags = new[] { "TagMarker" } });
             Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
             signals.AssertOperations("posts.create", "incomplete");
             Assert.DoesNotContain(signals.Logs, log => log.Id.Id == 5001);

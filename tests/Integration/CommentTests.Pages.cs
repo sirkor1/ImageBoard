@@ -9,7 +9,7 @@ namespace ImageBoard.IntegrationTests;
 public sealed partial class CommentTests
 {
     private sealed record Entry(Guid Id, Guid? ParentId, string Text, DateTimeOffset CreatedAt, Author Author,
-        short Depth, string Status, bool HasReplies, bool CanReply);
+        int Depth, string Status, bool HasReplies, bool CanReply);
 
     private sealed record Page(Entry[] Items, string? NextCursor);
 
@@ -100,6 +100,31 @@ public sealed partial class CommentTests
         fixture.Telemetry.AssertOperations("comments.page", "rejected/invalid_cursor", "rejected/invalid_cursor",
             "rejected/invalid_cursor", "rejected/invalid_cursor", "rejected/invalid_limit", "rejected/invalid_limit",
             "rejected/invalid_limit", "rejected/parent_not_found", "rejected/post_unavailable");
+    }
+
+    [Fact]
+    public async Task LegacyDepthBeyondSmallintIsReadableButDoesNotAllowAnotherReply()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var path = PathFor(await CreatePostAsync(client));
+        var parent = await CreateAsync(client, path, new { text = Text });
+        var reply = await CreateAsync(client, path, new { text = "Старый ответ", parentId = parent });
+        // Последнее звено длинной цепочки. Перенос всей цепочки проверяют IdentityMigrationTests.
+        await using var db = new NpgsqlConnection(fixture.ConnectionString);
+        await db.OpenAsync();
+        await using var update = new NpgsqlCommand("""
+            UPDATE comments.comments SET depth = 32767, legacy_depth = 32768 WHERE id = @reply
+            """, db);
+        update.Parameters.AddWithValue("reply", reply);
+        Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        var entry = Assert.Single((await ReadPageAsync(client, $"{path}/page?parentId={parent}")).Items);
+        Assert.Equal(32768, entry.Depth);
+        Assert.False(entry.CanReply);
+        Assert.Equal(entry, await client.GetFromJsonAsync<Entry>($"{path}/{reply}"));
+        using var blocked = await client.PostAsJsonAsync(path, new { text = Text, parentId = reply });
+        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+        Assert.Empty((await ReadPageAsync(client, $"{path}/page?parentId={reply}")).Items);
     }
 
     private static async Task<Page> ReadPageAsync(HttpClient client, string path)

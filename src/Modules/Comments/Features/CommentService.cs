@@ -129,7 +129,11 @@ internal sealed partial class CommentService(
 
     private IQueryable<DiscussionRow> WithReplies(IQueryable<Comment> query) =>
         query.AsNoTracking().Select(row => new DiscussionRow(row,
-            database.Comments.Any(child => child.PostId == row.PostId && child.ParentId == row.Id)));
+            // Первый ключ начиная с row.Id на индексе (post_id, parent_id, ...).
+            // Даже когда почти все дети относятся к одному родителю, не сканируем их для каждого листа.
+            database.Comments.Where(child => child.PostId == row.PostId &&
+                    child.ParentId.HasValue && child.ParentId.Value.CompareTo(row.Id) >= 0)
+                .OrderBy(child => child.ParentId).Select(child => child.ParentId == row.Id).FirstOrDefault()));
 
     private async Task<CommentDetails[]> DescribeAsync(List<DiscussionRow> rows, CancellationToken cancellationToken)
     {
@@ -142,5 +146,5 @@ internal sealed partial class CommentService(
     private static CommentDetails ToDetails(Comment row, IReadOnlyDictionary<Guid, string> authors, bool hasReplies) =>
         new(row.Id, row.ParentId, row.Text, row.CreatedAt,
             new(row.AuthorId, authors.GetValueOrDefault(row.AuthorId) ?? "Автор недоступен"),
-            row.Depth, row.Status.ToString(), hasReplies, row.Depth < CommentLimits.MaxDepth);
+            row.LegacyDepth ?? row.Depth, row.Status.ToString(), hasReplies, row.Depth < CommentLimits.MaxDepth);
 }

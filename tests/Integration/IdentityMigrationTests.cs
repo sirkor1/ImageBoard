@@ -317,7 +317,38 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(242L, await ScalarAsync<long>(connection, "SELECT count(*) FROM comments.comments"));
         Assert.Equal(242L, await ScalarAsync<long>(connection, """
             SELECT count(*) FROM comments.comments c JOIN original o USING (id, post_id, author_id, text, created_at)
-            WHERE c.parent_id IS NOT DISTINCT FROM o.parent_id AND c.depth = o.expected_depth AND c.status = 0
+            WHERE c.parent_id IS NOT DISTINCT FROM o.parent_id AND c.depth = o.expected_depth
+              AND c.legacy_depth IS NULL AND c.status = 0
+            """));
+    }
+
+    [Fact]
+    public async Task CommentUpgradePreservesDepthBeyondSmallintForExistingChains()
+    {
+        await MigrateLegacyCommentsAsync(includeParentIndex: true);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            WITH nodes AS (SELECT gen_random_uuid() AS id, n FROM generate_series(0, 32768) n)
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT id, '2b717705-8fab-4a1f-a99d-46e58926686e', lag(id) OVER (ORDER BY n),
+                   gen_random_uuid(), n::text, now()
+            FROM nodes;
+            ANALYZE comments.comments;
+            """);
+
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        Assert.Equal(1L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name = 'legacy_depth'
+              AND data_type = 'integer' AND is_nullable = 'YES' AND column_default IS NULL
+            """));
+        Assert.Equal(32768L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM comments.comments WHERE depth = text::integer AND legacy_depth IS NULL
+            """));
+        Assert.Equal(1L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM comments.comments
+            WHERE text = '32768' AND depth = 32767 AND legacy_depth = 32768 AND status = 0
             """));
     }
 
@@ -341,7 +372,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Contains("depth", output);
         Assert.Equal(0L, await ScalarAsync<long>(connection, """
             SELECT count(*) FROM information_schema.columns
-            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name IN ('depth', 'status')
+            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name IN ('depth', 'status', 'legacy_depth')
             """));
         await ExecuteAsync(connection, "UPDATE comments.comments SET parent_id = NULL WHERE text = 'Корень'");
         await GooseTestDatabase.MigrateAsync(ConnectionString);
@@ -365,6 +396,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             ("depth = 1 WHERE parent_id IS NULL", "ck_comments_depth"),
             ("depth = 0 WHERE parent_id IS NOT NULL", "ck_comments_depth"),
             ("depth = -1 WHERE parent_id IS NOT NULL", "ck_comments_depth"),
+            ("legacy_depth = 32768 WHERE parent_id IS NOT NULL", "ck_comments_legacy_depth"),
+            ("depth = 32767, legacy_depth = 32767 WHERE parent_id IS NOT NULL", "ck_comments_legacy_depth"),
             ("status = -1", "ck_comments_status"),
             ("status = 3", "ck_comments_status"),
             ("status = 1", "ck_comments_deleted_text"),

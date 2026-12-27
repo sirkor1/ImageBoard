@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -25,7 +26,7 @@ internal static class ModuleDatabases
         }
     }
 
-    internal static void Configure(IServiceCollection services, string connectionString)
+    internal static void Configure(IServiceCollection services, string connectionString, IInterceptor[] interceptors)
     {
         var contexts = services.Select(d => d.ServiceType).Where(t => t.IsSubclassOf(typeof(DbContext)))
             .Distinct().ToArray();
@@ -36,13 +37,13 @@ internal static class ModuleDatabases
                 ?? throw new InvalidOperationException($"Не указан владелец {context.Name}.");
             var connection = new NpgsqlConnectionStringBuilder(connectionString) { Username = $"test_{schema}" };
             typeof(ModuleDatabases).GetMethod(nameof(ConfigureContext), BindingFlags.Static | BindingFlags.NonPublic)!
-                .MakeGenericMethod(context).Invoke(null, [services, connection.ConnectionString]);
+                .MakeGenericMethod(context).Invoke(null, [services, connection.ConnectionString, interceptors]);
             services.AddKeyedSingleton<Type>(schema, context);
         }
     }
 
-    private static void ConfigureContext<T>(IServiceCollection services, string connectionString) where T : DbContext =>
-        services.ConfigureDbContext<T>(options => options.UseNpgsql(connectionString));
+    private static void ConfigureContext<T>(IServiceCollection services, string connectionString, IInterceptor[] interceptors) where T : DbContext =>
+        services.ConfigureDbContext<T>(options => options.UseNpgsql(connectionString).AddInterceptors(interceptors));
 
     internal static DbContext Resolve(IServiceProvider services, string schema) =>
         (DbContext)services.GetRequiredService(services.GetRequiredKeyedService<Type>(schema));

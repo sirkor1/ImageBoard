@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -18,6 +19,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
     public string ConnectionString => postgres.GetConnectionString();
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => api!.Services;
+    internal IInterceptor[] Interceptors { get; init; } = [];
     internal TelemetryCapture Telemetry { get; } = new();
 
     public async Task InitializeAsync()
@@ -36,7 +38,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
-            builder.ConfigureServices(services => ModuleDatabases.Configure(services, apiConnection.ConnectionString));
+            builder.ConfigureServices(services => ModuleDatabases.Configure(services, apiConnection.ConnectionString, Interceptors));
             Telemetry.Configure(builder);
         });
         Client = CreateClient();

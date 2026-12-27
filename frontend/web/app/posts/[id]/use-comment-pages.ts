@@ -117,7 +117,8 @@ export function useCommentPages(url: string) {
       });
     }
 
-    change(level => ({ ...level, state: "loading" }));
+    // Повтор после ошибки должен использовать курсор этого запроса, даже при перечитывании с начала.
+    change(level => ({ ...level, nextCursor: previous?.nextCursor, state: "loading" }));
     const page = await readPage(url, parent, previous?.nextCursor, request.signal);
     if (request.signal.aborted) return;
     pending.current.delete(id);
@@ -148,6 +149,9 @@ export function useCommentPages(url: string) {
       // Без ID нельзя отличить новую реплику от уже существующих. Раскрываем ветку без смены фокуса.
       setFailedTarget(undefined);
       setTarget({ id: parent.id, action: "expand" });
+      // Начатое до POST чтение может ещё не видеть сохранённый ответ.
+      pending.current.get(parent.id)?.abort();
+      pending.current.delete(parent.id);
       void load(parent);
     } else focus(id);
   }, [focus, load, refresh]);

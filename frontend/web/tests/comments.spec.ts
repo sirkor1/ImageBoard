@@ -350,33 +350,49 @@ test("ошибки записи сохраняют ответ, неполное 
   expect(writes).toBe(3);
 });
 
-test("без ID и Location после ошибки чтения повторяется только загрузка ответов", async ({ page }) => {
-  const older = { ...reply, text: "Уже опубликованный ответ", author: other };
-  let writes = 0;
-  let reads = 0;
-  await page.route(api, route => {
-    if (route.request().method() === "POST") {
-      writes++;
-      return route.fulfill({ status: 201, body: "{" });
+for (const state of ["закрыта", "прочитана", "загружается"]) {
+  test(`без ID и Location повторяется только чтение ответов, ветка ${state}`, async ({ page }) => {
+    const older = { ...reply, text: "Уже опубликованный ответ", author: other };
+    const created = { ...reply, id: author.userId, text: "Только что отправлено" };
+    const stale = Promise.withResolvers<void>();
+    let writes = 0;
+    let reads = 0;
+    const queries: string[] = [];
+    await page.route(api, async route => {
+      if (route.request().method() === "POST") {
+        writes++;
+        return route.fulfill({ status: 201, body: "{" });
+      }
+      const url = new URL(route.request().url());
+      if (url.searchParams.has("parentId")) {
+        queries.push(url.search);
+        if (!writes && state === "загружается") await stale.promise;
+        else if (writes && ++reads === 1) return route.fulfill({ status: 500 });
+        else if (writes) return read(route, [root, older, created]);
+      }
+      return read(route, [root, older]);
+    });
+    await page.goto(path);
+    if (state !== "закрыта") {
+      await page.getByRole("button", { name: "Показать ответы" }).press("Enter");
+      await expect.poll(() => queries.length).toBe(1);
+      if (state === "прочитана") await expect(page.getByText(older.text)).toBeVisible();
     }
-    if (new URL(route.request().url()).searchParams.has("parentId") && ++reads === 1) {
-      return route.fulfill({ status: 500 });
-    }
-    return read(route, [root, older]);
+    await page.locator("#comment-" + root.id).getByRole("button", { name: "Ответить" }).press("Enter");
+    await page.getByLabel("Ваш ответ").fill(created.text);
+    await page.getByRole("button", { name: "Отправить ответ" }).press("Enter");
+    await expect(page.getByText("Ответ сохранён.", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
+    stale.resolve();
+    await expect(page.getByText("Не удалось загрузить ответы.")).toBeVisible();
+    await expect(page.getByText(older.text)).toHaveCount(state === "прочитана" ? 1 : 0);
+    await page.getByRole("button", { name: "Повторить загрузку" }).press("Enter");
+    await expect(page.locator("#comment-" + created.id)).toContainText(created.text);
+    await expect(page.locator("#comment-" + older.id)).toContainText(older.text);
+    expect(queries).toEqual(Array(state === "закрыта" ? 2 : 3).fill("?parentId=" + root.id));
+    expect(writes).toBe(1);
   });
-  await page.goto(path);
-  await page.getByRole("button", { name: "Ответить" }).press("Enter");
-  await page.getByLabel("Ваш ответ").fill("Только что отправлено");
-  await page.getByRole("button", { name: "Отправить ответ" }).press("Enter");
-  await expect(page.getByText("Ответ сохранён.", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
-  await expect(page.getByText("Не удалось загрузить ответы.")).toBeVisible();
-  await expect(page.getByText(older.text)).toHaveCount(0);
-  await page.getByRole("button", { name: "Повторить загрузку" }).press("Enter");
-  await expect(page.locator(".comments li#comment-" + older.id)).toContainText(older.text);
-  expect(reads).toBe(2);
-  expect(writes).toBe(1);
-});
+}
 
 test("локальная вставка использует точное время сервера, сохраняет строки и исключает дубли", async ({ page }) => {
   const later = { ...root, id: other.userId, createdAt: "2026-12-26T19:20:00.000002Z", text: "Позже" };

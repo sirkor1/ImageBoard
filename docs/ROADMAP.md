@@ -23,6 +23,8 @@
 
 По [DVP-85](https://sirkor.atlassian.net/browse/DVP-85) восемь областей веб-клиента перенесены на [«Чтение»](specifications/0016-reading-interface.md). [Приёмка и известные ограничения](audits/dvp-103/README.md) отделены от задач по изменению сессий и серверных контрактов.
 
+В работе [DVP-104](https://sirkor.atlassian.net/browse/DVP-104) — [надёжность и производительность веб-клиента](superpowers/plans/2026-12-27-dvp-104.md). На [экране аккаунта](specifications/0006-identity-session.md) добавлена повторная проверка пользователя между вкладками и перед выходом.
+
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).

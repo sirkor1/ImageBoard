@@ -4,45 +4,22 @@ import { ActionLink, Button, Field, Message } from "../../components/ui/controls
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { accountChanges } from "../account-changes";
-import { isUuid } from "../api-values";
+import { hasContent } from "../api-values";
 import { AuthorLink } from "../author-link";
+import { useRefreshOnReturn } from "../posts/use-post-read";
+import { parseSession, readSession, sessionUrl, useSession } from "../use-session";
 
-type Session = { userId: string; username: string };
 type Author = { userId: string; displayName: string };
 
-const sessionUrl = "/api/identity/session";
-
 export function SessionPanel() {
-  const [session, setSession] = useState<Session | null>();
+  const { session, lastUserId, signal, refresh, update } = useSession();
+  useRefreshOnReturn(refresh);
   const [author, setAuthor] = useState<Author>();
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<{ message: string; signal: AbortSignal }>();
+  const error = failure?.signal === signal ? failure?.message : undefined;
 
-  useEffect(() => {
-    const request = new AbortController();
-
-    async function readSession() {
-      try {
-        const response = await fetch(sessionUrl, { cache: "no-store", signal: request.signal });
-        if (response.status === 401) {
-          setSession(null);
-        } else if (response.ok) {
-          setSession(await response.json() as Session);
-        } else {
-          setLoadFailed(true);
-        }
-      } catch {
-        if (!request.signal.aborted) setLoadFailed(true);
-      }
-    }
-
-    void readSession();
-    return () => request.abort();
-  }, [loadAttempt]);
-
-  const userId = session?.userId;
+  const userId = typeof session === "string" ? undefined : session?.userId;
   useEffect(() => {
     if (!userId) return;
     const request = new AbortController();
@@ -55,7 +32,10 @@ export function SessionPanel() {
           credentials: "omit",
           signal: request.signal,
         });
-        if (response.ok) setAuthor(await response.json() as Author);
+        const profile = response.ok ? await response.json() : null;
+        if (!request.signal.aborted && profile?.userId === userId && hasContent(profile.displayName)) {
+          setAuthor({ userId: profile.userId, displayName: profile.displayName });
+        }
       } catch {
         // Если профиль временно недоступен, ссылка использует имя пользователя.
       }
@@ -67,10 +47,10 @@ export function SessionPanel() {
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
+    if (session !== null || !signal || signal.aborted || pending) return;
+    const fields = new FormData(event.currentTarget);
     setPending(true);
-    setError(undefined);
+    setFailure(undefined);
 
     try {
       const response = await fetch(sessionUrl, {
@@ -81,64 +61,49 @@ export function SessionPanel() {
       if (response.ok) {
         // Cookie уже могла измениться, даже если чтение тела ответа прервётся.
         accountChanges?.postMessage("session");
-        const signedIn = await response.json().catch(() => null);
-        if (isUuid(signedIn?.userId) && typeof signedIn.username === "string" && signedIn.username) {
-          setSession(signedIn);
-        } else {
-          setSession(undefined);
-          setLoadAttempt(value => value + 1);
-        }
+        const signedIn = parseSession(await response.json().catch(() => null));
+        if (signedIn && !signal.aborted) update(signedIn, signal);
+        else void refresh();
       } else if (response.status === 401) {
-        setError("Неверное имя пользователя или пароль.");
+        setFailure({ signal, message: "Неверное имя пользователя или пароль." });
       } else if (response.status === 429) {
-        setError("Слишком много попыток входа. Попробуйте чуть позже.");
+        setFailure({ signal, message: "Слишком много попыток входа. Попробуйте чуть позже." });
       } else {
-        setError("Вход временно недоступен. Попробуйте ещё раз.");
+        setFailure({ signal, message: "Вход временно недоступен. Попробуйте ещё раз." });
       }
     } catch {
-      setError("Вход временно недоступен. Попробуйте ещё раз.");
+      setFailure({ signal, message: "Вход временно недоступен. Попробуйте ещё раз." });
     } finally {
       setPending(false);
     }
   }
 
   async function signOut() {
+    if (!userId || !signal || signal.aborted || pending) return;
     setPending(true);
-    setError(undefined);
+    setFailure(undefined);
 
     try {
+      // Cookie общая для вкладок. Уведомление о смене пользователя могло не дойти.
+      const current = await readSession(signal);
+      if (signal.aborted) return;
+      if (!current || current === "failed" || current.userId !== userId) return update(current, signal);
       const response = await fetch(sessionUrl, { method: "DELETE" });
       if (response.status === 204 || response.status === 401) {
-        setSession(null);
         accountChanges?.postMessage("session");
+        if (signal.aborted) void refresh();
+        else update(null, signal);
       } else {
-        setError("Не удалось выйти. Попробуйте ещё раз.");
+        setFailure({ signal, message: "Не удалось выйти. Попробуйте ещё раз." });
       }
     } catch {
-      setError("Не удалось выйти. Попробуйте ещё раз.");
+      setFailure({ signal, message: "Не удалось выйти. Попробуйте ещё раз." });
     } finally {
       setPending(false);
     }
   }
 
-  if (session === undefined) {
-    return (
-      <section className="card" aria-labelledby="login-title">
-        <h1 id="login-title">Вход</h1>
-        {loadFailed ? (
-          <>
-            <Message kind="error">Не удалось проверить сессию.</Message>
-            <Button onClick={() => {
-              setLoadFailed(false);
-              setLoadAttempt((attempt) => attempt + 1);
-            }}>Попробовать ещё раз</Button>
-          </>
-        ) : <Message>Проверяем сессию…</Message>}
-      </section>
-    );
-  }
-
-  if (session) {
+  if (session && typeof session !== "string") {
     return (
       <section className="card" aria-labelledby="session-title">
         <h1 id="session-title">Вы вошли</h1>
@@ -155,14 +120,25 @@ export function SessionPanel() {
   return (
     <section className="card" aria-labelledby="login-title">
       <h1 id="login-title">Вход</h1>
-      <form method="post" onSubmit={signIn} aria-busy={pending}>
-        <Field id="username" label="Имя пользователя" name="username" autoComplete="username"
-          autoCapitalize="none" spellCheck={false} required />
-        <Field id="password" label="Пароль" name="password" type="password" autoComplete="current-password" required />
-        {error && <Message kind="error">{error}</Message>}
-        <Button type="submit" pending={pending}>{pending ? "Входим…" : "Войти"}</Button>
-      </form>
-      <p>Нет учётной записи? <Link href="/register">Зарегистрироваться</Link></p>
+      {session === "loading" && <Message>Проверяем сессию…</Message>}
+      {session === "failed" && (
+        <>
+          <Message kind="error">Не удалось проверить сессию.</Message>
+          <Button onClick={refresh}>Попробовать ещё раз</Button>
+        </>
+      )}
+      {lastUserId === null && (
+        <div hidden={session !== null}>
+          <form method="post" onSubmit={signIn} aria-busy={pending}>
+            <Field id="username" label="Имя пользователя" name="username" autoComplete="username"
+              autoCapitalize="none" spellCheck={false} required />
+            <Field id="password" label="Пароль" name="password" type="password" autoComplete="current-password" required />
+            {error && <Message kind="error">{error}</Message>}
+            <Button type="submit" pending={pending}>{pending ? "Входим…" : "Войти"}</Button>
+          </form>
+          <p>Нет учётной записи? <Link href="/register">Зарегистрироваться</Link></p>
+        </div>
+      )}
     </section>
   );
 }

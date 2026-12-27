@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionLink, Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { authorLabel } from "../../author-link";
@@ -54,15 +55,15 @@ export function ProfilePanel({ userId }: { userId: string }) {
     return (
       <section className="card" aria-labelledby="profile-title">
         <h1 id="profile-title">Профиль пользователя</h1>
-        {state.status === "loading" && <p role="status">Загружаем профиль…</p>}
-        {state.status === "missing" && <p>Пользователь не найден.</p>}
+        {state.status === "loading" && <Message>Загружаем профиль…</Message>}
+        {state.status === "missing" && <Message kind="empty">Пользователь не найден.</Message>}
         {state.status === "failed" && (
           <>
-            <p role="alert" className="error">Не удалось загрузить профиль.</p>
-            <button type="button" onClick={() => {
+            <Message kind="error">Не удалось загрузить профиль.</Message>
+            <Button variant="secondary" onClick={() => {
               setState({ status: "loading" });
               setLoadAttempt((attempt) => attempt + 1);
-            }}>Попробовать ещё раз</button>
+            }}>Попробовать ещё раз</Button>
           </>
         )}
       </section>
@@ -72,10 +73,10 @@ export function ProfilePanel({ userId }: { userId: string }) {
   const { profile } = state;
   return (
     <section className="card profile" aria-labelledby="profile-title">
-      <h1 id="profile-title">{authorLabel(profile.displayName)}</h1>
+      <h1 dir="auto" id="profile-title">{authorLabel(profile.displayName)}</h1>
       <p className="hint">@{profile.username}</p>
-      {profile.bio && <p className="profile-bio">{profile.bio}</p>}
-      {viewerId === profile.userId && <p><Link href="/posts/new">Написать пост</Link></p>}
+      {profile.bio && <p className="reading-text" dir="auto">{profile.bio}</p>}
+      {viewerId === profile.userId && <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>}
       <AuthorPosts key={profile.userId} authorId={profile.userId} />
       {viewerId === profile.userId && (
         <ProfileEditor profile={profile} profileUrl={profileUrl} onSaved={(saved) => {
@@ -137,28 +138,23 @@ function ProfileEditor({ profile, profileUrl, onSaved }: {
 
   return (
     <form className="profile-editor" method="post" onSubmit={saveProfile} aria-label="Редактирование профиля" aria-busy={pending}>
-      <div className="field">
-        <label htmlFor="displayName">Отображаемое имя</label>
-        <input id="displayName" name="displayName" maxLength={64} value={displayName}
-          disabled={pending} onChange={(event) => {
-            setNotice(undefined);
-            setDisplayName(event.target.value);
-          }} />
-      </div>
-      <div className="field">
-        <label htmlFor="bio">О себе</label>
-        <textarea id="bio" name="bio" rows={4} maxLength={500} value={bio}
-          disabled={pending} onChange={(event) => {
-            setNotice(undefined);
-            setBio(event.target.value);
-          }} />
-      </div>
-      {notice === "saved" && <p className="hint" role="status">Профиль сохранён.</p>}
-      {notice === "session" && <p className="error" role="alert">Сессия истекла. <Link href="/login">Войти</Link></p>}
-      {notice === "forbidden" && <p className="error" role="alert">Редактировать профиль может только владелец.</p>}
-      {notice === "invalid" && <p className="error" role="alert">Проверьте отображаемое имя и описание.</p>}
-      {notice === "failed" && <p className="error" role="alert">Не удалось сохранить профиль. Попробуйте ещё раз.</p>}
-      <button type="submit" disabled={pending}>{pending ? "Сохраняем…" : "Сохранить профиль"}</button>
+      <h2>Редактирование профиля</h2>
+      <Field label="Отображаемое имя" id="displayName" name="displayName" maxLength={64}
+        hint="До 64 символов." value={displayName} disabled={pending} onChange={(event) => {
+          setNotice(undefined);
+          setDisplayName(event.target.value);
+        }} />
+      <Field as="textarea" label="О себе" id="bio" name="bio" rows={4} maxLength={500}
+        hint="До 500 символов." value={bio} disabled={pending} onChange={(event) => {
+          setNotice(undefined);
+          setBio(event.target.value);
+        }} />
+      {notice === "saved" && <Message>Профиль сохранён.</Message>}
+      {notice === "session" && <Message kind="error">Сессия истекла. <Link href="/login">Войти</Link></Message>}
+      {notice === "forbidden" && <Message kind="error">Редактировать профиль может только владелец.</Message>}
+      {notice === "invalid" && <Message kind="error">Проверьте отображаемое имя и описание.</Message>}
+      {notice === "failed" && <Message kind="error">Не удалось сохранить профиль. Попробуйте ещё раз.</Message>}
+      <Button type="submit" pending={pending}>{pending ? "Сохраняем…" : "Сохранить профиль"}</Button>
     </form>
   );
 }

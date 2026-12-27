@@ -137,20 +137,17 @@
 .membership .leave { background: var(--surface); border-color: var(--line); color: var(--action); }
 .membership .leave:hover { background: var(--soft); }
 
-.profile h1 { margin-bottom: 0.35rem; }
-.profile { overflow-wrap: anywhere; }
-.profile-bio { white-space: pre-wrap; }
-.author-posts { border-top: 1px solid var(--line); margin-top: 1.25rem; }
-.author-posts h2 { font-size: 1.125rem; }
-.author-posts ol { list-style: none; padding: 0; margin-bottom: 0; }
-.author-posts li + li { margin-top: 1rem; }
-.author-posts a { color: var(--action); line-height: 1.5; }
-.author-posts li > a { font-weight: 600; }
-.author-posts .hint { margin-top: 0.25rem; }
-.author-posts .error { margin-top: 1rem; }
-.author-posts button { margin-top: 1rem; }
+.profile { width: min(100%, var(--measure)); }
+.profile h1 { margin-bottom: calc(2 * var(--step)); }
+.reading-text {
+  font: var(--text-reading)/var(--leading-reading) var(--font-reading);
+  white-space: pre-wrap;
+}
+.author-posts { margin-top: calc(8 * var(--step)); }
+.author-posts .entries .feed-preview { margin-top: 0; }
 .profile-editor {
   border-top: 1px solid var(--line);
-  padding-top: 1.25rem;
-  margin-top: 1.25rem;
+  padding-top: calc(6 * var(--step));
+  margin-top: calc(6 * var(--step));
 }
+.profile-editor h2 { margin: 0; }

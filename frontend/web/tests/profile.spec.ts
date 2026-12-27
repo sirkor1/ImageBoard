@@ -125,7 +125,7 @@ for (const viewer of ["автор", "другой пользователь", "г
     await page.goto(profilePath);
     const list = page.getByRole("region", { name: "Посты автора" });
     const postLinks = list.locator('a[href^="/posts/"]');
-    await expect(postLinks).toHaveText([newer.preview, older.preview]);
+    await expect(postLinks).toHaveText([newer.preview, older.preview].map(text => text + "Открыть пост"));
     await expect(postLinks.first()).toHaveAttribute("href", `/posts/${newer.id}`);
     await expect(list.getByRole("link", { name: community.name })).toHaveAttribute("href", `/communities/${community.id}`);
     await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(viewer === "автор" ? 1 : 0);
@@ -137,7 +137,7 @@ for (const viewer of ["автор", "другой пользователь", "г
     await expect(postLinks).toHaveCount(2);
     hidden = true;
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await expect(postLinks).toHaveText([newer.preview]);
+    await expect(postLinks).toHaveText([newer.preview].map(text => text + "Открыть пост"));
     await expect(list.getByText(community.name)).toHaveCount(0);
   });
 }
@@ -160,9 +160,9 @@ test("продолжение списка сохраняет точное вре
   const links = page.locator('ol a[href^="/posts/"]');
   await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
   await expect(page.getByText("Не удалось загрузить предыдущие посты.")).toBeVisible();
-  await expect(links).toHaveText([newer.preview]);
+  await expect(links).toHaveText([newer.preview].map(text => text + "Открыть пост"));
   await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
-  await expect(links).toHaveText([newer.preview, older.preview]);
+  await expect(links).toHaveText([newer.preview, older.preview].map(text => text + "Открыть пост"));
   await expect(links.last()).toBeFocused();
   await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
   expect(attempts).toBe(2);
@@ -198,10 +198,10 @@ test("возврат в профиль проверяет видимость д�
   await page.goto(profilePath);
   const posts = page.locator('ol a[href^="/posts/"]');
   await page.getByRole("button", { name: "Показать ещё" }).click();
-  await expect(posts).toHaveText([newer.preview, older.preview, last.preview]);
+  await expect(posts).toHaveText([newer.preview, older.preview, last.preview].map(text => text + "Открыть пост"));
   hidden = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(posts).toHaveText([newer.preview, last.preview]);
+  await expect(posts).toHaveText([newer.preview, last.preview].map(text => text + "Открыть пост"));
   await expect(page.getByRole("button", { name: "Показать ещё" })).toHaveCount(0);
 });
 

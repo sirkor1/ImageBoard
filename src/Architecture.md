@@ -89,8 +89,8 @@ Modules/Posts/
 Для [создания поста](../docs/specifications/0013-text-posts.md) контроллер получает автора из сессии, а текст и место публикации — из тела запроса. Ниже показан целевой фрагмент после проверки сессии. Имена входной модели и сигнатура иллюстрируют разделение слоёв.
 
 ```csharp
-var input = new CreatePostInput(authorId, request.CommunityId, request.Text);
-var result = await posts.CreateAsync(input, cancellationToken);
+var input = new CreatePostInput(request.Text, request.CommunityId);
+var result = await posts.CreateAsync(authorId, expectedUserId, input, cancellationToken);
 ```
 
 Здесь `posts` — зависимость контроллера, полученная через конструктор. Для простого вызова достаточно аргументов, как при проверке права публикации внутри Posts.
@@ -164,7 +164,7 @@ using var operation = observer.Start(PostOperation.Create.TelemetryName());
 
 Эти тесты не доказывают изоляцию сырого SQL и направление зависимостей внутри сборки. Проверяй SQL отдельно на PostgreSQL, а ссылки на HTTP DTO, сущности и константы хранения — также по исходному коду. Учитывай, что компилятор подставляет значения `const` в место использования.
 
-Применяй правила к новому и изменяемому коду. Если соседний сценарий нарушает правило, укажи место и последствия в отчёте. Не копируй нарушение и не расширяй задачу до массового рефакторинга. Запланированные проверки и исправления перечислены в [DVP-124](https://sirkor.atlassian.net/browse/DVP-124).
+Применяй правила к новому и изменяемому коду. Если соседний сценарий нарушает правило, укажи место и последствия в отчёте. Не копируй нарушение и не расширяй задачу до массового рефакторинга. В [DVP-124](https://sirkor.atlassian.net/browse/DVP-124) добавлены [проверки исходников](../tests/Architecture/SourceBoundaryTests.cs), [границ SQL](../tests/Integration/ModuleSqlTests.cs) и [соответствия EF каталогу PostgreSQL](../tests/Integration/ModuleSchemaTests.cs). Осталось сравнить объём чтения обсуждений после DVP-19. См. [результаты замеров](../docs/audits/dvp-124/README.md).
 
 ### Чек-лист
 

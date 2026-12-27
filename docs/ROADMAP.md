@@ -23,6 +23,8 @@
 
 По [DVP-85](https://sirkor.atlassian.net/browse/DVP-85) восемь областей веб-клиента перенесены на [«Чтение»](specifications/0016-reading-interface.md). [Приёмка и известные ограничения](audits/dvp-103/README.md) отделены от задач по изменению сессий и серверных контрактов.
 
+В [DVP-124](https://sirkor.atlassian.net/browse/DVP-124) добавлены [правила .NET](../src/Architecture.md), проверки SQL и пяти моделей EF, разделены модели HTTP и сервисов. [План](superpowers/plans/2026-12-27-dvp-124.md) и [замеры](audits/dvp-124/README.md) фиксируют стоимость чтения. Для завершения [DVP-133](https://sirkor.atlassian.net/browse/DVP-133) нужно повторить проверку обсуждений после DVP-19.
+
 В [DVP-104](https://sirkor.atlassian.net/browse/DVP-104) веб-клиент проверяет владельца черновиков и восстанавливает фокус после навигации. API проверяет ожидаемого автора до создания поста и сообщества. В PR добавлена отдельная [проверка Web](specifications/0004-github-actions.md). [Измерения и решения](audits/dvp-104/README.md) · [План](superpowers/plans/2026-12-27-dvp-104.md).
 
 [Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.

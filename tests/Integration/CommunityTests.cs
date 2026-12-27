@@ -15,6 +15,42 @@ public sealed partial class CommunityTests(IdentityPostgresFixture fixture) : IC
     private const string Path = "/api/communities";
 
     [Fact]
+    public async Task ExpectedUserProtectsCommunityCreation()
+    {
+        const string header = "X-Expected-User-Id";
+        using var client = fixture.CreateClient();
+        var userId = await SignInAsync(client);
+        var payload = new { name = $"PrivateMarker {Guid.NewGuid()}", rules = "Правила" };
+        var before = await CountsAsync();
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        var other = Guid.NewGuid().ToString();
+        client.DefaultRequestHeaders.Add(header, other);
+        using var conflict = await client.PostAsJsonAsync(Path, payload);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("account_changed", (await conflict.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal("account_changed", Assert.Single(signals.Logs, log => log.Id.Id == 1006).Fields["Reason"]);
+        signals.AssertNoLeaks("PrivateMarker", other);
+        client.DefaultRequestHeaders.Remove(header);
+        client.DefaultRequestHeaders.Add(header, "invalid");
+        using var invalid = await client.PostAsJsonAsync(Path, payload);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(before, await CountsAsync());
+        Assert.Empty(Assert.Single(signals.Spans, s => s.DisplayName == "communities.create").Events);
+        client.DefaultRequestHeaders.Remove(header);
+        client.DefaultRequestHeaders.Add(header, userId.ToString());
+        using var created = await client.PostAsJsonAsync(Path, payload);
+        var id = await ReadIdAsync(created);
+        Assert.Equal($"{Path}/{id}", created.Headers.Location?.AbsolutePath);
+        await AssertOnlyOwnerAsync(id, userId);
+        using var duplicate = await client.PostAsJsonAsync(Path, payload);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("name_taken", (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal((before.Communities + 1, before.Memberships + 1), await CountsAsync());
+        signals.AssertOperations("communities.create", "rejected/account_changed", "success", "rejected/name_taken");
+    }
+
+    [Fact]
     public async Task IncomingTraceStateIsExcludedFromHttpApplicationAndDatabaseSpans()
     {
         var signals = fixture.Telemetry;

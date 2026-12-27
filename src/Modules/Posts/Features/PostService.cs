@@ -8,11 +8,13 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts.Features;
 
+public sealed record CreatePostResult(Guid? Id, PostRejection? Rejection);
+
 public sealed record PostCursor(DateTimeOffset PublishedAt, Guid Id);
 
 public interface IPostService
 {
-    Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken);
+    Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken);
     Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken);
     Task<AuthorPostsPage?> ListAuthorAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken);
 }
@@ -26,16 +28,24 @@ internal sealed class PostService(
     OperationObserver observer,
     ILogger<PostService> logger) : IPostService, IPublicPosts
 {
-    public async Task<Guid?> CreateAsync(Guid authorId, CreatePostRequest request, CancellationToken cancellationToken)
+    public async Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Create.TelemetryName());
+        if (expectedUserId.HasValue && expectedUserId != authorId)
+        {
+            var reason = PostRejection.AccountChanged.TelemetryName();
+            operation.Rejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.PostPublishingDenied(entry.reason));
+            return new(null, PostRejection.AccountChanged);
+        }
+
         if (request.CommunityId is { } communityId &&
             !await permissions.CanPublishAsync(communityId, authorId, cancellationToken))
         {
             var reason = PostRejection.PublishingDenied.TelemetryName();
             operation.Rejected(reason);
             TelemetryGuard.Write((logger, reason), static entry => entry.logger.PostPublishingDenied(entry.reason));
-            return null;
+            return new(null, PostRejection.PublishingDenied);
         }
 
         var post = new Post
@@ -51,7 +61,7 @@ internal sealed class PostService(
 
         operation.Success();
         TelemetryGuard.Write(logger, static log => log.PostPublished());
-        return post.Id;
+        return new(post.Id, null);
     }
 
     public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken) =>

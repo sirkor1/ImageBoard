@@ -4,8 +4,8 @@ namespace ImageBoard.Modules.Communities;
 
 internal enum CommunityOperation { Create, Get, GetSummary, GetSummaries, GetMembership, Join, Leave, CanPublish, ListPublishable }
 internal enum CommunityEvent { MembershipPrepared }
-internal enum CommunityRejection { NameTaken, NotFound, NotMember, OwnerCannotLeave }
-internal enum CommunityLogEvent { Created = 1001, NameTaken = 1002, Joined = 1003, Left = 1004, LeaveRejected = 1005 }
+internal enum CommunityRejection { AccountChanged, NameTaken, NotFound, NotMember, OwnerCannotLeave }
+internal enum CommunityLogEvent { Created = 1001, NameTaken = 1002, Joined = 1003, Left = 1004, LeaveRejected = 1005, AccountChanged = 1006 }
 
 internal static partial class CommunityTelemetry
 {
@@ -32,11 +32,16 @@ internal static partial class CommunityTelemetry
     internal static string TelemetryName(this CommunityRejection value) => value switch
     {
         CommunityRejection.NameTaken => "name_taken",
+        CommunityRejection.AccountChanged => "account_changed",
         CommunityRejection.NotFound => "not_found",
         CommunityRejection.NotMember => "not_member",
         CommunityRejection.OwnerCannotLeave => "owner_cannot_leave",
         _ => "unknown"
     };
+
+    [LoggerMessage(EventId = (int)CommunityLogEvent.AccountChanged, EventName = "CommunityAccountChanged",
+        Level = LogLevel.Information, Message = "Создание сообщества отклонено. Причина {Reason}")]
+    internal static partial void CommunityAccountChanged(this ILogger logger, string reason);
 
     [LoggerMessage(EventId = (int)CommunityLogEvent.Created, EventName = "CommunityCreated",
         Level = LogLevel.Information, Message = "Создано сообщество {CommunityId}")]

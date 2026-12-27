@@ -19,7 +19,7 @@
 | `users.profile.display_names` | — | — |
 | `users.profile.get` | `not_found` | — |
 | `users.profile.update` | `not_found` | 2001 ProfileUpdated |
-| `communities.create` | `name_taken` | 1001 CommunityCreated, 1002 CommunityNameTaken |
+| `communities.create` | `name_taken`, `account_changed` | 1001 CommunityCreated, 1002 CommunityNameTaken, 1006 CommunityAccountChanged |
 | `communities.get` | `not_found` | — |
 | `communities.membership.get` | `not_found` | — |
 | `communities.join` | `not_found` | 1003 CommunityJoined |
@@ -28,7 +28,7 @@
 | `communities.publishable` | — | — |
 | `communities.summary` | `not_found` | — |
 | `communities.summaries` | — | — |
-| `posts.create` | `publishing_denied` | 5001 PostPublished, 5002 PostPublishingDenied |
+| `posts.create` | `publishing_denied`, `account_changed` | 5001 PostPublished, 5002 PostPublishingDenied |
 | `posts.get` | `not_found` | — |
 | `posts.author` | `not_found` | — |
 | `posts.latest` | — | — |

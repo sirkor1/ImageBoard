@@ -29,6 +29,7 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
     public async Task<ActionResult<CreatePostResponse>> CreateAsync(
         [FromBody] CreatePostRequest request, CancellationToken cancellationToken)
@@ -38,10 +39,29 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
             return Unauthorized();
         }
 
-        var id = await posts.CreateAsync(authorId, request, cancellationToken);
-        return id is { } postId
-            ? CreatedAtRoute("GetPost", new { id = postId }, new CreatePostResponse(postId))
-            : Problem(statusCode: StatusCodes.Status403Forbidden, title: "Публикация в этом сообществе недоступна.");
+        const string header = "X-Expected-User-Id";
+        Guid? expectedUserId = null;
+        if (Request.Headers.TryGetValue(header, out var value))
+        {
+            if (!Guid.TryParseExact(value.ToString(), "D", out var expected) || expected == Guid.Empty)
+            {
+                ModelState.AddModelError(header, "Укажите один ненулевой UUID пользователя.");
+                return ValidationProblem(ModelState);
+            }
+            expectedUserId = expected;
+        }
+
+        var result = await posts.CreateAsync(authorId, expectedUserId, request, cancellationToken);
+        if (result.Id is { } id)
+        {
+            return CreatedAtRoute("GetPost", new { id }, new CreatePostResponse(id));
+        }
+        if (result.Rejection == PostRejection.PublishingDenied)
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "Публикация в этом сообществе недоступна.");
+        }
+        return Problem(statusCode: StatusCodes.Status409Conflict, title: "Аккаунт изменился. Пост не опубликован.",
+            extensions: new Dictionary<string, object?> { ["code"] = "account_changed" });
     }
 
     [HttpGet("author/{authorId:guid}", Name = "ListAuthorPosts")]

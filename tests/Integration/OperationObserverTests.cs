@@ -233,6 +233,8 @@ public sealed class OperationObserverTests
             ["CommentRejection.ParentNotFound"] = "parent_not_found",
             ["FeedRejection.InvalidCursor"] = "invalid_cursor",
             ["FeedRejection.InvalidLimit"] = "invalid_limit",
+            ["PostRejection.AccountChanged"] = "account_changed",
+            ["CommunityRejection.AccountChanged"] = "account_changed",
             ["PostRejection.PublishingDenied"] = "publishing_denied",
             ["PostRejection.NotFound"] = "not_found",
             ["CommunityOperation.GetMembership"] = "communities.membership.get",

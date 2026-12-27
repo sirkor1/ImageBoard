@@ -7,6 +7,8 @@ using Npgsql;
 
 namespace ImageBoard.Modules.Communities.Features;
 
+internal sealed record CreateCommunityResult(Guid? Id, CommunityRejection? Rejection);
+
 public sealed class CommunityService : IPublicCommunities
 {
     private readonly CommunitiesDbContext database;
@@ -20,9 +22,17 @@ public sealed class CommunityService : IPublicCommunities
         this.logger = logger;
     }
 
-    internal async Task<Guid?> CreateAsync(Guid creatorId, string name, string rules, CancellationToken cancellationToken)
+    internal async Task<CreateCommunityResult> CreateAsync(Guid creatorId, Guid? expectedUserId, string name, string rules, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommunityOperation.Create.TelemetryName());
+        if (expectedUserId.HasValue && expectedUserId != creatorId)
+        {
+            var reason = CommunityRejection.AccountChanged.TelemetryName();
+            operation.Rejected(reason);
+            TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommunityAccountChanged(entry.reason));
+            return new(null, CommunityRejection.AccountChanged);
+        }
+
         var id = Guid.NewGuid();
         var trimmedName = name.Trim();
         database.Communities.Add(new Community
@@ -48,12 +58,12 @@ public sealed class CommunityService : IPublicCommunities
             var reason = CommunityRejection.NameTaken.TelemetryName();
             operation.Rejected(reason);
             TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommunityNameTaken(entry.reason));
-            return null;
+            return new(null, CommunityRejection.NameTaken);
         }
 
         operation.Success();
         TelemetryGuard.Write((logger, id), static entry => entry.logger.CommunityCreated(entry.id));
-        return id;
+        return new(id, null);
     }
 
     public async Task<IReadOnlyDictionary<Guid, CommunitySummary>> GetSummariesAsync(

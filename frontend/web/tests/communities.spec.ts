@@ -6,6 +6,7 @@ const path = `/communities/${id}`;
 const fields = { name: "Книжный клуб", rules: "Обсуждайте книги.\nПредупреждайте о спойлерах." };
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { userId: id, username: "reader" } }));
   await page.route(`${api}/${id}/membership`, (route) => route.fulfill({ status: 401 }));
 });
 
@@ -24,6 +25,7 @@ test("после входа двойное нажатие создаёт одн�
   await page.route(api, async (route) => {
     submissions++;
     expect(route.request().method()).toBe("POST");
+    expect(await route.request().headerValue("X-Expected-User-Id")).toBe(user.userId);
     expect(route.request().postDataJSON()).toEqual(fields);
     await response.promise;
     await route.fulfill({ status: 201, json: { id } });
@@ -47,7 +49,7 @@ test("после входа двойное нажатие создаёт одн�
 
 for (const [status, message] of [
   [400, "Проверьте название и правила"],
-  [401, "войдите в аккаунт"],
+  [401, "При отправке сессия была недействительна"],
   [409, "Это название уже занято"],
   [500, "Не удалось создать сообщество"],
 ] as const) {
@@ -55,7 +57,7 @@ for (const [status, message] of [
     let submissions = 0;
     await page.route(api, (route) => {
       submissions++;
-      return route.fulfill({ status });
+      return route.fulfill(status === 409 ? { status, json: { code: "name_taken" } } : { status });
     });
     await page.goto("/communities/new");
     await fillForm(page);
@@ -67,7 +69,6 @@ for (const [status, message] of [
       await expect(page.getByLabel("Название")).toHaveAccessibleDescription(/Это название уже занято/);
       await expect(page.getByLabel("Название")).toHaveAttribute("aria-invalid", "true");
     }
-    if (status === 401) await expect(alert.getByRole("link")).toHaveAttribute("href", "/login");
     await expect(page.getByLabel("Название")).toHaveValue(fields.name);
     await expect(page.getByLabel("Правила сообщества")).toHaveValue(fields.rules);
     await expect(submit).toBeEnabled();
@@ -164,4 +165,198 @@ test("для отсутствующего сообщества показано 
   await page.route(`${api}/${id}`, (route) => route.fulfill({ status: 404 }));
   await page.goto(path);
   await expect(page.getByRole("heading", { name: "Сообщество не найдено" })).toBeVisible();
+});
+
+test("DVP-114 поздний ответ покинутой формы не переводит со страницы аккаунта", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { userId: id, username: "reader" } }));
+  await page.route("**/api/users/*/profile", route => route.fulfill({ status: 404 }));
+  let memberships = 0;
+  await page.route(api + "/*/membership", route => { memberships++; return route.fulfill({ status: 401 }); });
+  await page.route(api, async route => {
+    started.resolve();
+    await wait.promise;
+    await route.fulfill({ status: 201, json: { id } });
+    finished.resolve();
+  });
+  await page.goto("/communities/new");
+  await fillForm(page);
+  await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+  await started.promise;
+  await page.getByRole("link", { name: "Мой аккаунт" }).press("Enter");
+  const exit = page.getByRole("button", { name: "Выйти" });
+  await exit.focus();
+  wait.resolve();
+  await finished.promise;
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL("/login");
+  await expect(exit).toBeFocused();
+  expect(memberships).toBe(0);
+});
+
+test("DVP-110 ожидание сессии, смена владельца и пропущенный сигнал", async ({ page }) => {
+  let viewer = id;
+  const sent: (string | null)[] = [];
+  let hold = Promise.withResolvers<void>();
+  hold.resolve();
+  await page.route("**/api/identity/session", async route => {
+    await hold.promise;
+    await route.fulfill(viewer ? { json: { userId: viewer, username: "owner" } } : { status: 401 });
+  });
+  await page.route(api, async route => {
+    sent.push(await route.request().headerValue("X-Expected-User-Id"));
+    await route.fulfill({ status: 409, json: { code: "account_changed" } });
+  });
+  await page.goto("/communities/new");
+  await fillForm(page);
+  hold = Promise.withResolvers<void>();
+  const check = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await check();
+  await expect(page.getByLabel("Название")).toHaveCount(0);
+  hold.resolve();
+  await expect(page.getByLabel("Правила сообщества")).toHaveValue(fields.rules);
+  viewer = "762a74be-68ab-4ce8-9423-c82bc6c23edd";
+  await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+  await expect(page.getByLabel("Название")).toHaveValue("");
+  await expect(page.getByLabel("Правила сообщества")).toHaveValue("");
+  await fillForm(page);
+  viewer = "";
+  await check();
+  await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toHaveAttribute("href", "/login");
+  await expect(page.getByLabel("Название")).toHaveCount(0);
+  viewer = id;
+  await check();
+  await expect(page.getByLabel("Название")).toHaveValue("");
+  expect(sent).toEqual([id]);
+});
+
+test("DVP-114 прежний 201 не прерывает работу в заново открытой форме", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route(api, async route => {
+    count++;
+    started.resolve();
+    await wait.promise;
+    await route.fulfill({ status: 201, json: { id } });
+    finished.resolve();
+  });
+  await page.goto("/communities/new");
+  await fillForm(page);
+  await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+  await started.promise;
+  await page.getByRole("link", { name: "Мой аккаунт" }).press("Enter");
+  await expect(page).toHaveURL("/login");
+  await page.goBack();
+  const field = page.getByLabel("Название");
+  await field.fill("Другая группа");
+  wait.resolve();
+  await finished.promise;
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL("/communities/new");
+  await expect(field).toHaveValue("Другая группа");
+  await expect(field).toBeFocused();
+  expect(count).toBe(1);
+});
+
+test("DVP-110 выход в соседней вкладке удаляет черновик даже при возврате автора", async ({ page, context }) => {
+  let guest = false;
+  await page.route("**/api/identity/session", route =>
+    route.fulfill(guest ? { status: 401 } : { json: { userId: id, username: "reader" } }));
+  const other = await context.newPage();
+  await other.goto("/register");
+  const notify = () => other.evaluate(() => {
+    const channel = new BroadcastChannel("imageboard.account");
+    channel.postMessage("session");
+    channel.close();
+  });
+  await page.goto("/communities/new");
+  await fillForm(page);
+  guest = true;
+  await notify();
+  await expect(page.getByLabel("Название")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+  guest = false;
+  await notify();
+  await expect(page.getByLabel("Название")).toHaveValue("");
+  await expect(page.getByLabel("Правила сообщества")).toHaveValue("");
+});
+
+test("DVP-114 задержанное тело ответа не прерывает чтение ленты", async ({ page }) => {
+  await page.route(api, route => route.fulfill({ status: 201, json: { id } }));
+  await page.route("**/api/feed/fresh", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.goto("/communities/new");
+  await fillForm(page);
+  // Задерживаем чтение JSON уже после получения статуса.
+  const gate = await page.evaluateHandle(() => {
+    const wait = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    const read = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const body = await read.call(this);
+      if (this.status === 201) {
+        started.resolve();
+        await wait.promise;
+        finished.resolve();
+      }
+      return body;
+    };
+    return { wait, started, finished };
+  });
+  await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+  await gate.evaluate(g => g.started.promise);
+  const fresh = page.getByRole("link", { name: "Свежее" });
+  await fresh.press("Enter");
+  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await fresh.focus();
+  await gate.evaluate(g => { g.wait.resolve(); return g.finished.promise; });
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveURL("/feed/fresh");
+  await expect(fresh).toBeFocused();
+});
+
+for (const status of [401, 409]) {
+  test(`DVP-110 после ${status} без тела нельзя показать черновик новому пользователю`, async ({ page }) => {
+    let sent = 0;
+    await page.route("**/api/identity/session", route =>
+      route.fulfill(sent ? { status: 401 } : { json: { userId: id, username: "reader" } }));
+    await page.route(api, route => {
+      sent++;
+      return route.fulfill({ status, body: "{" });
+    });
+    await page.goto("/communities/new");
+    await fillForm(page);
+    await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+    await expect(page.getByLabel("Название")).toHaveCount(0);
+    await expect(page.getByLabel("Правила сообщества")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+    expect(sent).toBe(1);
+  });
+}
+
+test("DVP-114 после перепроверки того же автора успешный 201 открывает сообщество", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  let sent = 0;
+  await page.route(api, async route => {
+    sent++;
+    await wait.promise;
+    await route.fulfill({ status: 201, json: { id } });
+  });
+  await page.route(api + "/" + id, route => route.fulfill({ json: { id, ...fields } }));
+  await page.goto("/communities/new");
+  await fillForm(page);
+  const post = page.waitForRequest(api);
+  await page.getByRole("button", { name: "Создать сообщество" }).click();
+  await post;
+  const session = page.waitForResponse("**/api/identity/session");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await session;
+  await expect(page.getByLabel("Название")).toHaveValue(fields.name);
+  wait.resolve();
+  await expect(page).toHaveURL(path);
+  expect(sent).toBe(1);
 });

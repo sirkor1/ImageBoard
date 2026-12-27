@@ -23,7 +23,7 @@ export function CommunityPanel({ id }: { id: string }) {
           setResult("missing");
         } else if (response.status === 200) {
           const body: unknown = await response.json();
-          setResult(isCommunity(body, id) ? body : "failed");
+          if (!request.signal.aborted) setResult(isCommunity(body, id) ? body : "failed");
         } else {
           setResult("failed");
         }
@@ -36,7 +36,6 @@ export function CommunityPanel({ id }: { id: string }) {
     return () => request.abort();
   }, [id, result]);
 
-  if (result === "loading") return <Message>Загружаем сообщество…</Message>;
   if (result === "missing") return <h1>Сообщество не найдено</h1>;
   if (result === "failed") {
     return (
@@ -49,10 +48,14 @@ export function CommunityPanel({ id }: { id: string }) {
 
   return (
     <>
-      <h1 dir="auto">{result.name}</h1>
-      <h2>Правила сообщества</h2>
-      <p className="reading-text" dir="auto">{result.rules}</p>
-      <MembershipPanel id={result.id} />
+      {result === "loading" ? <Message>Загружаем сообщество…</Message> : (
+        <>
+          <h1 dir="auto">{result.name}</h1>
+          <h2>Правила сообщества</h2>
+          <p className="reading-text" dir="auto">{result.rules}</p>
+        </>
+      )}
+      <MembershipPanel id={id} confirmed={result !== "loading"} />
     </>
   );
 }

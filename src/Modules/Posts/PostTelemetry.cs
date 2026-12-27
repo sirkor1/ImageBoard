@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace ImageBoard.Modules.Posts;
 
 internal enum PostOperation { Create, Get, ListAuthor, Latest }
-internal enum PostRejection { PublishingDenied, NotFound }
+public enum PostRejection { AccountChanged, PublishingDenied, NotFound }
 internal enum PostLogEvent { Published = 5001, PublishingDenied = 5002 }
 
 internal static partial class PostTelemetry
@@ -20,6 +20,7 @@ internal static partial class PostTelemetry
     internal static string TelemetryName(this PostRejection value) => value switch
     {
         PostRejection.PublishingDenied => "publishing_denied",
+        PostRejection.AccountChanged => "account_changed",
         PostRejection.NotFound => "not_found",
         _ => "unknown"
     };

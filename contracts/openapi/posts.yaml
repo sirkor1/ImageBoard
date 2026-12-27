@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 3.0.0
+  version: 3.1.0
 paths:
   /api/posts:
     post:
@@ -10,6 +10,14 @@ paths:
       description: Автор и видимость задаются сервером. Дополнительные поля запроса игнорируются. Каждый успешный запрос создаёт отдельную публикацию.
       security:
         - sessionCookie: []
+      parameters:
+        - name: X-Expected-User-Id
+          in: header
+          required: false
+          description: Один ненулевой UUID владельца черновика. Неверный формат даёт 400. Автор определяется сессией.
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -66,6 +74,19 @@ paths:
             application/problem+json:
               schema:
                 $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '409':
+          description: Аккаунт изменился
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: './identity.yaml#/components/schemas/ProblemDetails'
+                  - type: object
+                    required: [code]
+                    properties:
+                      code:
+                        type: string
+                        enum: [account_changed]
         '415':
           description: Неподдерживаемый тип содержимого
         '500':

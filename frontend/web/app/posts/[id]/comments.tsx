@@ -103,10 +103,12 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
       aria-describedby={Array.isArray(result) ? "comments-count" : undefined}
       onInput={accountChanged ? () => setAccountChanged(false) : undefined}
       onClick={event => {
-        // Повторный переход по той же ссылке не вызывает hashchange.
+        // App Router сохраняет маршрут в записи, созданной через публичный History API.
         const link = event.target instanceof Element ? event.target.closest("a") : null;
-        if (link?.hash.startsWith("#comment-") && link.hash === window.location.hash &&
+        if (link?.hash.startsWith("#comment-") && event.button === 0 && !event.defaultPrevented &&
           !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          if (link.hash !== window.location.hash) window.history.pushState(null, "", link.hash);
           setFocusId(link.hash.slice("#comment-".length));
         }
       }}>

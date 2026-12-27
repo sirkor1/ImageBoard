@@ -5,10 +5,125 @@ const profilePath = `/users/${userId}`;
 const profileApi = `**/api/users/${userId}/profile`;
 const sessionApi = "**/api/identity/session";
 const user = { userId, username: "test_reader" };
+const visitor = { userId: "762a74be-68ab-4ce8-9423-c82bc6c23edd", username: "visitor" };
 const profile = { ...user, displayName: "Читатель", bio: "Заметки о книгах" };
 
 test.beforeEach(async ({ page }) => {
   await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({ json: { items: [], hasMore: false } }));
+});
+
+test("смена сессии в соседней вкладке удаляет черновик даже при возврате владельца", async ({ page, context }) => {
+  let viewer: typeof user | null = user;
+  const other = await context.newPage();
+  await other.goto("/register");
+  await page.route(sessionApi, route => route.fulfill(viewer ? { json: viewer } : { status: 401 }));
+  await page.route(profileApi, route => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: profile });
+  });
+  await page.goto(profilePath);
+  const bio = page.getByLabel("О себе");
+  const name = page.getByLabel("Отображаемое имя");
+  const compose = page.getByRole("link", { name: "Написать пост" });
+  async function changeSession(next: typeof viewer) {
+    viewer = next;
+    const read = page.waitForResponse(sessionApi, { timeout: 5000 });
+    await other.evaluate(() => {
+      const channel = new BroadcastChannel("imageboard.account");
+      channel.postMessage("session");
+      channel.close();
+    });
+    await read;
+  }
+  for (const next of [visitor, null]) {
+    await name.fill("Личное имя");
+    await bio.fill("Мои заметки");
+    await changeSession(next);
+    await expect(page.locator("form.profile-editor")).toHaveCount(0);
+    await expect(compose).toHaveCount(0);
+    await expect(page.getByText(profile.bio)).toBeVisible();
+    await changeSession(user);
+    await expect(name).toHaveValue(profile.displayName);
+    await expect(bio).toHaveValue(profile.bio);
+    await expect(compose).toBeVisible();
+  }
+});
+
+test("проверка сессии скрывает правки до успешного повтора того же владельца", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  let failed = false;
+  await page.route(sessionApi, async route => {
+    if (!failed) return route.fulfill({ json: user });
+    await wait.promise;
+    await route.fulfill({ status: 500 });
+  });
+  await page.route(profileApi, route => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: profile });
+  });
+  await page.goto(profilePath);
+  const bio = page.getByLabel("О себе");
+  const name = page.getByLabel("Отображаемое имя");
+  await name.fill("Изменённое имя");
+  await bio.fill("Черновик");
+  failed = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator("form.profile-editor")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(0);
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  wait.resolve();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("проверить сессию");
+  await expect(bio).toHaveCount(0);
+  failed = false;
+  await page.getByRole("button", { name: "Проверить сессию ещё раз" }).press("Enter");
+  await expect(bio).toHaveValue("Черновик");
+  await expect(name).toHaveValue("Изменённое имя");
+});
+
+for (const status of [401, 403]) {
+  test(`после ${status} редактор перепроверяет права и не повторяет PUT`, async ({ page }) => {
+    let saves = 0;
+    await page.route(sessionApi, route => {
+      if (!saves) return route.fulfill({ json: user });
+      return route.fulfill(status === 401 ? { status } : { json: visitor });
+    });
+    await page.route(profileApi, route => {
+      if (route.request().method() !== "PUT") return route.fulfill({ json: profile });
+      saves++;
+      return route.fulfill({ status });
+    });
+    await page.goto(profilePath);
+    await page.getByLabel("О себе").fill("Личное");
+    await page.getByRole("button", { name: "Сохранить профиль" }).press("Enter");
+    await expect(page.getByLabel("О себе")).toHaveCount(0);
+    await expect(page.getByText(profile.bio)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(0);
+    expect(saves).toBe(1);
+  });
+}
+
+test("запоздалый PUT прежнего владельца не меняет профиль после смены сессии", async ({ page }) => {
+  let viewer = user;
+  const held = Promise.withResolvers<void>();
+  await page.route(sessionApi, route => route.fulfill({ json: viewer }));
+  await page.route(profileApi, async route => {
+    if (route.request().method() !== "PUT") return route.fulfill({ json: profile });
+    await held.promise;
+    await route.fulfill({ json: { ...profile, bio: "Запоздалый ответ" } });
+  });
+  await page.goto(profilePath);
+  await page.getByLabel("О себе").fill("Черновик");
+  const submitted = page.waitForRequest(request => request.method() === "PUT");
+  await page.getByRole("button", { name: "Сохранить профиль" }).press("Enter");
+  await submitted;
+  viewer = visitor;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByLabel("О себе")).toHaveCount(0);
+  const response = page.waitForResponse(result => result.request().method() === "PUT");
+  held.resolve();
+  await (await response).finished();
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  await expect(page.getByLabel("О себе")).toHaveCount(0);
 });
 
 test("владелец открывает профиль по ссылке и сохраняет изменения", async ({ page }) => {
@@ -42,7 +157,7 @@ test("владелец открывает профиль по ссылке и с
 for (const authenticated of [false, true]) {
   test(authenticated ? "другой пользователь видит публичный профиль" : "гость видит публичный профиль", async ({ page }) => {
     await page.route(sessionApi, (route) => authenticated
-      ? route.fulfill({ json: { userId: "762a74be-68ab-4ce8-9423-c82bc6c23edd", username: "visitor" } })
+      ? route.fulfill({ json: visitor })
       : route.fulfill({ status: 401 }));
     await page.route(profileApi, (route) => route.fulfill({ json: profile }));
 
@@ -111,7 +226,7 @@ for (const viewer of ["автор", "другой пользователь", "г
   test(`${viewer} видит оба поста один раз и переходит к тому же посту из сообщества`, async ({ page }) => {
     await page.route(sessionApi, route => viewer === "гость"
       ? route.fulfill({ status: 401 })
-      : route.fulfill({ json: viewer === "автор" ? user : { userId: "762a74be-68ab-4ce8-9423-c82bc6c23edd", username: "visitor" } }));
+      : route.fulfill({ json: viewer === "автор" ? user : visitor }));
     await page.route(profileApi, route => route.fulfill({ json: profile }));
     let hidden = false;
     await page.route(`**/api/posts/author/${userId}`, route => route.fulfill({
@@ -248,4 +363,108 @@ test("после ошибок 400, 401 и 500 владелец может сох
   await expect(page.getByText("Профиль сохранён.")).toBeVisible();
   await expect(page.locator("p.reading-text")).toHaveText("Обновление");
   expect(saves).toBe(4);
+});
+
+test("DVP-116 неверный профиль можно перечитать, чужие записи не запрашиваются", async ({ page }) => {
+  const responses = [{ ...profile, userId: visitor.userId }, { ...profile, bio: 10 }, user, null,
+    { ...profile, userId: userId.toUpperCase(), bio: null, displayName: "\u200B" }];
+  let current = 0;
+  let foreign = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route("**/api/posts/author/" + visitor.userId, route => { foreign++; return route.abort(); });
+  await page.route(profileApi, route => route.fulfill(responses[current] ? { json: responses[current] } : { body: "{" }));
+  await page.goto(profilePath);
+  while (current < responses.length - 1) {
+    await expect(page.getByText("Не удалось загрузить профиль.")).toBeVisible();
+    await expect(page.getByLabel("О себе")).toHaveCount(0);
+    current++;
+    const response = page.waitForResponse(profileApi);
+    await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
+    await response;
+  }
+  await expect(page.locator("h1")).toHaveText("Профиль автора");
+  await expect(page.getByLabel("О себе")).toHaveValue("");
+  expect(foreign).toBe(0);
+});
+
+test("DVP-116 чужой результат PUT сохраняет правки без второй записи", async ({ page }) => {
+  let saves = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: profile });
+    saves++;
+    return route.fulfill({ json: { ...profile, ...visitor } });
+  });
+  await page.goto(profilePath);
+  await page.getByLabel("О себе").fill("Новое");
+  await page.getByRole("button", { name: "Сохранить профиль" }).press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("О себе")).toHaveValue("Новое");
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  expect(saves).toBe(1);
+});
+
+test("DVP-115 возвращает фокус на сообщество в профиле", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  const requests: string[] = [];
+  await page.route(`**/api/posts/author/${userId}*`, route => {
+    const query = new URL(route.request().url()).search;
+    requests.push(query);
+    return route.fulfill({ json: { items: query ? [older] : [newer], hasMore: !query } });
+  });
+  await page.goto(profilePath);
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  const target = page.getByRole("link", { name: community.name });
+  await target.focus();
+  const cursor = requests.at(-1);
+  expect(cursor).toContain(encodeURIComponent(newer.publishedAt));
+  requests.length = 0;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(target).toBeFocused();
+  await expect(page).toHaveURL(profilePath);
+  expect(requests).toEqual(["", cursor]);
+});
+
+test("DVP-118 чтение сессии и постов не ждёт подтверждения профиля", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, async route => {
+    await wait.promise;
+    await route.fulfill({ json: profile });
+  });
+  const url = `**/api/posts/author/${userId}`;
+  await page.route(url, route => route.fulfill({ json: { items: [newer], hasMore: false } }));
+  const started = Promise.all([sessionApi, url].map(pattern => page.waitForResponse(pattern, { timeout: 5000 })));
+  await page.goto(profilePath);
+  await started;
+  await expect(page.getByText(newer.preview)).toHaveCount(0);
+  wait.resolve();
+  await expect(page.getByText(newer.preview)).toBeVisible();
+  await expect(page.getByLabel("О себе")).toBeVisible();
+});
+
+test("DVP-106 после перепроверки того же автора успешный PUT обновляет профиль", async ({ page }) => {
+  const hold = Promise.withResolvers<void>();
+  let writes = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: profile });
+    writes++;
+    await hold.promise;
+    await route.fulfill({ json: { ...profile, displayName: "Сохранённое имя" } });
+  });
+  await page.goto(profilePath);
+  await page.getByLabel("Отображаемое имя").fill("Сохранённое имя");
+  const post = page.waitForRequest(req => req.method() === "PUT");
+  await page.getByRole("button", { name: "Сохранить профиль" }).click();
+  await post;
+  const session = page.waitForResponse(sessionApi);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await session;
+  await expect(page.getByLabel("О себе")).toHaveValue(profile.bio);
+  hold.resolve();
+  await expect(page.getByRole("heading", { name: "Сохранённое имя" })).toBeVisible();
+  await expect(page.getByText("Профиль сохранён.")).toBeVisible();
+  expect(writes).toBe(1);
 });

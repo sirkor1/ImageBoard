@@ -515,3 +515,60 @@ test("большое обсуждение раскрывает скрытый о
   await expect(row).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+for (const anchor of [true, false]) {
+  test(`DVP-111 возврат со входа, якорь ${anchor}`, async ({ page }) => {
+    await page.route(session, route => route.fulfill({ status: 401 }));
+    await page.route(api, route => route.fulfill({ json: [root, reply] }));
+    await page.goto(path);
+    const parent = page.locator("#comment-" + root.id);
+    if (anchor) {
+      const link = page.getByRole("link", { name: /В ответ на комментарий/ });
+      for (let i = 0; i < 2; i++) {
+        await link.press("Enter");
+        await expect(parent).toBeFocused();
+      }
+    }
+    await page.getByRole("link", { name: "Войдите", exact: true }).press("Enter");
+    for (let i = 0; i < 2; i++) {
+      await expect(page.getByLabel("Имя пользователя")).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(path + (anchor ? "#comment-" + root.id : ""));
+      await expect(page).toHaveTitle(/Пост/);
+      await expect(page.locator("h1")).toHaveText("Пост без сообщества");
+      await expect(page.getByText("Книжные новинки")).toBeVisible();
+      await expect(page.getByLabel("Имя пользователя")).toHaveCount(0);
+      if (anchor) await expect(parent).toBeFocused();
+      if (!i) await page.goForward();
+    }
+    if (anchor) {
+      await page.goBack();
+      await expect(page).toHaveURL(path);
+    }
+  });
+}
+
+test("DVP-123 при переходе через порог новая реплика получает фокус без перечитывания", async ({ page }) => {
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    ...root, id: `30000000-0000-4000-8000-${String(i).padStart(12, "0")}`, text: "Ветка " + i,
+  }));
+  const requests: string[] = [];
+  await page.route(api, route => {
+    requests.push(route.request().method());
+    return route.request().method() === "GET"
+      ? route.fulfill({ json: items })
+      : route.fulfill({ status: 201, json: { ...reply, parentId: items[99].id } });
+  });
+  await page.goto(path);
+  const parent = page.locator("#comment-" + items[99].id);
+  await parent.getByRole("button", { name: "Ответить" }).press("Enter");
+  await page.getByLabel("Ваш ответ").fill(reply.text);
+  requests.length = 0;
+  await page.getByRole("button", { name: "Отправить ответ" }).press("Enter");
+  const added = page.locator(".thread-viewport #comment-" + reply.id);
+  await expect(added).toBeFocused();
+  await expect(added).toBeInViewport();
+  await added.getByRole("link", { name: /В ответ на комментарий/ }).press("Enter");
+  await expect(parent).toBeFocused();
+  expect(requests).toEqual(["POST"]);
+});

@@ -2,55 +2,65 @@
 
 import { ActionLink, Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
 import { AuthorPosts } from "../../posts/author-posts";
+import { useRefreshOnReturn } from "../../posts/use-post-read";
+import { useSession } from "../../use-session";
 
 type PublicProfile = { userId: string; username: string; displayName: string; bio: string | null };
 type ProfileState = { status: "loading" | "missing" | "failed" } | { status: "ready"; profile: PublicProfile };
 
+async function readPublicProfile(response: Response, userId: string): Promise<PublicProfile> {
+  const value = await response.json();
+  if (!isUuid(value?.userId) || value.userId.toLowerCase() !== userId.toLowerCase() ||
+      !hasContent(value.username) || typeof value.displayName !== "string" ||
+      !(value.bio === null || typeof value.bio === "string")) {
+    throw new Error("Некорректный ответ профиля");
+  }
+  return { userId: userId.toLowerCase(), username: value.username, displayName: value.displayName, bio: value.bio };
+}
+
 export function ProfilePanel({ userId }: { userId: string }) {
   const [state, setState] = useState<ProfileState>({ status: "loading" });
-  const [viewerId, setViewerId] = useState<string>();
+  const { session, lastUserId, signal, refresh } = useSession();
+  useRefreshOnReturn(refresh);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const profileUrl = `/api/users/${encodeURIComponent(userId)}/profile`;
 
   useEffect(() => {
     const request = new AbortController();
-    const options = { cache: "no-store", signal: request.signal } as const;
+    const { signal } = request;
 
     async function readProfile() {
       try {
-        const response = await fetch(profileUrl, { ...options, credentials: "omit" });
+        const response = await fetch(profileUrl, { cache: "no-store", signal, credentials: "omit" });
+        if (signal.aborted) return;
         if (response.status === 404) {
           setState({ status: "missing" });
-        } else if (response.ok) {
-          setState({ status: "ready", profile: await response.json() as PublicProfile });
+        } else if (response.status === 200) {
+          const profile = await readPublicProfile(response, userId);
+          if (!signal.aborted) setState({ status: "ready", profile });
         } else {
           setState({ status: "failed" });
         }
       } catch {
-        if (!request.signal.aborted) setState({ status: "failed" });
-      }
-    }
-
-    async function readSession() {
-      try {
-        const response = await fetch("/api/identity/session", options);
-        if (response.ok) {
-          const session = await response.json() as { userId: string };
-          setViewerId(session.userId);
-        }
-      } catch {
-        // Публичный профиль доступен независимо от запроса сессии.
+        if (!signal.aborted) setState({ status: "failed" });
       }
     }
 
     void readProfile();
-    void readSession();
     return () => request.abort();
-  }, [profileUrl, loadAttempt]);
+  }, [profileUrl, loadAttempt, userId]);
 
+  const onSaved = useCallback((profile: PublicProfile) => {
+    setState({ status: "ready", profile });
+  }, []);
+
+  const posts = isUuid(userId) && (state.status === "loading" || state.status === "ready")
+    ? <AuthorPosts key={userId} authorId={userId.toLowerCase()} confirmed={state.status === "ready"} />
+    : null;
   if (state.status !== "ready") {
     return (
       <section className="card" aria-labelledby="profile-title">
@@ -66,30 +76,40 @@ export function ProfilePanel({ userId }: { userId: string }) {
             }}>Попробовать ещё раз</Button>
           </>
         )}
+        {posts}
       </section>
     );
   }
 
   const { profile } = state;
+  const ownsDraft = lastUserId === profile.userId;
+  const canEdit = ownsDraft && typeof session !== "string" && session?.userId === lastUserId;
   return (
     <section className="card profile" aria-labelledby="profile-title">
       <h1 dir="auto" id="profile-title">{authorLabel(profile.displayName)}</h1>
       <p className="hint">@{profile.username}</p>
       {profile.bio && <p className="reading-text" dir="auto">{profile.bio}</p>}
-      {viewerId === profile.userId && <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>}
-      <AuthorPosts key={profile.userId} authorId={profile.userId} />
-      {viewerId === profile.userId && (
-        <ProfileEditor profile={profile} profileUrl={profileUrl} onSaved={(saved) => {
-          setState({ status: "ready", profile: saved });
-        }} />
+      {canEdit && <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>}
+      {session === "failed" && (
+        <>
+          <Message kind="error">Не удалось проверить сессию.</Message>
+          <Button variant="secondary" onClick={refresh}>Проверить сессию ещё раз</Button>
+        </>
+      )}
+      {posts}
+      {ownsDraft && (
+        <ProfileEditor profile={profile} profileUrl={profileUrl} sessionSignal={canEdit ? signal : undefined}
+          refresh={refresh} onSaved={onSaved} />
       )}
     </section>
   );
 }
 
-function ProfileEditor({ profile, profileUrl, onSaved }: {
+function ProfileEditor({ profile, profileUrl, sessionSignal, refresh, onSaved }: {
   profile: PublicProfile;
   profileUrl: string;
+  sessionSignal?: AbortSignal;
+  refresh: () => void;
   onSaved: (profile: PublicProfile) => void;
 }) {
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -97,8 +117,19 @@ function ProfileEditor({ profile, profileUrl, onSaved }: {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<"saved" | "session" | "forbidden" | "invalid" | "failed">();
 
+  // Запись принадлежит редактору, а проверка сессии может смениться во время PUT.
+  // Обновляем публичные поля только после подтверждения того же владельца.
+  const [savedProfile, setSavedProfile] = useState<PublicProfile>();
+  useEffect(() => {
+    if (savedProfile && savedProfile !== profile && sessionSignal && !sessionSignal.aborted) onSaved(savedProfile);
+  }, [savedProfile, profile, sessionSignal, onSaved]);
+
+  // Пока проверяем прежнего владельца, поля остаются в памяти компонента, но отсутствуют в DOM.
+  if (!sessionSignal) return null;
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!sessionSignal || sessionSignal.aborted || pending) return;
     setNotice(undefined);
     setPending(true);
     try {
@@ -110,10 +141,10 @@ function ProfileEditor({ profile, profileUrl, onSaved }: {
 
       switch (response.status) {
         case 200: {
-          const saved = await response.json() as PublicProfile;
+          const saved = await readPublicProfile(response, profile.userId);
           setDisplayName(saved.displayName);
           setBio(saved.bio ?? "");
-          onSaved(saved);
+          setSavedProfile(saved);
           setNotice("saved");
           break;
         }
@@ -121,10 +152,9 @@ function ProfileEditor({ profile, profileUrl, onSaved }: {
           setNotice("invalid");
           break;
         case 401:
-          setNotice("session");
-          break;
         case 403:
-          setNotice("forbidden");
+          setNotice(response.status === 401 ? "session" : "forbidden");
+          if (!sessionSignal.aborted) refresh();
           break;
         default:
           setNotice("failed");

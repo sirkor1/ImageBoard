@@ -14,7 +14,7 @@ function isMembership(value: unknown): value is Membership {
     typeof value.canPublish === "boolean";
 }
 
-export function MembershipPanel({ id }: { id: string }) {
+export function MembershipPanel({ id, confirmed }: { id: string; confirmed: boolean }) {
   const url = `/api/communities/${id}/membership`;
   const [state, setState] = useState<State>("loading");
   const [readVersion, setReadVersion] = useState(0);
@@ -87,6 +87,8 @@ export function MembershipPanel({ id }: { id: string }) {
       setState("unconfirmed");
     }
   }
+
+  if (!confirmed) return null;
 
   return (
     <section className="membership" aria-label="Участие в сообществе" aria-live="polite">

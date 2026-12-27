@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Сообщества ImageBoard
-  version: 1.2.0
+  version: 1.3.0
 paths:
   /api/communities/publishable:
     get:
@@ -36,6 +36,14 @@ paths:
       summary: Создать сообщество и назначить владельца из текущей сессии
       security:
         - sessionCookie: []
+      parameters:
+        - name: X-Expected-User-Id
+          in: header
+          required: false
+          description: Один ненулевой UUID владельца черновика. Неверный формат даёт 400. Автор определяется сессией.
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -76,11 +84,18 @@ paths:
         '401':
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '409':
-          description: Название занято без учёта регистра и пробелов по краям
+          description: Аккаунт изменился или название занято без учёта регистра и пробелов по краям
           content:
             application/problem+json:
               schema:
-                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+                allOf:
+                  - $ref: './identity.yaml#/components/schemas/ProblemDetails'
+                  - type: object
+                    required: [code]
+                    properties:
+                      code:
+                        type: string
+                        enum: [account_changed, name_taken]
         '415':
           description: Неподдерживаемый тип содержимого
         '500':

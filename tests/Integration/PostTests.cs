@@ -15,6 +15,48 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
     private const string Choices = "/api/communities/publishable";
     private const string Text = "PrivateMarker\n<b>Обсуждение</b>";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpectedUserProtectsPostCreation(bool inCommunity)
+    {
+        const string header = "X-Expected-User-Id";
+        using var client = fixture.CreateClient();
+        var userId = await SignInAsync(client);
+        Guid? communityId = inCommunity ? await CreateCommunityAsync(client, $"Клуб {Guid.NewGuid()}") : null;
+        var payload = new { communityId, text = Text };
+        var before = await CountAsync();
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        var other = Guid.NewGuid().ToString();
+        client.DefaultRequestHeaders.Add(header, other);
+        using var conflict = await client.PostAsJsonAsync(Posts, payload);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("account_changed", (await conflict.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal("account_changed", Assert.Single(signals.Logs, log => log.Id.Id == 5002).Fields["Reason"]);
+        signals.AssertNoLeaks("PrivateMarker", other);
+        foreach (var values in new[]
+        {
+            new[] { "invalid" }, new[] { Guid.Empty.ToString() },
+            new[] { userId.ToString(), userId.ToString() }, new[] { userId.ToString(), "" }
+        })
+        {
+            client.DefaultRequestHeaders.Remove(header);
+            client.DefaultRequestHeaders.Add(header, values);
+            using var invalid = await client.PostAsJsonAsync(Posts, payload);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        Assert.Equal(before, await CountAsync());
+        signals.AssertOperations("communities.can_publish");
+        client.DefaultRequestHeaders.Remove(header);
+        client.DefaultRequestHeaders.Add(header, userId.ToString());
+        using var created = await client.PostAsJsonAsync(Posts, payload);
+        var id = await ReadIdAsync(created);
+        Assert.Equal($"{Posts}/{id}", created.Headers.Location?.AbsolutePath);
+        Assert.Equal(before + 1, await CountAsync());
+        signals.AssertOperations("posts.create", "rejected/account_changed", "success");
+    }
+
     [Fact]
     public async Task PersonalPostNeedsOnlySessionAndIsVisibleOnProfileAndByLinkUntilHidden()
     {

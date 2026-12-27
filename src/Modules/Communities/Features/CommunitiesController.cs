@@ -32,10 +32,27 @@ public sealed class CommunitiesController(CommunityService communities, ICurrent
             return Unauthorized();
         }
 
-        var id = await communities.CreateAsync(creatorId, request.Name, request.Rules, cancellationToken);
-        return id is { } communityId
-            ? CreatedAtRoute("GetCommunity", new { id = communityId }, new CreateCommunityResponse(communityId))
-            : Problem(statusCode: StatusCodes.Status409Conflict, title: "Сообщество с таким названием уже существует.");
+        const string header = "X-Expected-User-Id";
+        Guid? expectedUserId = null;
+        if (Request.Headers.TryGetValue(header, out var value))
+        {
+            if (value.Count != 1 || !Guid.TryParseExact(value[0], "D", out var expected) || expected == Guid.Empty)
+            {
+                ModelState.AddModelError(header, "Укажите один ненулевой UUID пользователя.");
+                return ValidationProblem(ModelState);
+            }
+            expectedUserId = expected;
+        }
+
+        var result = await communities.CreateAsync(creatorId, expectedUserId, request.Name, request.Rules, cancellationToken);
+        if (result.Id is { } id)
+        {
+            return CreatedAtRoute("GetCommunity", new { id }, new CreateCommunityResponse(id));
+        }
+        var taken = result.Rejection == CommunityRejection.NameTaken;
+        return Problem(statusCode: StatusCodes.Status409Conflict,
+            title: taken ? "Сообщество с таким названием уже существует." : "Аккаунт изменился. Сообщество не создано.",
+            extensions: new Dictionary<string, object?> { ["code"] = taken ? "name_taken" : "account_changed" });
     }
 
     [HttpGet("publishable", Name = "ListPublishableCommunities")]

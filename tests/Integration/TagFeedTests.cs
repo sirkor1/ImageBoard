@@ -82,6 +82,35 @@ public sealed class TagFeedTests : IAsyncLifetime
         fixture.Telemetry.AssertNoLeaks(Secret, "PrivateMarker", author.ToString(), cursor!);
     }
 
+    [Fact]
+    public async Task ClientCancellationDoesNotBypassTheFilter()
+    {
+        await using var db = new NpgsqlConnection(fixture.ConnectionString);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand("BEGIN; LOCK TABLE users.ignored_tags IN ACCESS EXCLUSIVE MODE", db);
+        await command.ExecuteNonQueryAsync();
+        using var client = new CancellationTokenSource();
+        var request = Owner.GetAsync(Fresh, client.Token);
+        // Ждём блокировки именно на чтении настроек, иначе можно отменить проверку сессии.
+        command.CommandText = """
+            SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'users.ignored_tags'::regclass AND NOT granted)
+            """;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (await command.ExecuteScalarAsync(deadline.Token) is not true)
+            await Task.Delay(10, deadline.Token);
+        client.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        var signals = fixture.Telemetry;
+        while (!signals.Points.Any(p => Equals(p.Tags.GetValueOrDefault("operation"), "feed.fresh")
+                                         && p.Name == "imageboard.operation.duration"))
+            await Task.Delay(10, deadline.Token);
+        signals.AssertOperations("users.ignored_tags.read", "cancelled");
+        // Feed передаёт исключение выше без обработки, поэтому по соглашению исход incomplete.
+        signals.AssertOperations("feed.fresh", "incomplete");
+        Assert.DoesNotContain(signals.Logs, entry => entry.Id.Name == "IgnoredTagsUnavailable");
+        Assert.DoesNotContain(signals.Points, point => point.Name == "imageboard.feed.ignored_tags_fallback");
+    }
+
     [Theory]
     [InlineData("unavailable")]
     [InlineData("timeout")]

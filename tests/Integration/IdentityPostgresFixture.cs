@@ -40,6 +40,15 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         Client = CreateClient();
     }
 
+    internal async Task<Guid> SessionIdAsync(Guid userId)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT id FROM identity.sessions WHERE account_id = @id", connection);
+        command.Parameters.AddWithValue("id", userId);
+        return Assert.IsType<Guid>(await command.ExecuteScalarAsync());
+    }
+
     public Task PausePostgresAsync(CancellationToken cancellationToken) => postgres.PauseAsync(cancellationToken);
 
     public Task ResumePostgresAsync() => postgres.UnpauseAsync();

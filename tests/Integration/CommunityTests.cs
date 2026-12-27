@@ -23,14 +23,16 @@ public sealed partial class CommunityTests(IdentityPostgresFixture fixture) : IC
         var payload = new { name = $"PrivateMarker {Guid.NewGuid()}", rules = "Правила" };
         var before = await CountsAsync();
         var signals = fixture.Telemetry;
+        using var previous = fixture.CreateClient();
+        var other = (await SignInAsync(previous)).ToString();
+        var session = await fixture.SessionIdAsync(userId);
         signals.Clear();
-        var other = Guid.NewGuid().ToString();
         client.DefaultRequestHeaders.Add(header, other);
         using var conflict = await client.PostAsJsonAsync(Path, payload);
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Equal("account_changed", (await conflict.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.Equal("account_changed", Assert.Single(signals.Logs, log => log.Id.Id == 1006).Fields["Reason"]);
-        signals.AssertNoLeaks("PrivateMarker", other);
+        signals.AssertNoLeaks("PrivateMarker", other, userId.ToString(), session.ToString(), session.ToString("N"));
         foreach (var values in new[]
         {
             new[] { "invalid" }, new[] { Guid.Empty.ToString() },

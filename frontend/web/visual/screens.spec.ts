@@ -30,7 +30,7 @@ const comments = [comment, {
 }];
 const states = {
   register: "/register", login: "/login", account: "/login",
-  feed: "/feed/fresh", empty: "/feed/fresh", profile: `/users/${author.userId}`,
+  feed: "/feed/fresh", hot: "/feed/hot", empty: "/feed/fresh", profile: `/users/${author.userId}`,
   create: "/communities/new", community: `/communities/${community.id}`,
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
   post: `/posts/${post.id}`, long: `/posts/${post.id}`, reply: `/posts/${post.id}`,
@@ -45,6 +45,7 @@ for (const [name, path] of Object.entries(states)) {
       [`/api/communities/${community.id}/membership`, { role: "member", canPublish: true }],
       ["/api/communities/publishable", [community]],
       ["/api/feed/fresh", { items: name === "empty" ? [] : items, nextCursor: null }],
+      ["/api/feed/hot", { items, nextCursor: null }],
       [`/api/posts/author/${author.userId}`, { items, hasMore: false }],
       [`/api/posts/${post.id}`, name === "long" ? {
         ...post, community: null, text: post.text + "\n\n" + "Переулок".repeat(34) + "\n\nКонец маршрута.",
@@ -76,6 +77,7 @@ for (const [name, path] of Object.entries(states)) {
         await expect(main.getByRole("link", { name: author.displayName })).toBeVisible();
         break;
       case "feed":
+      case "hot":
         await expect(main.getByText("Конец ленты")).toBeVisible();
         break;
       case "empty":
@@ -114,7 +116,7 @@ for (const [name, path] of Object.entries(states)) {
           await input.fill("Спасибо, попробую пройти в субботу.");
         }
     }
-    if (["feed", "profile", "post", "long", "reply"].includes(name)) {
+    if (["feed", "hot", "profile", "post", "long", "reply"].includes(name)) {
       await expect(main.getByRole("group", { name: /Оценка/ })).toHaveCount(path.startsWith("/posts/") ? 3 : 2);
     }
     await page.evaluate(() => document.fonts.ready);

@@ -1,6 +1,8 @@
 import Link from "next/link";
 
-export function SiteHeader({ showAccount = true, fresh = false }: { showAccount?: boolean; fresh?: boolean }) {
+export const feedTitles = { fresh: "Свежее", hot: "Горячее" };
+
+export function SiteHeader({ showAccount = true, feed }: { showAccount?: boolean; feed?: keyof typeof feedTitles }) {
   return (
     <header className="site-header">
       <span className="brand">
@@ -11,7 +13,8 @@ export function SiteHeader({ showAccount = true, fresh = false }: { showAccount?
         ImageBoard
       </span>
       <nav aria-label="Основная навигация">
-        <Link href="/feed/fresh" aria-current={fresh ? "page" : undefined}>Свежее</Link>
+        <Link href="/feed/fresh" aria-current={feed === "fresh" ? "page" : undefined}>{feedTitles.fresh}</Link>
+        {feed && <Link href="/feed/hot" aria-current={feed === "hot" ? "page" : undefined}>{feedTitles.hot}</Link>}
         {showAccount && <Link href="/login">Мой аккаунт</Link>}
       </nav>
     </header>

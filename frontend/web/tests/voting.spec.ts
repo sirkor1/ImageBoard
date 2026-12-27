@@ -235,11 +235,70 @@ test("ошибка маршрута при записи не скрывает у
   await expect(group).toHaveText("4");
 });
 
-for (const feed of [true, false]) {
-  test("возврат во вкладку сохраняет локальный голос после 202 — " + (feed ? "лента" : "профиль"), async ({ page }) => {
+async function expireHotFeed(page: Page) {
+  await page.route("**/api/feed/hot*", route => new URL(route.request().url()).search
+    ? route.fulfill({ status: 410 })
+    : route.fulfill({ json: { items: [post], nextCursor: "cursor" } }));
+}
+
+test("обновление после 410 не прерывает отправку голоса и откат при отказе", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  await expireHotFeed(page);
+  await page.route(summary, route => route.fulfill({
+    json: { viewerId: author.userId, items: [{ id: post.id, score: 2, choice: 0 }] },
+  }));
+  await page.route(put, async route => {
+    await pending.promise;
+    await route.fulfill({ status: 503 });
+  });
+  await page.goto("/feed/hot");
+  const group = page.getByRole("group", { name: "Оценка поста" });
+  const plus = group.getByRole("button", { name: "За" });
+  await plus.click();
+  await expect(plus).toBeDisabled();
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+  await expect(page.getByRole("link", { name: post.preview })).toBeFocused();
+  await expect(plus).toBeDisabled();
+  await expect(group).toHaveText("3");
+  pending.resolve();
+  await expect(page.getByText("Голос не принят. Попробуйте ещё раз.")).toBeVisible();
+  await expect(group).toHaveText("2");
+  await expect(plus).toBeEnabled();
+});
+
+test("обновление после 410 учитывает локальный голос ровно один раз до и после записи", async ({ page }) => {
+  await expireHotFeed(page);
+  let score = 2;
+  let choice = 0;
+  await page.route(summary, route => route.fulfill({
+    json: { viewerId: author.userId, items: [{ id: post.id, score, choice }] },
+  }));
+  await page.route(put, route => route.fulfill({ status: 202 }));
+  await page.goto("/feed/hot");
+  const group = page.getByRole("group", { name: "Оценка поста" });
+  const plus = group.getByRole("button", { name: "За" });
+  await plus.click();
+  await expect(plus).toBeEnabled();
+  await expect(group).toHaveText("3");
+  for (const persisted of [false, true]) {
+    score = persisted ? 12 : 9;
+    choice = persisted ? 1 : 0;
+    await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+    await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+    await expect(group).toHaveText(persisted ? "12" : "10");
+    await expect(plus).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
+for (const [label, url, list] of [
+  ["Свежее", "/feed/fresh", "**/api/feed/fresh"],
+  ["Горячее", "/feed/hot", "**/api/feed/hot"],
+  ["профиль", "/users/" + author.userId, "**/api/posts/author/*"],
+]) {
+  test("возврат во вкладку сохраняет локальный голос после 202 — " + label, async ({ page }) => {
     await page.route("**/api/identity/session", route => route.fulfill({ json: author }));
     await page.route("**/api/users/*/profile", route => route.fulfill({ json: { ...author, bio: null } }));
-    const list = feed ? "**/api/feed/fresh" : "**/api/posts/author/*";
     const continued = Promise.withResolvers<void>();
     let returning = false;
     await page.route(list, async route => {
@@ -252,7 +311,7 @@ for (const feed of [true, false]) {
       return route.fulfill({ json: { viewerId: author.userId, items: [{ id: post.id, score: 2, choice: 0 }] } });
     });
     await page.route(put, route => route.fulfill({ status: 202 }));
-    await page.goto(feed ? "/feed/fresh" : "/users/" + author.userId);
+    await page.goto(url);
     const group = page.getByRole("group", { name: "Оценка поста" });
     const plus = group.getByRole("button", { name: "За" });
     await plus.click();
@@ -268,12 +327,11 @@ for (const feed of [true, false]) {
     await expect(plus).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("гость видит рейтинги пакетом, ошибка допускает повтор — " + (feed ? "лента" : "профиль"), async ({ page }) => {
+  test("гость видит рейтинги пакетом, ошибка допускает повтор — " + label, async ({ page }) => {
     await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
     const items = [post, { ...post, id: uuid(6) }];
-    await page.route("**/api/feed/fresh", route => route.fulfill({ json: { items, nextCursor: null } }));
+    await page.route(list, route => route.fulfill({ json: { items, nextCursor: null, hasMore: false } }));
     await page.route("**/api/users/*/profile", route => route.fulfill({ json: { ...author, bio: null } }));
-    await page.route("**/api/posts/author/*", route => route.fulfill({ json: { items, hasMore: false } }));
     let reads = 0;
     await page.route(summary, route => {
       reads++;
@@ -281,7 +339,7 @@ for (const feed of [true, false]) {
       if (reads === 1) return route.fulfill({ status: 500 });
       return route.fulfill({ json: { viewerId: null, items: items.map(({ id }) => ({ id, score: 12, choice: 0 })) } });
     });
-    await page.goto(feed ? "/feed/fresh" : "/users/" + author.userId);
+    await page.goto(url);
     await page.getByRole("button", { name: "Загрузить рейтинг" }).first().press("Enter");
     await expect(page.getByText("Рейтинг 12")).toHaveCount(2);
     await expect(page.getByRole("button", { name: "За", exact: true })).toHaveCount(0);

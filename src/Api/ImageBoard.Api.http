@@ -5,6 +5,7 @@
 @communityId = 44bd7c17-028e-430f-ad03-3741750bafbf
 @postId = 17f0ac13-e458-44bc-9702-0ae200011630
 @commentId = 0776bd90-156f-4d3e-80db-50c59ab44320
+@hotCursor = replace_with_nextCursor
 
 ### Живость процесса
 GET {{api}}/health/live
@@ -123,6 +124,12 @@ GET {{api}}/api/feed/fresh?limit=2
 
 ### Неверный курсор. Ожидается 400.
 GET {{api}}/api/feed/fresh?cursor=invalid
+
+### Горячее. Скопируй nextCursor в запрос продолжения в течение пяти минут.
+GET {{api}}/api/feed/hot?limit=2
+
+### Продолжение «Горячего». По истечении снимка ожидается 410.
+GET {{api}}/api/feed/hot?limit=2&cursor={{hotCursor}}
 
 ### Обе публикации в профиле автора
 GET {{api}}/api/posts/author/{{userId}}

@@ -58,7 +58,9 @@ class VoteStore {
   private listeners = new Map<string, () => void>();
   private loadedComments = new Set<string>();
   private queued = new Set<string>();
-  private requests = new AbortController();
+  private reads = new AbortController();
+  private writes = new AbortController();
+  private accepted = new Map<string, Choice>();
 
   constructor(readonly kind: Kind, private page: VotePage) {}
 
@@ -78,10 +80,21 @@ class VoteStore {
   }
 
   dispose() {
-    this.requests.abort();
-    this.queued.clear();
+    this.writes.abort();
+    this.writes = new AbortController();
+    this.accepted.clear();
     this.states.clear();
-    this.requests = new AbortController();
+    this.resetSummaries();
+  }
+
+  // Новый список запросит суммы при подписке. Не прерываем отправку голоса.
+  resetSummaries() {
+    this.reads.abort();
+    this.reads = new AbortController();
+    this.queued.clear();
+    for (const [id, state] of this.states) {
+      if (typeof state === "string" || !state.pending) this.states.delete(id);
+    }
   }
 
   // Виртуализация монтирует по одной строке. Запрашиваем всю загруженную
@@ -114,7 +127,7 @@ class VoteStore {
       const ids = [...this.queued];
       this.queued.clear();
       for (let start = 0; start < ids.length; start += 50) {
-        void this.read(ids.slice(start, start + 50), this.requests.signal);
+        void this.read(ids.slice(start, start + 50), this.reads.signal);
       }
     });
   }
@@ -138,7 +151,14 @@ class VoteStore {
       if (!this.page.confirmViewer(body.viewerId)) return;
       for (const id of ids) {
         const item = items.get(id);
-        this.update(id, item ? { ...item, viewerId: body.viewerId } : "missing");
+        if (!item) {
+          this.update(id, "missing");
+          continue;
+        }
+        // После 202 запись может ещё ждать обработки. Учитываем только разницу выборов.
+        const choice = this.accepted.get(id) ?? item.choice;
+        if (choice === item.choice) this.accepted.delete(id);
+        this.update(id, { id, viewerId: body.viewerId, choice, score: item.score + choice - item.choice });
       }
     } catch {
       if (!signal.aborted) for (const id of ids) this.update(id, "failed");
@@ -148,7 +168,7 @@ class VoteStore {
   async vote(id: string, choice: Choice) {
     const current = this.get(id);
     if (typeof current === "string" || !current.viewerId || current.pending) return;
-    const { signal } = this.requests;
+    const { signal } = this.writes;
     const next = { ...current, choice, score: current.score + choice - current.choice, error: undefined };
     this.update(id, { ...next, pending: true });
     try {
@@ -157,7 +177,10 @@ class VoteStore {
         headers: { "Content-Type": "application/json", "X-Expected-User-Id": current.viewerId },
       });
       if (signal.aborted) return;
-      if (response.status === 202) return this.update(id, next);
+      if (response.status === 202) {
+        if (this.kind === "post") this.accepted.set(id, choice);
+        return this.update(id, next);
+      }
       if (response.status === 401 || response.status === 409) return invalidateSession();
       this.update(id, { ...current, error: "Голос не принят. Попробуйте ещё раз." });
     } catch {

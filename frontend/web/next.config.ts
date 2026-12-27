@@ -12,6 +12,7 @@ const config: NextConfig = {
     return [
       { source: "/api/votes/:kind/:target", destination: `${apiOrigin}/api/votes/:kind/:target` },
       { source: "/api/feed/fresh", destination: `${apiOrigin}/api/feed/fresh` },
+      { source: "/api/feed/hot", destination: `${apiOrigin}/api/feed/hot` },
       { source: "/api/identity/accounts", destination: `${apiOrigin}/api/identity/accounts` },
       { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },

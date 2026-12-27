@@ -1,13 +1,13 @@
 "use client";
 
-import { Vote, VoteProvider } from "../../voting/votes";
-import { Button, Message } from "../../../components/ui/controls";
-import { Initial, PostTime, PreviewLink } from "../../../components/ui/reading";
+import { Vote, useVoteStore } from "../voting/votes";
+import { Button, Message } from "../../components/ui/controls";
+import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
 import { memo } from "react";
 import Link from "next/link";
-import { hasContent, isUuid } from "../../api-values";
-import { AuthorLink, authorLabel } from "../../author-link";
-import { isPreview, usePostPages, type PostPage, type Preview } from "../../posts/use-post-pages";
+import { hasContent, isUuid } from "../api-values";
+import { AuthorLink, authorLabel } from "../author-link";
+import { isPreview, usePostPages, type PostPage, type Preview } from "../posts/use-post-pages";
 
 type FeedItem = Preview & { author: { userId: string; displayName: string } };
 
@@ -51,10 +51,16 @@ const FeedRow = memo(function FeedRow({ post, linkProps }: {
   );
 });
 
-export function FreshFeed() {
+export function FeedList({ url }: { url: string }) {
+  const votes = useVoteStore("post");
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
-    usePostPages("/api/feed/fresh", parseFeed);
+    usePostPages(url, parseFeed);
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
+
+  function restartFeed() {
+    votes.resetSummaries();
+    restart();
+  }
 
   return (
     <section ref={section} tabIndex={-1} aria-label="Публикации"
@@ -63,23 +69,21 @@ export function FreshFeed() {
       {(state === "failed" || state === "missing") && (
         <>
           <Message kind="error">{state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</Message>
-          <Button variant="secondary" onClick={restart}>Попробовать ещё раз</Button>
+          <Button variant="secondary" onClick={restartFeed}>Попробовать ещё раз</Button>
         </>
       )}
-      <VoteProvider>
-        {showPosts && (page.items.length === 0
-          ? <Message kind="empty">Здесь пока нет постов.</Message>
-          : (
-            <ol className="entries">
-              {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
-            </ol>
-          ))}
-      </VoteProvider>
+      {showPosts && (page.items.length === 0
+        ? <Message kind="empty">Здесь пока нет постов.</Message>
+        : (
+          <ol className="entries">
+            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
+          </ol>
+        ))}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>
           <Message kind="error">Продолжение ленты недоступно. Обновите список.</Message>
-          <Button variant="secondary" onClick={restart}>Обновить ленту</Button>
+          <Button variant="secondary" onClick={restartFeed}>Обновить ленту</Button>
         </>
       )}
       {showPosts && state !== "invalidCursor" && page.next && (

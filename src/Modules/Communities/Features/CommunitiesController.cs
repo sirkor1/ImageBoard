@@ -36,7 +36,7 @@ public sealed class CommunitiesController(CommunityService communities, ICurrent
         Guid? expectedUserId = null;
         if (Request.Headers.TryGetValue(header, out var value))
         {
-            if (!Guid.TryParseExact(value.ToString(), "D", out var expected) || expected == Guid.Empty)
+            if (value.Count != 1 || !Guid.TryParseExact(value[0], "D", out var expected) || expected == Guid.Empty)
             {
                 ModelState.AddModelError(header, "Укажите один ненулевой UUID пользователя.");
                 return ValidationProblem(ModelState);

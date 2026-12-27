@@ -31,10 +31,17 @@ public sealed partial class CommunityTests(IdentityPostgresFixture fixture) : IC
         Assert.Equal("account_changed", (await conflict.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.Equal("account_changed", Assert.Single(signals.Logs, log => log.Id.Id == 1006).Fields["Reason"]);
         signals.AssertNoLeaks("PrivateMarker", other);
-        client.DefaultRequestHeaders.Remove(header);
-        client.DefaultRequestHeaders.Add(header, "invalid");
-        using var invalid = await client.PostAsJsonAsync(Path, payload);
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        foreach (var values in new[]
+        {
+            new[] { "invalid" }, new[] { Guid.Empty.ToString() },
+            new[] { userId.ToString(), userId.ToString() }, new[] { userId.ToString(), "" }
+        })
+        {
+            client.DefaultRequestHeaders.Remove(header);
+            client.DefaultRequestHeaders.Add(header, values);
+            using var invalid = await client.PostAsJsonAsync(Path, payload);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
         Assert.Equal(before, await CountsAsync());
         Assert.Empty(Assert.Single(signals.Spans, s => s.DisplayName == "communities.create").Events);
         client.DefaultRequestHeaders.Remove(header);

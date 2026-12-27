@@ -24,6 +24,8 @@ internal sealed class CommunitiesDbContext(DbContextOptions<CommunitiesDbContext
         var membership = modelBuilder.Entity<Membership>();
         membership.ToTable("memberships", "communities");
         membership.HasKey(row => new { row.CommunityId, row.UserId }).HasName("pk_memberships");
+        membership.HasIndex(row => new { row.UserId, row.CommunityId })
+            .HasDatabaseName("ix_memberships_user_community");
         membership.Property(row => row.CommunityId).HasColumnName("community_id");
         membership.Property(row => row.UserId).HasColumnName("user_id");
         membership.Property(row => row.Role).HasColumnName("role");

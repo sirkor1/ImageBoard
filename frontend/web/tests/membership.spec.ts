@@ -210,3 +210,46 @@ test("исчезнувшее сообщество нельзя принять з
   await expect(page.getByText("Сообщество больше недоступно.")).toBeVisible();
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
 });
+
+test("DVP-119 участие загружается до получения правил, действия ждут подтверждения", async ({ page }) => {
+  const hold = Promise.withResolvers<void>();
+  await page.route(`**/api${path}`, async route => {
+    await hold.promise;
+    await route.fulfill({ json: community });
+  });
+  await page.route(membership, route => route.fulfill({ json: owner }));
+  const early = page.waitForResponse(membership, { timeout: 5000 });
+  await page.goto(path);
+  await early;
+  await expect(page.getByRole("link", { name: "Написать пост" })).toHaveCount(0);
+  hold.resolve();
+  await expect(page.getByText(community.rules)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Написать пост" })).toBeVisible();
+});
+
+test("DVP-119 правила доступны во время ожидания и повтора участия", async ({ page, context }) => {
+  const hold = Promise.withResolvers<void>();
+  let rules = 0;
+  let reads = 0;
+  let retry = false;
+  await context.addCookies([{ url: "http://127.0.0.1:3100", name: "probe", value: "test" }]);
+  await page.route(`**/api${path}`, async route => {
+    rules++;
+    expect(await route.request().headerValue("cookie")).toBeNull();
+    await route.fulfill({ json: community });
+  });
+  await page.route(membership, async route => {
+    reads++;
+    await hold.promise;
+    await route.fulfill(retry ? { json: owner } : { status: 500 });
+  });
+  await page.goto(path);
+  await expect(page.getByText(community.rules)).toBeVisible();
+  hold.resolve();
+  await expect(page.getByText("Не удалось проверить участие.")).toBeVisible();
+  retry = true;
+  const before = [rules, reads];
+  await page.getByRole("button", { name: "Проверить участие" }).press("Enter");
+  await expect(page.getByRole("link", { name: "Написать пост" })).toBeVisible();
+  expect([rules, reads]).toEqual([before[0], before[1] + 1]);
+});

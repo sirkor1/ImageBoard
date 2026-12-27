@@ -2,6 +2,7 @@
 
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../../components/ui/reading";
+import { memo } from "react";
 import Link from "next/link";
 import { hasContent, isUuid } from "../../api-values";
 import { AuthorLink, authorLabel } from "../../author-link";
@@ -25,13 +26,36 @@ function parseFeed(value: unknown): PostPage<FeedItem> | null {
   return { items: value.items, next: `?cursor=${cursor}` };
 }
 
+const FeedRow = memo(function FeedRow({ post, linkProps }: {
+  post: FeedItem;
+  linkProps: ReturnType<typeof usePostPages<FeedItem>>["linkProps"];
+}) {
+  return (
+    <li>
+      <article>
+        <header className="byline">
+          <Initial name={authorLabel(post.author.displayName)} />
+          <div>
+            <AuthorLink {...post.author} {...linkProps(post.id, "author")} />
+            {post.community && <> · <Link href={`/communities/${post.community.id}`}
+              {...linkProps(post.id, "community")}>{post.community.name}</Link></>}
+            <PostTime value={post.publishedAt} />
+          </div>
+        </header>
+        <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
+          preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+      </article>
+    </li>
+  );
+});
+
 export function FreshFeed() {
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages("/api/feed/fresh", parseFeed);
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
 
   return (
-    <section ref={section} aria-label="Публикации"
+    <section ref={section} tabIndex={-1} aria-label="Публикации"
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
       {state === "loading" && <Message>Загружаем ленту…</Message>}
       {(state === "failed" || state === "missing") && (
@@ -44,23 +68,7 @@ export function FreshFeed() {
         ? <Message kind="empty">Здесь пока нет постов.</Message>
         : (
           <ol className="entries">
-            {page.items.map(post => (
-              <li key={post.id}>
-                <article>
-                  <header className="byline">
-                    <Initial name={authorLabel(post.author.displayName)} />
-                    <div>
-                      <AuthorLink {...post.author} {...linkProps(post.id, "author")} />
-                      {post.community && <> · <Link href={`/communities/${post.community.id}`}
-                        {...linkProps(post.id, "community")}>{post.community.name}</Link></>}
-                      <PostTime value={post.publishedAt} />
-                    </div>
-                  </header>
-                  <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
-                    preview={hasContent(post.preview) ? post.preview.trim() : ""} />
-                </article>
-              </li>
-            ))}
+            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
           </ol>
         ))}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}

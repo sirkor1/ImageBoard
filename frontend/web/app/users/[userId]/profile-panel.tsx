@@ -3,7 +3,7 @@
 import { ActionLink, Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { isUuid } from "../../api-values";
+import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
 import { AuthorPosts } from "../../posts/author-posts";
 import { useRefreshOnReturn } from "../../posts/use-post-read";
@@ -11,6 +11,16 @@ import { useSession } from "../../use-session";
 
 type PublicProfile = { userId: string; username: string; displayName: string; bio: string | null };
 type ProfileState = { status: "loading" | "missing" | "failed" } | { status: "ready"; profile: PublicProfile };
+
+async function readPublicProfile(response: Response, userId: string): Promise<PublicProfile> {
+  const value = await response.json();
+  if (!isUuid(value?.userId) || value.userId.toLowerCase() !== userId.toLowerCase() ||
+      !hasContent(value.username) || typeof value.displayName !== "string" ||
+      !(value.bio === null || typeof value.bio === "string")) {
+    throw new Error("Некорректный ответ профиля");
+  }
+  return { userId: userId.toLowerCase(), username: value.username, displayName: value.displayName, bio: value.bio };
+}
 
 export function ProfilePanel({ userId }: { userId: string }) {
   const [state, setState] = useState<ProfileState>({ status: "loading" });
@@ -29,8 +39,8 @@ export function ProfilePanel({ userId }: { userId: string }) {
         if (signal.aborted) return;
         if (response.status === 404) {
           setState({ status: "missing" });
-        } else if (response.ok) {
-          const profile = await response.json() as PublicProfile;
+        } else if (response.status === 200) {
+          const profile = await readPublicProfile(response, userId);
           if (!signal.aborted) setState({ status: "ready", profile });
         } else {
           setState({ status: "failed" });
@@ -42,8 +52,11 @@ export function ProfilePanel({ userId }: { userId: string }) {
 
     void readProfile();
     return () => request.abort();
-  }, [profileUrl, loadAttempt]);
+  }, [profileUrl, loadAttempt, userId]);
 
+  const posts = isUuid(userId) && (state.status === "loading" || state.status === "ready")
+    ? <AuthorPosts key={userId} authorId={userId.toLowerCase()} confirmed={state.status === "ready"} />
+    : null;
   if (state.status !== "ready") {
     return (
       <section className="card" aria-labelledby="profile-title">
@@ -59,13 +72,13 @@ export function ProfilePanel({ userId }: { userId: string }) {
             }}>Попробовать ещё раз</Button>
           </>
         )}
+        {posts}
       </section>
     );
   }
 
   const { profile } = state;
-  const ownsDraft = lastUserId === userId.toLowerCase() &&
-    isUuid(profile.userId) && lastUserId === profile.userId.toLowerCase();
+  const ownsDraft = lastUserId === profile.userId;
   const canEdit = ownsDraft && typeof session !== "string" && session?.userId === lastUserId;
   return (
     <section className="card profile" aria-labelledby="profile-title">
@@ -79,7 +92,7 @@ export function ProfilePanel({ userId }: { userId: string }) {
           <Button variant="secondary" onClick={refresh}>Проверить сессию ещё раз</Button>
         </>
       )}
-      <AuthorPosts key={profile.userId} authorId={profile.userId} />
+      {posts}
       {ownsDraft && (
         <ProfileEditor profile={profile} profileUrl={profileUrl} sessionSignal={canEdit ? signal : undefined}
           refresh={refresh} onSaved={saved => setState({ status: "ready", profile: saved })} />
@@ -118,7 +131,7 @@ function ProfileEditor({ profile, profileUrl, sessionSignal, refresh, onSaved }:
 
       switch (response.status) {
         case 200: {
-          const saved = await response.json() as PublicProfile;
+          const saved = await readPublicProfile(response, profile.userId);
           if (sessionSignal.aborted) return;
           setDisplayName(saved.displayName);
           setBio(saved.bio ?? "");

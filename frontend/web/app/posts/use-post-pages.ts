@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isUuid } from "../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../communities/community";
 import { useRefreshOnReturn } from "./use-post-read";
@@ -22,6 +22,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
   const [loadingHeight, setLoadingHeight] = useState(0);
   const pending = useRef<AbortController | null>(null);
   const depth = useRef(1);
+  const targets = useRef(new WeakMap<Element, string>());
   const focusTarget = useRef<string | null>(null);
 
   const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string) => {
@@ -69,7 +70,18 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     }
   }, [url, parse]);
 
-  useRefreshOnReturn(read);
+  const refresh = useCallback(() => {
+    const active = document.activeElement;
+    void read(undefined, active ? targets.current.get(active) : undefined);
+  }, [read]);
+  useRefreshOnReturn(refresh);
+
+  useLayoutEffect(() => {
+    // Если целевая ссылка исчезла, оставляем клавиатуру у начала списка.
+    if (state !== "ready" || !section.current || !focusTarget.current) return;
+    focusTarget.current = null;
+    if (document.activeElement === document.body) section.current?.focus();
+  });
   useEffect(() => {
     const saved = history.state?.postList;
     if (saved?.url === url) depth.current = saved.depth;
@@ -77,24 +89,29 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     return () => pending.current?.abort();
   }, [read, url]);
 
-  function focus(target: string, element: HTMLElement | null) {
+  const focus = useCallback((target: string, element: HTMLElement | null) => {
     if (element && target === focusTarget.current) {
       focusTarget.current = null;
-      element.focus();
+      if (document.activeElement === document.body || section.current?.contains(document.activeElement)) {
+        element.focus();
+      }
     }
-  }
+  }, []);
 
-  function linkProps(postId: string, kind: "post" | "author" | "community" = "post") {
+  const linkProps = useCallback((postId: string, kind: "post" | "author" | "community" = "post") => {
     // У одного автора может быть несколько карточек. Сохраняем ссылку в конкретной карточке.
     const target = kind === "post" ? postId : `${kind}:${postId}`;
     return {
-      ref: (link: HTMLAnchorElement | null) => focus(target, link),
+      ref: (link: HTMLAnchorElement | null) => {
+        if (link) targets.current.set(link, target);
+        focus(target, link);
+      },
       onNavigate() {
         const postList = { url, target, depth: depth.current };
         history.replaceState({ ...history.state, postList }, "");
       },
     };
-  }
+  }, [url, focus]);
 
   function restart() {
     depth.current = 1;

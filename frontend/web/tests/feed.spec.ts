@@ -268,3 +268,31 @@ test("пустое начало сохраняет действие, перен�
   await page.getByRole("link", { name: "Написать пост" }).press("Enter");
   await expect(page).toHaveURL("/posts/new");
 });
+
+test("DVP-115 возврат в ленту различает ссылки автора и учитывает ручной перенос фокуса", async ({ page }) => {
+  let items = [b, a];
+  let wait = Promise.withResolvers<void>();
+  wait.resolve();
+  await page.route(api, async route => {
+    await wait.promise;
+    await route.fulfill({ json: { items, nextCursor: null } });
+  });
+  await page.goto(path);
+  const authors = page.getByRole("link", { name: author.displayName, exact: true });
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await authors.nth(1).focus();
+  await refresh();
+  await expect(authors.nth(1)).toBeFocused();
+  items = [b];
+  await refresh();
+  await expect(authors).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Публикации" })).toBeFocused();
+  wait = Promise.withResolvers<void>();
+  await authors.first().focus();
+  await refresh();
+  const account = page.getByRole("link", { name: "Мой аккаунт" });
+  await account.focus();
+  wait.resolve();
+  await expect(authors).toHaveCount(1);
+  await expect(account).toBeFocused();
+});

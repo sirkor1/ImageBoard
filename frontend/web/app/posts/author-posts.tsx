@@ -2,6 +2,7 @@
 
 import { Button, Message } from "../../components/ui/controls";
 import { PostTime, PreviewLink } from "../../components/ui/reading";
+import { memo } from "react";
 import Link from "next/link";
 import { hasContent } from "../api-values";
 import { isPreview, usePostPages, type PostPage, type Preview } from "./use-post-pages";
@@ -19,15 +20,32 @@ function parseAuthorPage(value: unknown): PostPage<Preview> | null {
   return { items: value.items, next: `?${query}` };
 }
 
-export function AuthorPosts({ authorId }: { authorId: string }) {
+const AuthorRow = memo(function AuthorRow({ post, linkProps }: {
+  post: Preview;
+  linkProps: ReturnType<typeof usePostPages<Preview>>["linkProps"];
+}) {
+  return (
+    <li>
+      <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
+        preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+      <p className="hint">
+        {post.community && <><Link href={`/communities/${post.community.id}`}
+          {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
+        <PostTime value={post.publishedAt} />
+      </p>
+    </li>
+  );
+});
+
+export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirmed: boolean }) {
   const url = `/api/posts/author/${encodeURIComponent(authorId)}`;
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parseAuthorPage);
 
-  if (state === "missing") return null;
+  if (!confirmed || state === "missing") return null;
   const showPosts = state !== "loading" && state !== "failed";
   return (
-    <section ref={section} className="author-posts" aria-labelledby="author-posts-title"
+    <section ref={section} tabIndex={-1} className="author-posts" aria-labelledby="author-posts-title"
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
       <h2 id="author-posts-title">Посты автора</h2>
       {state === "loading" && <Message>Загружаем посты…</Message>}
@@ -41,17 +59,7 @@ export function AuthorPosts({ authorId }: { authorId: string }) {
         ? <Message kind="empty">Здесь пока нет постов.</Message>
         : (
           <ol className="entries">
-            {page.items.map(post => (
-              <li key={post.id}>
-                <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
-                  preview={hasContent(post.preview) ? post.preview.trim() : ""} />
-                <p className="hint">
-                  {post.community && <><Link href={`/communities/${post.community.id}`}
-                    {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
-                  <PostTime value={post.publishedAt} />
-                </p>
-              </li>
-            ))}
+            {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
           </ol>
         ))}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}

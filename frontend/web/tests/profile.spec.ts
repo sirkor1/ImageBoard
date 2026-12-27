@@ -364,3 +364,82 @@ test("после ошибок 400, 401 и 500 владелец может сох
   await expect(page.locator("p.reading-text")).toHaveText("Обновление");
   expect(saves).toBe(4);
 });
+
+test("DVP-116 неверный профиль можно перечитать, чужие записи не запрашиваются", async ({ page }) => {
+  const responses = [{ ...profile, userId: visitor.userId }, { ...profile, bio: 10 }, user, null,
+    { ...profile, userId: userId.toUpperCase(), bio: null, displayName: "\u200B" }];
+  let current = 0;
+  let foreign = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route("**/api/posts/author/" + visitor.userId, route => { foreign++; return route.abort(); });
+  await page.route(profileApi, route => route.fulfill(responses[current] ? { json: responses[current] } : { body: "{" }));
+  await page.goto(profilePath);
+  while (current < responses.length - 1) {
+    await expect(page.getByText("Не удалось загрузить профиль.")).toBeVisible();
+    await expect(page.getByLabel("О себе")).toHaveCount(0);
+    current++;
+    const response = page.waitForResponse(profileApi);
+    await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
+    await response;
+  }
+  await expect(page.locator("h1")).toHaveText("Профиль автора");
+  await expect(page.getByLabel("О себе")).toHaveValue("");
+  expect(foreign).toBe(0);
+});
+
+test("DVP-116 чужой результат PUT сохраняет правки без второй записи", async ({ page }) => {
+  let saves = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: profile });
+    saves++;
+    return route.fulfill({ json: { ...profile, ...visitor } });
+  });
+  await page.goto(profilePath);
+  await page.getByLabel("О себе").fill("Новое");
+  await page.getByRole("button", { name: "Сохранить профиль" }).press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("О себе")).toHaveValue("Новое");
+  await expect(page.getByText(profile.bio)).toBeVisible();
+  expect(saves).toBe(1);
+});
+
+test("DVP-115 возвращает фокус на сообщество в профиле", async ({ page }) => {
+  await page.route(sessionApi, route => route.fulfill({ status: 401 }));
+  await page.route(profileApi, route => route.fulfill({ json: profile }));
+  const requests: string[] = [];
+  await page.route(`**/api/posts/author/${userId}*`, route => {
+    const query = new URL(route.request().url()).search;
+    requests.push(query);
+    return route.fulfill({ json: { items: query ? [older] : [newer], hasMore: !query } });
+  });
+  await page.goto(profilePath);
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  const target = page.getByRole("link", { name: community.name });
+  await target.focus();
+  const cursor = requests.at(-1);
+  expect(cursor).toContain(encodeURIComponent(newer.publishedAt));
+  requests.length = 0;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(target).toBeFocused();
+  await expect(page).toHaveURL(profilePath);
+  expect(requests).toEqual(["", cursor]);
+});
+
+test("DVP-118 чтение сессии и постов не ждёт подтверждения профиля", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, async route => {
+    await wait.promise;
+    await route.fulfill({ json: profile });
+  });
+  const url = `**/api/posts/author/${userId}`;
+  await page.route(url, route => route.fulfill({ json: { items: [newer], hasMore: false } }));
+  const started = Promise.all([sessionApi, url].map(pattern => page.waitForResponse(pattern, { timeout: 5000 })));
+  await page.goto(profilePath);
+  await started;
+  await expect(page.getByText(newer.preview)).toHaveCount(0);
+  wait.resolve();
+  await expect(page.getByText(newer.preview)).toBeVisible();
+  await expect(page.getByLabel("О себе")).toBeVisible();
+});

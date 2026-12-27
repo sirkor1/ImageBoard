@@ -9,7 +9,7 @@ namespace ImageBoard.IntegrationTests;
 
 public sealed class IdentityPostgresFixture : IAsyncLifetime
 {
-    private const string ApiPassword = "Test database API password";
+    internal const string ApiPassword = "Test database API password";
     private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18")
         .WithDatabase("imageboard")
         .Build();
@@ -26,6 +26,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         await postgres.StartAsync(timeout.Token);
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
         Assert.True(exitCode == 0, output);
+        await ModuleDatabases.RestrictAsync(ConnectionString);
         var apiConnection = new NpgsqlConnectionStringBuilder(ConnectionString)
         {
             Username = "imageboard_api",
@@ -35,6 +36,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
+            builder.ConfigureServices(services => ModuleDatabases.Configure(services, apiConnection.ConnectionString));
             Telemetry.Configure(builder);
         });
         Client = CreateClient();

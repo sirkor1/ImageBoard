@@ -63,6 +63,7 @@
 }
 .post-meta h1 { font-size: var(--subtitle); }
 .post-text { margin: calc(6 * var(--step)) 0 0; }
+:is(.post-text, .author-posts .hint) + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
 .post > .error { margin-bottom: calc(4 * var(--step)); }
 
 .comments { margin-top: calc(8 * var(--step)); border-top: 1px solid var(--line); }

@@ -52,6 +52,11 @@ for (const [name, path] of Object.entries(states)) {
     ]);
     await page.route("**/api/**", route => {
       const { pathname: url, searchParams } = new URL(route.request().url());
+      if (url.startsWith("/api/votes/") && url.endsWith("/summary")) {
+        const ids: string[] = route.request().postDataJSON().ids;
+        const items = ids.map(id => id === post.id ? { id, score: 12, choice: 1 } : { id, score: 3, choice: 0 });
+        return route.fulfill({ json: { viewerId: author.userId, items } });
+      }
       if (url === `/api/posts/${post.id}/comments/page`) {
         const items = comments.filter(item => item.parentId === searchParams.get("parentId"));
         return route.fulfill({ json: { items, nextCursor: null } });
@@ -108,6 +113,9 @@ for (const [name, path] of Object.entries(states)) {
           await expect(input).toBeFocused();
           await input.fill("Спасибо, попробую пройти в субботу.");
         }
+    }
+    if (["feed", "profile", "post", "long", "reply"].includes(name)) {
+      await expect(main.getByRole("group", { name: /Оценка/ })).toHaveCount(path.startsWith("/posts/") ? 3 : 2);
     }
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -1,5 +1,7 @@
 "use client";
 
+import { Vote, VoteProvider } from "../../voting/votes";
+
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime } from "../../../components/ui/reading";
 import Link from "next/link";
@@ -63,6 +65,7 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
+      <VoteProvider kind="post"><Vote id={result.id} /></VoteProvider>
     </>
   );
 }

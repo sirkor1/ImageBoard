@@ -48,3 +48,24 @@ a.action:hover { background: var(--action-hover); }
 .feed-preview [dir] { white-space: pre-wrap; }
 .open-post { justify-self: start; color: var(--action); font-size: 0.9375rem; }
 .feed-preview:hover .open-post { text-decoration: underline; }
+
+.rating-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(2 * var(--step));
+  max-width: 100%;
+}
+.rating {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--step);
+  min-height: var(--control-height);
+  font-variant-numeric: tabular-nums;
+}
+.rating [aria-live] { min-width: 2ch; text-align: center; font-weight: 600; }
+.rating .action.text { width: var(--control-height); padding: 0; }
+.rating .action.text:not(:disabled):hover { background: var(--soft); }
+.rating .action.text[aria-pressed="true"]:not(:disabled) { background: var(--action); color: var(--surface); }
+.rating .action[aria-pressed="true"] svg { stroke-width: 3; }
+.rating .action[aria-disabled="true"] { cursor: progress; }

@@ -2,14 +2,19 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Message } from "../../../components/ui/controls";
 import { AuthorLink, authorLabel } from "../../author-link";
-import type { Comment } from "./comment-data";
+import type { Comment, Level, Levels } from "./comment-data";
 
 const dates = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
 const virtualThreshold = 100;
 
-type Actions = { signedIn: boolean; choose: (id: string) => void };
+type Actions = {
+  userId?: string;
+  choose: (id: string) => void;
+  remove: (item: Comment) => void;
+  load: (parent: Comment | null, level?: Level, trigger?: HTMLButtonElement) => void;
+};
 type ListProps = Actions & {
-  items: Comment[];
+  levels: Levels;
   byId: Map<string, Comment>;
   focusId?: string;
   onFocused: () => void;
@@ -18,12 +23,14 @@ type ListProps = Actions & {
 type RowProps = Actions & {
   item: Comment;
   parent?: Comment;
-  replies: number;
+  level?: Level;
   expanded: boolean;
   toggle: (id: string) => void;
 };
 
-const CommentRow = memo(function CommentRow({ item, parent, signedIn, choose, replies, expanded, toggle }: RowProps) {
+const CommentRow = memo(function CommentRow({
+  item, parent, userId, choose, remove, level, expanded, toggle, load,
+}: RowProps) {
   return (
     <>
       <div className="field-footer">
@@ -33,45 +40,53 @@ const CommentRow = memo(function CommentRow({ item, parent, signedIn, choose, re
       {parent && <a className="parent-link" href={`#comment-${parent.id}`}>
         В ответ на комментарий · {authorLabel(parent.author.displayName)}
       </a>}
-      <p className="reading-text" dir="auto">{item.text}</p>
+      <p className={item.status === "Active" ? "reading-text" : "hint"} dir="auto">{item.text}</p>
       <div className="comment-actions">
-        {signedIn && <Button variant="text" onClick={() => choose(item.id)}>Ответить</Button>}
-        {replies > 0 && (
-          <Button variant="text" aria-expanded={expanded} onClick={() => toggle(item.id)}>
-            {expanded ? "Свернуть ответы" : `Показать ответы (${replies})`}
+        {userId && item.canReply && <Button variant="text" onClick={() => choose(item.id)}>Ответить</Button>}
+        {(item.hasReplies || level) && (
+          <Button variant="text" aria-expanded={expanded} onClick={event => {
+            if (!expanded && !level) load(item, undefined, event.currentTarget);
+            toggle(item.id);
+          }}>
+            {expanded ? "Свернуть ответы" : "Показать ответы"}
           </Button>
         )}
+        {item.status === "Active" && userId === item.author.userId && (
+          <Button variant="text" onClick={() => remove(item)}>Удалить</Button>
+        )}
       </div>
+      {!item.canReply && <Message kind="empty">Достигнут предел вложенности ответов.</Message>}
     </>
   );
 });
 
-function groupByParent(items: Comment[]) {
-  const groups = new Map<string | null, Comment[]>();
-  for (const item of items) {
-    const group = groups.get(item.parentId);
-    if (group) group.push(item);
-    else groups.set(item.parentId, [item]);
-  }
-  return groups;
-}
+type Pager = { id: string; parent: Comment | null; level: Level; depth: number };
+type Row = Comment | Pager;
 
-// Обходим дерево без рекурсии. Внутри каждого уровня сохраняем порядок API.
-function visibleRows(groups: Map<string | null, Comment[]>, expanded: Set<string>) {
-  const rows: Comment[] = [];
-  const stack = [...(groups.get(null) ?? [])].reverse();
-  while (stack.length) {
-    const item = stack.pop()!;
-    rows.push(item);
-    const children = groups.get(item.id);
-    if (children && expanded.has(item.id)) {
-      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+// Продолжение уровня идёт сразу после его последней видимой ветки.
+function visibleRows(levels: Levels, expanded: Set<string>) {
+  const rows: Row[] = [];
+  const stack: Row[] = [];
+  function push(parent: Comment | null) {
+    const level = levels.get(parent?.id ?? null);
+    if (!level) return;
+    if (level.nextCursor !== null || level.state) {
+      stack.push({ id: "more-" + parent?.id, level, parent, depth: parent ? parent.depth + 1 : 0 });
     }
+    for (let i = level.items.length - 1; i >= 0; i--) stack.push(level.items[i]);
+  }
+  push(null);
+  while (stack.length) {
+    const row = stack.pop()!;
+    rows.push(row);
+    if (!("level" in row) && expanded.has(row.id)) push(row);
   }
   return rows;
 }
 
-export const CommentList = memo(function CommentList({ items, byId, signedIn, choose, focusId, onFocused }: ListProps) {
+export const CommentList = memo(function CommentList({
+  levels, byId, userId, choose, remove, load, focusId, onFocused,
+}: ListProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(() => new Set<string>());
   const toggle = useCallback((id: string) => {
@@ -81,11 +96,11 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
       return next;
     });
   }, []);
-  const groups = useMemo(() => items.length > virtualThreshold ? groupByParent(items) : null, [items]);
-  const rows = useMemo(() => groups ? visibleRows(groups, expanded) : items, [groups, expanded, items]);
+  const virtualized = byId.size > virtualThreshold;
+  const rows = useMemo(() => visibleRows(levels, expanded), [levels, expanded]);
   const key = useCallback((index: number) => rows[index].id, [rows]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLLIElement>({
-    enabled: !!groups,
+    enabled: virtualized,
     count: rows.length,
     getScrollElement: () => viewport.current,
     getItemKey: key,
@@ -111,8 +126,7 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
   }, [windowRows]);
 
   useLayoutEffect(() => {
-    if (!focusId) return;
-    if (!byId.has(focusId)) return onFocused();
+    if (!focusId || !byId.has(focusId)) return;
     const index = rows.findIndex(item => item.id === focusId);
     if (index >= 0) {
       let cancelled = false;
@@ -124,7 +138,7 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
         onFocused();
       }
       // На узком экране высоты соседних строк уточняются после первого кадра.
-      if (groups) virtual.scrollToIndex(index, { align: "start", onSettled: focus });
+      if (virtualized) virtual.scrollToIndex(index, { align: "start", onSettled: focus });
       else focus();
       return () => { cancelled = true; };
     }
@@ -137,34 +151,52 @@ export const CommentList = memo(function CommentList({ items, byId, signedIn, ch
     }
     if (next.size === expanded.size) onFocused();
     else setExpanded(next);
-  }, [byId, expanded, focusId, groups, onFocused, rows, virtual]);
+  }, [byId, expanded, focusId, virtualized, onFocused, rows, virtual]);
 
-  function content(item: Comment) {
-    return <CommentRow item={item} parent={item.parentId ? byId.get(item.parentId) : undefined}
-      signedIn={signedIn} choose={choose} replies={groups?.get(item.id)?.length ?? 0}
-      expanded={expanded.has(item.id)} toggle={toggle} />;
+  function content(row: Row) {
+    if ("level" in row) {
+      const { level, parent } = row;
+      const loading = level.state === "loading";
+      const failed = level.state === "failed";
+      return (
+        <>
+          {failed && <Message kind="error">Не удалось загрузить {parent ? "ответы" : "комментарии"}.</Message>}
+          <Button variant="secondary" aria-disabled={loading} aria-busy={loading}
+            onClick={event => load(parent, level, event.currentTarget)}>
+            {loading ? (parent ? "Загружаем ответы…" : "Загружаем комментарии…")
+              : failed ? "Повторить загрузку" : parent ? "Показать ещё ответы" : "Показать ещё комментарии"}
+          </Button>
+        </>
+      );
+    }
+    return <CommentRow item={row} parent={row.parentId ? byId.get(row.parentId) : undefined}
+      userId={userId} choose={choose} remove={remove} load={load} level={levels.get(row.id)}
+      expanded={expanded.has(row.id)} toggle={toggle} />;
   }
 
-  if (!items.length) return <Message kind="empty">Пока нет комментариев.</Message>;
-  if (!groups) return (
-    <ol>
-      {items.map(item => (
-        <li key={item.id} className={item.parentId ? "reply" : undefined}
-          id={`comment-${item.id}`} tabIndex={-1}>{content(item)}</li>
-      ))}
-    </ol>
-  );
+  function renderRow(row: Row, index: number, start?: number) {
+    const pager = "level" in row;
+    return (
+      <li key={row.id} className={row.depth ? "reply" : undefined} role={pager ? "presentation" : undefined}
+        id={pager ? undefined : `comment-${row.id}`} tabIndex={pager ? undefined : -1}
+        aria-setsize={virtualized && !pager ? rows.length : undefined}
+        aria-posinset={virtualized && !pager ? index + 1 : undefined}
+        data-index={virtualized ? index : undefined} ref={virtualized ? virtual.measureElement : undefined}
+        style={{
+          paddingInlineStart: row.depth ? `calc(${Math.min(row.depth, 5)} * var(--gutter))` : undefined,
+          transform: start !== undefined ? `translateY(${start}px)` : undefined,
+        }}>
+        {content(row)}
+      </li>
+    );
+  }
+
+  if (!byId.size) return <Message kind="empty">Пока нет комментариев.</Message>;
+  if (!virtualized) return <ol>{rows.map((row, index) => renderRow(row, index))}</ol>;
   return (
     <div className="thread-viewport" ref={viewport} tabIndex={0} role="group" aria-label="Ветки комментариев">
       <ol style={{ height: virtual.getTotalSize() }}>
-        {windowRows.map(({ index, start }) => (
-          <li key={rows[index].id} className={rows[index].parentId ? "reply" : undefined}
-            id={`comment-${rows[index].id}`} tabIndex={-1}
-            aria-setsize={rows.length} aria-posinset={index + 1}
-            data-index={index} ref={virtual.measureElement} style={{ transform: `translateY(${start}px)` }}>
-            {content(rows[index])}
-          </li>
-        ))}
+        {windowRows.map(({ index, start }) => renderRow(rows[index], index, start))}
       </ol>
     </div>
   );

@@ -2,16 +2,19 @@
 
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { accountChanges } from "../../account-changes";
 import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
-import { usePostRead, useRefreshOnRestore } from "../use-post-read";
-import { appendItem, createdCommentId, isComment, isDiscussion, type Comment } from "./comment-data";
+import { useRefreshOnRestore } from "../use-post-read";
+import { createdCommentId, isComment, type Comment } from "./comment-data";
+import { useCommentPages } from "./use-comment-pages";
 import { CommentList } from "./comment-list";
 
 const limit = 2000;
 const unconfirmed = "Не удалось подтвердить отправку. Проверьте обсуждение перед повтором.";
+const deletionUnknown = "Не удалось подтвердить удаление. Обнови страницу, чтобы проверить результат.";
+const reasonUnknown = "Не удалось уточнить причину удаления. Обнови страницу, чтобы проверить результат.";
 
 type Session = "loading" | "guest" | "failed" | "signedIn";
 
@@ -62,7 +65,7 @@ type CommentsProps = { postId: string; hidden: boolean; refreshPost: () => void 
 
 export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
   const url = `/api/posts/${postId}/comments`;
-  const { result, refresh, update } = usePostRead(url, postId, isDiscussion);
+  const { result, levels, byId, load, refresh, saved, markDeleted, focusId, focus, onFocused, failedTarget } = useCommentPages(url);
   const session = useCommentSession();
   const [accountChanged, setAccountChanged] = useState(false);
 
@@ -71,36 +74,73 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
     if (result === "missing") refreshPost();
   }, [result, refreshPost]);
 
-  const items = Array.isArray(result) ? result : undefined;
-  const byId = useMemo(() => items && new Map(items.map(item => [item.id, item])), [items]);
   const form = useRef<FormHandle>(null);
   const choose = useCallback((id: string) => form.current?.choose(id), []);
   const [pending, setPending] = useState(false);
-  const [focusId, setFocusId] = useState<string>();
-  const onFocused = useCallback(() => setFocusId(undefined), []);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const removal = useRef<AbortController | null>(null);
+  const userId = session.state === "signedIn" ? session.userId : undefined;
+  const refreshSession = session.refresh;
+
+  useEffect(() => () => removal.current?.abort(), []);
+  const remove = useCallback(async (item: Comment) => {
+    if (removal.current || item.author.userId !== userId || item.status !== "Active") return;
+    if (!window.confirm("Удалить комментарий? Восстановить текст не получится. Ответы останутся.")) return;
+    const request = new AbortController();
+    removal.current = request;
+    setDeleteError("");
+    setDeleting(true);
+    let confirmed = false;
+    const target = url + "/" + item.id;
+    try {
+      const response = await fetch(target, {
+        method: "DELETE", headers: { "X-Expected-User-Id": userId }, signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      if (response.status === 204) {
+        confirmed = true;
+        markDeleted({ ...item, status: "DeletedByAuthor" });
+        focus(item.id);
+        // Повторный DELETE сохраняет исходную причину, в том числе модераторскую.
+        const check = await fetch(target, { cache: "no-store", signal: request.signal });
+        if (check.status === 403 || check.status === 404) return refresh();
+        const current: unknown = check.status === 200 ? await check.json() : null;
+        if (request.signal.aborted) return;
+        if (isComment(current) && current.id === item.id && current.parentId === item.parentId &&
+          current.status !== "Active") markDeleted(current);
+        else setDeleteError(reasonUnknown);
+      } else if (response.status === 401 || response.status === 409) {
+        setDeleteError(response.status === 409 ? "Аккаунт изменился. Комментарий не удалён."
+          : "Сессия завершена. Войди снова, чтобы удалить комментарий.");
+        refreshSession();
+      } else if (response.status === 403 || response.status === 404) {
+        setDeleteError("Пост или комментарий недоступен.");
+        refresh();
+      } else {
+        setDeleteError(deletionUnknown);
+      }
+    } catch {
+      if (!request.signal.aborted) setDeleteError(confirmed ? reasonUnknown : deletionUnknown);
+    } finally {
+      removal.current = null;
+      if (!request.signal.aborted) setDeleting(false);
+    }
+  }, [url, userId, refresh, refreshSession, markDeleted, focus]);
 
   useEffect(() => {
     function followHash() {
       const id = window.location.hash.slice("#comment-".length);
-      if (window.location.hash.startsWith("#comment-") && isUuid(id)) setFocusId(id);
+      focus(window.location.hash.startsWith("#comment-") && isUuid(id) ? id : undefined);
     }
     followHash();
     window.addEventListener("hashchange", followHash);
     return () => window.removeEventListener("hashchange", followHash);
-  }, []);
-
-  function saved(value: unknown, parentId: string | null, id?: string) {
-    if (isComment(value) && value.parentId === parentId && value.author.userId === session.userId) {
-      update(current => appendItem(current, value));
-    } else {
-      update();
-    }
-    setFocusId(id);
-  }
+  }, [focus]);
 
   return (
     <section className="comments" aria-labelledby="discussion" hidden={hidden}
-      aria-describedby={Array.isArray(result) ? "comments-count" : undefined}
+      aria-describedby={byId ? "comments-count" : undefined}
       onInput={accountChanged ? () => setAccountChanged(false) : undefined}
       onClick={event => {
         // App Router сохраняет маршрут в записи, созданной через публичный History API.
@@ -109,10 +149,10 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
           !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
           event.preventDefault();
           if (link.hash !== window.location.hash) window.history.pushState(null, "", link.hash);
-          setFocusId(link.hash.slice("#comment-".length));
+          focus(link.hash.slice("#comment-".length));
         }
       }}>
-      <h2 id="discussion">Комментарии{Array.isArray(result) && <span id="comments-count" aria-hidden="true">{result.length}</span>}</h2>
+      <h2 id="discussion">Комментарии{byId && <span id="comments-count" aria-hidden="true">Загружено {byId.size}</span>}</h2>
       {result === "loading" && <Message>Загружаем комментарии…</Message>}
       {result === "missing" && <Message kind="error">Обсуждение недоступно.</Message>}
       {result === "failed" && (
@@ -121,14 +161,22 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
           <Button variant="secondary" onClick={refresh}>Повторить загрузку</Button>
         </>
       )}
-      {items && byId && (
-        <fieldset className="comment-list" disabled={pending}>
-          <CommentList items={items} byId={byId} signedIn={session.state === "signedIn"} choose={choose}
+      {levels && byId && (
+        <fieldset className="comment-list" disabled={pending || deleting}>
+          <CommentList levels={levels} byId={byId} userId={userId} choose={choose} load={load} remove={remove}
             focusId={hidden ? undefined : focusId} onFocused={onFocused} />
         </fieldset>
       )}
+      {failedTarget && byId && (
+        <>
+          <Message kind="error">Не удалось открыть комментарий по ссылке.</Message>
+          <Button variant="secondary" onClick={() => focus(failedTarget)}>Повторить переход</Button>
+        </>
+      )}
+      {deleteError && <Message kind="error">{deleteError}</Message>}
       {accountChanged && <Message kind="error">Аккаунт изменился. Комментарий не отправлен.</Message>}
       <CommentForm key={session.userId} ref={form} url={url} byId={byId} session={session}
+        focus={focus}
         onAccountChanged={() => setAccountChanged(true)}
         refresh={refresh} saved={saved} pending={pending} setPending={setPending} />
     </section>
@@ -142,14 +190,15 @@ type FormProps = {
   url: string;
   byId?: Map<string, Comment>;
   session: ReturnType<typeof useCommentSession>;
+  focus: (id: string) => void;
   onAccountChanged: () => void;
   refresh: () => void;
-  saved: (value: unknown, parentId: string | null, id?: string) => void;
+  saved: (value: Comment | undefined, parent: Comment | null, id?: string) => void;
   pending: boolean;
   setPending: (pending: boolean) => void;
 };
 
-function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved, pending, setPending }: FormProps) {
+function CommentForm({ ref, url, byId, session, focus, onAccountChanged, refresh, saved, pending, setPending }: FormProps) {
   const [text, setText] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -157,6 +206,10 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
   const input = useRef<HTMLTextAreaElement>(null);
   const submission = useRef<AbortController | null>(null);
   const signedIn = session.state === "signedIn";
+
+  useRefreshOnRestore(useCallback(() => {
+    if (parentId && !pending) focus(parentId);
+  }, [focus, parentId, pending]));
 
   useEffect(() => () => {
     submission.current?.abort();
@@ -166,7 +219,7 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
 
   const receipt = confirmation && <Message>{confirmation}</Message>;
   if (!byId) return receipt;
-  const target = parentId && byId.get(parentId);
+  const target = parentId ? byId.get(parentId) : null;
 
   function choose(id: string | null) {
     setParentId(id);
@@ -177,7 +230,7 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!signedIn || !session.userId || pending || (parentId && !target)) return;
+    if (!signedIn || !session.userId || pending || (parentId && !target?.canReply)) return;
     if (!hasContent(text)) return setError("Проверьте текст комментария. Одних пробелов или невидимых знаков недостаточно.");
     if (text.length > limit) return setError("Проверьте текст комментария.");
     const request = new AbortController();
@@ -200,7 +253,9 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
         setConfirmation(parentId ? "Ответ сохранён." : "Комментарий сохранён.");
         setText("");
         setParentId(null);
-        saved(body, parentId, id);
+        const valid = isComment(body) && body.parentId === parentId && body.author.userId === session.userId &&
+          body.depth === (target ? target.depth + 1 : 0);
+        saved(valid ? body : undefined, target ?? null, id);
       } else if (response.status === 409) {
         onAccountChanged();
         session.refresh();
@@ -211,7 +266,9 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
         setError("Пост или исходный комментарий больше недоступен.");
         refresh();
       } else if (response.status === 400) {
-        setError("Проверьте текст комментария.");
+        const problem = await response.json().catch(() => null);
+        setError(problem?.errors?.parentId ? "Достигнут предел вложенности. Выбери другой комментарий."
+          : "Проверьте текст комментария.");
       } else {
         setError(unconfirmed);
       }
@@ -250,7 +307,7 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
           {receipt}
           {error && <p id="comment-error" role="alert" className="error">{error}</p>}
           <div className="field-footer">
-            <Button type="submit" pending={pending} disabled={!!parentId && !target}>
+            <Button type="submit" pending={pending} disabled={!!parentId && !target?.canReply}>
               {pending ? "Отправляем…" : parentId ? "Отправить ответ" : "Отправить комментарий"}
             </Button>
           </div>

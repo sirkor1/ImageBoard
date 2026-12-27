@@ -6,7 +6,20 @@ export type Comment = {
   text: string;
   createdAt: string;
   author: { userId: string; displayName: string };
+  depth: number;
+  status: "Active" | "DeletedByAuthor" | "DeletedByModerator";
+  hasReplies: boolean;
+  canReply: boolean;
 };
+
+export type Level = {
+  items: Comment[];
+  // undefined — показаны только локальные записи или путь по якорю, null — дошли до конца.
+  nextCursor?: string | null;
+  state?: "loading" | "failed";
+};
+
+export type Levels = Map<string | null, Level>;
 
 export function createdCommentId(body: unknown, response: Response): string | undefined {
   if (body && typeof body === "object" && "id" in body && isUuid(body.id)) return body.id;
@@ -35,31 +48,33 @@ export function isComment(value: unknown): value is Comment {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<Comment>;
   return isUuid(item.id) && (item.parentId === null || (isUuid(item.parentId) && item.id !== item.parentId)) &&
+    typeof item.depth === "number" && Number.isSafeInteger(item.depth) && item.depth <= 2_147_483_647 &&
+    (item.parentId ? item.depth > 0 : item.depth === 0) &&
+    (item.status === "Active" || item.status === "DeletedByAuthor" || item.status === "DeletedByModerator") &&
+    typeof item.hasReplies === "boolean" && typeof item.canReply === "boolean" &&
     hasContent(item.text) && isUuid(item.author?.userId) && typeof item.author.displayName === "string" &&
     typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt));
 }
 
-export function isDiscussion(value: unknown): value is Comment[] {
-  if (!Array.isArray(value)) return false;
-  const parents = new Map<string, string | null>();
-  for (const item of value) {
-    if (!isComment(item) || parents.has(item.id)) return false;
-    parents.set(item.id, item.parentId);
+function visibleComment(item: Comment): Comment {
+  if (item.status === "Active") return item;
+  const text = item.status === "DeletedByAuthor" ? "Комментарий удалён пользователем" : "Комментарий удалён модератором";
+  return { ...item, text };
+}
+
+export function parsePage(value: unknown, parent: Comment | null, cursor?: string): Level | null {
+  if (!value || typeof value !== "object") return null;
+  const { items, nextCursor } = value as Partial<Level>;
+  if (!Array.isArray(items) || !(nextCursor === null || (hasContent(nextCursor) && nextCursor !== cursor && items.length))) {
+    return null;
   }
-  // Каждый путь должен вести к корню. Запоминаем проверенные участки для глубоких веток.
-  const checked = new Set<string>();
-  for (const id of parents.keys()) {
-    if (checked.has(id)) continue;
-    let current: string | null = id;
-    const path = new Set<string>();
-    while (current && !checked.has(current)) {
-      if (path.has(current) || !parents.has(current)) return false;
-      path.add(current);
-      current = parents.get(current)!;
-    }
-    for (const ancestor of path) checked.add(ancestor);
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (!isComment(item) || item.parentId !== (parent?.id ?? null) ||
+      item.depth !== (parent ? parent.depth + 1 : 0) || ids.has(item.id)) return null;
+    ids.add(item.id);
   }
-  return true;
+  return { items: items.map(visibleComment), nextCursor };
 }
 
 // Date.parse отбрасывает доли миллисекунды, которые участвуют в порядке PostgreSQL.
@@ -68,17 +83,24 @@ function microseconds(time: string) {
   return Date.parse(time) * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
 }
 
-export function appendItem(items: Comment[], created: Comment): Comment[] {
-  if (items.some(item => item.id === created.id)) return items;
-  const time = microseconds(created.createdAt);
-  const next = items.slice();
-  let index = items.length;
-  while (index > 0) {
-    const previous = items[index - 1];
-    const earlier = microseconds(previous.createdAt);
-    if (earlier < time || (earlier === time && previous.id < created.id)) break;
-    index--;
+// Страница могла уйти на сервер до локального добавления или удаления.
+export function mergeItems(items: Comment[], incoming: Comment[]): Comment[] {
+  const byId = new Map(items.map(item => [item.id, item]));
+  for (const item of incoming) {
+    const previous = byId.get(item.id);
+    if (!previous || previous.status === "Active" || item.status === "DeletedByModerator") {
+      byId.set(item.id, visibleComment(item));
+    }
   }
-  next.splice(index, 0, created);
+  return [...byId.values()].sort((a, b) => microseconds(a.createdAt) - microseconds(b.createdAt) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+export function insertComments(levels: Levels, items: Comment[], parent?: Comment): Levels {
+  const next = new Map(levels);
+  for (const item of items) {
+    const level = next.get(item.parentId) ?? { items: [], nextCursor: parent?.hasReplies === false ? null : undefined };
+    next.set(item.parentId, { ...level, items: mergeItems(level.items, [item]) });
+  }
   return next;
 }

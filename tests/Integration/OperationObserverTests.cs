@@ -9,6 +9,7 @@ using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
 using ImageBoard.Modules.Voting;
+using ImageBoard.Modules.Moderation;
 using ImageBoard.Observability;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -195,7 +196,7 @@ public sealed class OperationObserverTests
     public void EveryDeclaredTelemetryValueHasAStableExternalName()
     {
         var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule),
-            typeof(PostsModule), typeof(FeedModule), typeof(CommentsModule), typeof(VotingModule) };
+            typeof(PostsModule), typeof(FeedModule), typeof(CommentsModule), typeof(VotingModule), typeof(ModerationModule) };
         var names = modules.SelectMany(module => module.Assembly.GetTypes())
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
@@ -245,6 +246,15 @@ public sealed class OperationObserverTests
             ["PostOperation.Previews"] = "posts.previews",
             ["VoteOperation.PostScores"] = "voting.post_scores",
             ["CommentOperation.Create"] = "comments.create",
+            ["CommentOperation.ActivePost"] = "comments.active_post",
+            ["ReportOperation.Submit"] = "moderation.submit",
+            ["ReportOperation.Queue"] = "moderation.queue",
+            ["ReportOperation.Access"] = "moderation.access",
+            ["ReportRejection.InvalidInput"] = "invalid_input",
+            ["ReportRejection.AccountChanged"] = "account_changed",
+            ["ReportRejection.NotFound"] = "not_found",
+            ["ReportRejection.Forbidden"] = "forbidden",
+            ["ReportRejection.InvalidCursor"] = "invalid_cursor",
             ["CommentOperation.Get"] = "comments.get",
             ["CommentOperation.List"] = "comments.list",
             ["CommentOperation.Context"] = "comments.context",

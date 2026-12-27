@@ -1,0 +1,124 @@
+openapi: 3.0.3
+info:
+  title: Жалобы ImageBoard
+  version: 1.0.0
+security:
+  - Session: []
+paths:
+  /api/moderation/access:
+    get:
+      operationId: getModerationAccess
+      summary: Проверить право открыть очередь
+      parameters:
+        - $ref: '#/components/parameters/ExpectedUser'
+      responses:
+        '200':
+          description: Назначение модератором площадки для текущей сессии
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [canModerate]
+                properties:
+                  canModerate: { type: boolean }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Changed' }
+        '500': { $ref: '#/components/responses/Failure' }
+  /api/moderation/reports:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
+    post:
+      operationId: submitReport
+      summary: Пожаловаться на доступный пост или активный комментарий
+      description: Повтор для открытой жалобы того же читателя на ту же цель сохраняет номер и причину. Видимость материала не меняется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportTarget'
+      responses:
+        '201':
+          description: Жалоба зарегистрирована
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '200':
+          description: Номер уже открытой жалобы
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Материал недоступен }
+        '409': { $ref: '#/components/responses/Changed' }
+        '415': { description: Требуется JSON }
+        '500': { $ref: '#/components/responses/Failure' }
+    get:
+      operationId: getPendingReports
+      summary: Очередь назначенного модератора площадки
+      description: По возрастанию времени и UUID. Без сведений о заявителе. Все ответы API модерации имеют Cache-Control no-store.
+      parameters:
+        - name: cursor
+          in: query
+          description: Одно значение nextCursor из предыдущего ответа
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Страница открытых жалоб
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/ReportTarget'
+                        - type: object
+                          required: [id, postId, status, createdAt]
+                          properties:
+                            id: { type: string, format: uuid }
+                            postId: { type: string, format: uuid }
+                            status: { type: string, enum: [pending] }
+                            createdAt: { type: string, format: date-time }
+                  nextCursor: { type: string, format: uuid, nullable: true }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Нет назначения модератором площадки }
+        '409': { $ref: '#/components/responses/Changed' }
+        '500': { $ref: '#/components/responses/Failure' }
+components:
+  securitySchemes:
+    Session:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
+  parameters:
+    ExpectedUser:
+      in: header
+      name: X-Expected-User-Id
+      description: UUID пользователя, для которого открыта страница. Веб-клиент передаёт при каждом запросе.
+      schema: { type: string, format: uuid }
+  schemas:
+    ReportTarget:
+      type: object
+      required: [targetType, targetId, reason]
+      properties:
+        targetType: { type: string, enum: [post, comment] }
+        targetId: { type: string, format: uuid }
+        reason: { type: string, enum: [spam, abuse, danger, other] }
+    Receipt:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+  responses:
+    Invalid: { description: Недопустимые параметры или тело запроса }
+    Unauthorized: { description: Нужна активная сессия }
+    Changed: { description: Аккаунт изменился }
+    Failure: { description: Внутренняя ошибка }

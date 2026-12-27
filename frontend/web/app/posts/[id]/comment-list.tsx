@@ -1,4 +1,5 @@
 import { Vote } from "../../voting/votes";
+import { ReportButton } from "../../moderation/report-form";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Message } from "../../../components/ui/controls";
@@ -57,6 +58,7 @@ const CommentRow = memo(function CommentRow({
         {item.status === "Active" && userId === item.author.userId && (
           <Button variant="text" onClick={() => remove(item)}>Удалить</Button>
         )}
+        {item.status === "Active" && userId && <ReportButton targetType="comment" targetId={item.id} />}
       </div>
       {!item.canReply && <Message kind="empty">Достигнут предел вложенности ответов.</Message>}
     </>

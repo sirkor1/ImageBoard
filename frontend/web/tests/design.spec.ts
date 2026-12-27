@@ -35,7 +35,7 @@ test("шапка сохраняет ссылки и порядок фокуса 
   const id = "30000000-0000-4000-8000-000000000001";
   await page.route("**/api/**", route => route.fulfill({ status: 404 }));
   for (const path of ["/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
-    "/communities/new", "/communities/" + id]) {
+    "/communities/new", "/communities/" + id, "/moderation"]) {
     await page.goto(path);
     const header = page.getByRole("banner");
     await expect(header).toHaveCount(1);

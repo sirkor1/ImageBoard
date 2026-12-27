@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mockReaderAccess } from "./mock-moderation";
+
+test.beforeEach(mockReaderAccess);
 
 const id = "44bd7c17-028e-430f-ad03-3741750bafbf";
 const path = `/communities/${id}`;

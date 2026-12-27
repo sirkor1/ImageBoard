@@ -3,6 +3,7 @@ using ImageBoard.Modules.Comments;
 using ImageBoard.Modules.Communities;
 using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
+using ImageBoard.Modules.Moderation;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
 using ImageBoard.Modules.Voting;
@@ -17,6 +18,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddControllers().AddIdentityControllers()
     .AddApplicationPart(typeof(CommentsModule).Assembly)
     .AddApplicationPart(typeof(VotingModule).Assembly)
+    .AddApplicationPart(typeof(ModerationModule).Assembly)
     .AddApplicationPart(typeof(UsersModule).Assembly)
     .AddApplicationPart(typeof(PostsModule).Assembly)
     .AddApplicationPart(typeof(FeedModule).Assembly)
@@ -31,6 +33,7 @@ builder.Services.AddCommunitiesModule(ConfigureDatabase);
 builder.Services.AddPostsModule(ConfigureDatabase);
 builder.Services.AddCommentsModule(ConfigureDatabase);
 builder.Services.AddVotingModule(ConfigureDatabase);
+builder.Services.AddModerationModule(ConfigureDatabase);
 builder.Services.AddFeedModule();
 if (string.IsNullOrWhiteSpace(connectionString))
 {
@@ -59,6 +62,20 @@ else
 var app = builder.Build();
 app.UseExceptionHandler(new ExceptionHandlerOptions { SuppressDiagnosticsCallback = _ => true });
 app.UseMiddleware<RequestExceptionTelemetry>();
+// Авторизация и разбор тела могут завершить запрос до выполнения фильтров MVC.
+app.Use((context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api/moderation"))
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+    }
+
+    return next(context);
+});
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();

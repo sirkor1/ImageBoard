@@ -34,12 +34,20 @@ const states = {
   create: "/communities/new", community: `/communities/${community.id}`,
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
   post: `/posts/${post.id}`, long: `/posts/${post.id}`, reply: `/posts/${post.id}`,
+  report: `/posts/${post.id}`, moderation: "/moderation",
 };
 
 for (const [name, path] of Object.entries(states)) {
   test(name, async ({ page }) => {
     const responses = new Map<string, unknown>([
       ["/api/identity/session", author],
+      ["/api/moderation/access", { canModerate: false }],
+      ["/api/moderation/reports", { nextCursor: null, items: [
+        { id: uuid(8), targetType: "post", targetId: post.id, postId: post.id, reason: "spam",
+          createdAt: "2026-06-14T07:21:00Z", status: "pending" },
+        { id: uuid(9), targetType: "comment", targetId: comment.id, postId: post.id, reason: "danger",
+          createdAt: "2026-06-14T07:30:00Z", status: "pending" },
+      ] }],
       [`/api/users/${author.userId}/profile`, author],
       [`/api/communities/${community.id}`, community],
       [`/api/communities/${community.id}/membership`, { role: "member", canPublish: true }],
@@ -75,6 +83,10 @@ for (const [name, path] of Object.entries(states)) {
         break;
       case "account":
         await expect(main.getByRole("link", { name: author.displayName })).toBeVisible();
+        break;
+      case "moderation":
+        await expect(main.getByText("Конец очереди")).toBeVisible();
+        await main.getByRole("link", { name: "Открыть комментарий" }).focus();
         break;
       case "feed":
       case "hot":
@@ -119,8 +131,13 @@ for (const [name, path] of Object.entries(states)) {
     if (["feed", "hot", "profile", "post", "long", "reply"].includes(name)) {
       await expect(main.getByRole("group", { name: /Оценка/ })).toHaveCount(path.startsWith("/posts/") ? 3 : 2);
     }
+    if (name === "report") {
+      await expect(main.getByRole("group", { name: /Оценка/ })).toHaveCount(3);
+      await main.getByRole("button", { name: "Пожаловаться на пост" }).press("Enter");
+      await expect(main.getByRole("combobox", { name: "Причина жалобы" })).toBeFocused();
+    }
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
+    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: name !== "report" });
   });
 }

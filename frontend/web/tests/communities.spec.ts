@@ -1,4 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mockReaderAccess } from "./mock-moderation";
+
+test.beforeEach(mockReaderAccess);
 
 const api = "**/api/communities";
 const id = "44bd7c17-028e-430f-ad03-3741750bafbf";

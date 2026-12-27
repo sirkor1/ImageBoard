@@ -111,6 +111,7 @@ export function SessionPanel() {
           displayName={author?.userId === session.userId ? author.displayName : session.username} /></strong></p>
         <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>
         <p><ActionLink variant="secondary" href="/communities/new">Создать сообщество</ActionLink></p>
+        {signal && <ModerationLink key={session.userId} userId={session.userId} signal={signal} update={update} />}
         {error && <Message kind="error">{error}</Message>}
         <Button variant="text" onClick={signOut} pending={pending}>{pending ? "Выходим…" : "Выйти"}</Button>
       </section>
@@ -141,4 +142,35 @@ export function SessionPanel() {
       )}
     </section>
   );
+}
+
+function ModerationLink({ userId, signal, update }: {
+  userId: string;
+  signal: AbortSignal;
+  update: ReturnType<typeof useSession>["update"];
+}) {
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    async function check() {
+      try {
+        const response = await fetch("/api/moderation/access", {
+          cache: "no-store", signal: request.signal, headers: { "X-Expected-User-Id": userId },
+        });
+        if (response.status === 401 || response.status === 409) {
+          const current = await readSession(request.signal);
+          if (!request.signal.aborted && !signal.aborted) update(current, signal);
+          return;
+        }
+        const access = response.status === 200 ? await response.json() : null;
+        if (!request.signal.aborted && access?.canModerate === true) setAllowed(true);
+      } catch {
+        // Пока назначение не подтверждено, оставляем только обычные действия аккаунта.
+      }
+    }
+    void check();
+    return () => request.abort();
+  }, [userId, signal, update]);
+
+  return allowed ? <p><ActionLink variant="secondary" href="/moderation">Очередь жалоб</ActionLink></p> : null;
 }

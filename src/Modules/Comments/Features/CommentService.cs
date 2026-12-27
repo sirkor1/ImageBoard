@@ -86,6 +86,22 @@ internal sealed partial class CommentService(
         }
     }
 
+    public async Task<Guid?> GetActivePostIdAsync(Guid commentId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.ActivePost.TelemetryName());
+        var postId = await database.Comments
+            .Where(row => row.Id == commentId && row.Status == CommentStatus.Active)
+            .Select(row => (Guid?)row.PostId).SingleOrDefaultAsync(cancellationToken);
+        if (postId is null || !await posts.CanReadAsync(postId.Value, cancellationToken))
+        {
+            operation.Rejected(CommentRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        operation.Success();
+        return postId;
+    }
+
     public async Task<IReadOnlySet<Guid>> FilterActiveAsync(Guid[] ids, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.FilterActive.TelemetryName());

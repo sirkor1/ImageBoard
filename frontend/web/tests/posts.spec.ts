@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockRatings } from "./mock-ratings";
+import { mockReaderAccess } from "./mock-moderation";
 
 test.beforeEach(mockRatings);
+test.beforeEach(mockReaderAccess);
 
 const choices = "**/api/communities/publishable";
 const posts = "**/api/posts";

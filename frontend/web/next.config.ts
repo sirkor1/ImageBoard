@@ -10,6 +10,8 @@ const config: NextConfig = {
   },
   async rewrites() {
     return [
+      { source: "/api/moderation/access", destination: `${apiOrigin}/api/moderation/access` },
+      { source: "/api/moderation/reports", destination: `${apiOrigin}/api/moderation/reports` },
       { source: "/api/votes/:kind/:target", destination: `${apiOrigin}/api/votes/:kind/:target` },
       { source: "/api/feed/fresh", destination: `${apiOrigin}/api/feed/fresh` },
       { source: "/api/feed/hot", destination: `${apiOrigin}/api/feed/hot` },

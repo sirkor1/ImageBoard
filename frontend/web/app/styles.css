@@ -63,8 +63,27 @@
 }
 .post-meta h1 { font-size: var(--subtitle); }
 .post-text { margin: calc(6 * var(--step)) 0 0; }
-:is(.post-text, .author-posts .hint) + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
+.post-text + .comment-actions, .author-posts .hint + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
 .post > .error { margin-bottom: calc(4 * var(--step)); }
+
+.report-dialog {
+  width: min(var(--form-width), 100% - 2 * var(--gutter));
+  padding: var(--gutter);
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.report-dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+.report-dialog .field-footer { align-items: center; }
+.report-dialog p + button { margin-top: calc(4 * var(--step)); }
+.report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: calc(4 * var(--step));
+  margin-block: var(--step) calc(2 * var(--step));
+}
+.report-meta + a:hover { text-decoration: underline; }
 
 .comments { margin-top: calc(8 * var(--step)); border-top: 1px solid var(--line); }
 .comments h2 { margin-top: calc(6 * var(--step)); }

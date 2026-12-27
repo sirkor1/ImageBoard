@@ -150,6 +150,21 @@ Content-Type: application/json
 
 { "ids": ["{{commentId}}"] }
 
+### После входа. При первом обращении 201, при повторе 200 с тем же номером
+POST {{api}}/api/moderation/reports
+X-Expected-User-Id: {{userId}}
+Content-Type: application/json
+
+{ "targetType": "comment", "targetId": "{{commentId}}", "reason": "spam" }
+
+### Доступ текущего аккаунта к очереди
+GET {{api}}/api/moderation/access
+X-Expected-User-Id: {{userId}}
+
+### Открытые жалобы. Для следующей страницы передай ?cursor=<nextCursor>
+GET {{api}}/api/moderation/reports
+X-Expected-User-Id: {{userId}}
+
 ### Неверные данные. Ожидается 401.
 POST {{api}}/api/identity/session
 Content-Type: application/json

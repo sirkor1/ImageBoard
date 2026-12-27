@@ -74,5 +74,12 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 			return fmt.Errorf("не удалось выдать права локальному API в voting: %w", err)
 		}
 	}
+	if phase == "all" || phase == "moderation" {
+		if _, err := tx.ExecContext(ctx, `
+			GRANT USAGE ON SCHEMA moderation TO imageboard_api;
+			GRANT SELECT, INSERT ON moderation.reports TO imageboard_api;`); err != nil {
+			return fmt.Errorf("не удалось выдать права локальному API в moderation: %w", err)
+		}
+	}
 	return tx.Commit()
 }

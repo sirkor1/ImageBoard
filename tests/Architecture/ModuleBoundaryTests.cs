@@ -70,6 +70,11 @@ public sealed class ModuleBoundaryTests
         Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", votingDependencies);
         Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", votingDependencies);
         Assert.Contains("ImageBoard.Modules.Comments.Contracts.IPublicComments", votingDependencies);
+        var reportDependencies = assemblies.Where(assembly => assembly.Module == "Moderation")
+            .SelectMany(assembly => assembly.Dependencies).Select(dependency => dependency.TypeName).ToArray();
+        Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", reportDependencies);
+        Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", reportDependencies);
+        Assert.Contains("ImageBoard.Modules.Comments.Contracts.IPublicComments", reportDependencies);
     }
 
     private static string[] MissingIdentityContracts(ModuleAssembly[] assemblies)

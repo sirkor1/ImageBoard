@@ -8,7 +8,8 @@ import { usePostRead } from "../use-post-read";
 import { hasContent, isUuid } from "../../api-values";
 import { AuthorLink, authorLabel } from "../../author-link";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
-import { Comments } from "./comments";
+import { ReportButton, ReportProvider } from "../../moderation/report-form";
+import { Comments, useCommentSession } from "./comments";
 
 type Post = {
   id: string;
@@ -31,19 +32,23 @@ function isPost(value: unknown, id: string): value is Post {
 
 export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
+  const session = useCommentSession();
+  const hidden = typeof result === "string";
 
   if (result === "missing") return <h1>Пост недоступен</h1>;
 
   return (
     <VoteProvider key={id}>
-      {result === "loading" ? <Message>Загружаем пост…</Message> : result === "failed" ? (
-        <>
-          <Message kind="error">Не удалось загрузить пост.</Message>
-          <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
-        </>
-      ) : <PostContent result={result} />}
-      {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
-      <Comments postId={id} hidden={typeof result === "string"} refreshPost={refresh} />
+      <ReportProvider userId={!hidden && session.state === "signedIn" ? session.userId : undefined}>
+        {result === "loading" ? <Message>Загружаем пост…</Message> : result === "failed" ? (
+          <>
+            <Message kind="error">Не удалось загрузить пост.</Message>
+            <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
+          </>
+        ) : <PostContent result={result} />}
+        {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
+        <Comments postId={id} hidden={hidden} refreshPost={refresh} session={session} />
+      </ReportProvider>
     </VoteProvider>
   );
 }
@@ -64,7 +69,10 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
-      <Vote id={result.id} />
+      <div className="comment-actions">
+        <Vote id={result.id} />
+        <ReportButton targetType="post" targetId={result.id} />
+      </div>
     </>
   );
 }

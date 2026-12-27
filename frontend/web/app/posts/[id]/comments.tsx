@@ -19,7 +19,7 @@ const reasonUnknown = "Не удалось уточнить причину уд�
 
 type Session = "loading" | "guest" | "failed" | "signedIn";
 
-function useCommentSession() {
+export function useCommentSession() {
   const [userId, setUserId] = useState<string>();
   const [state, setState] = useState<Session>("loading");
   const [attempt, setAttempt] = useState(0);
@@ -56,7 +56,12 @@ function useCommentSession() {
   return { userId, state, refresh };
 }
 
-type CommentsProps = { postId: string; hidden: boolean; refreshPost: () => void };
+type CommentsProps = {
+  postId: string;
+  hidden: boolean;
+  refreshPost: () => void;
+  session: ReturnType<typeof useCommentSession>;
+};
 
 function commentIdFromHash() {
   const { hash } = window.location;
@@ -64,7 +69,7 @@ function commentIdFromHash() {
   return hash.startsWith("#comment-") && isUuid(id) ? id : undefined;
 }
 
-export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
+export function Comments({ postId, hidden, refreshPost, session }: CommentsProps) {
   const url = `/api/posts/${postId}/comments`;
   const { result, levels, byId, load, refresh, saved, markDeleted, target, focus, onHandled, failedTarget } = useCommentPages(url);
   const ratings = useVoteStore("comment");
@@ -76,7 +81,6 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
     ratings.setLoadedComments(ids);
   }, [byId, ratings]);
 
-  const session = useCommentSession();
   const [accountChanged, setAccountChanged] = useState(false);
 
   // Отказ POST может относиться только к родителю. Перепроверяем пост после отказа чтения всего обсуждения.

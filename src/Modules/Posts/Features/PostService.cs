@@ -8,17 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts.Features;
 
-public sealed record CreatePostResult(Guid? Id, PostRejection? Rejection);
-
-public sealed record PostCursor(DateTimeOffset PublishedAt, Guid Id);
-
-public interface IPostService
-{
-    Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken);
-    Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken);
-    Task<AuthorPostsPage?> ListAuthorAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken);
-}
-
 internal sealed class PostService(
     PostsDbContext database,
     ICommunityPermissions permissions,
@@ -28,7 +17,7 @@ internal sealed class PostService(
     OperationObserver observer,
     ILogger<PostService> logger) : IPostService, IPublicPosts
 {
-    public async Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken)
+    public async Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostInput input, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Create.TelemetryName());
         if (expectedUserId.HasValue && expectedUserId != authorId)
@@ -39,7 +28,7 @@ internal sealed class PostService(
             return new(null, PostRejection.AccountChanged);
         }
 
-        if (request.CommunityId is { } communityId &&
+        if (input.CommunityId is { } communityId &&
             !await permissions.CanPublishAsync(communityId, authorId, cancellationToken))
         {
             var reason = PostRejection.PublishingDenied.TelemetryName();
@@ -52,8 +41,8 @@ internal sealed class PostService(
         {
             Id = Guid.NewGuid(),
             AuthorId = authorId,
-            CommunityId = request.CommunityId,
-            Text = request.Text.Trim(),
+            CommunityId = input.CommunityId,
+            Text = input.Text.Trim(),
             PublishedAt = clock.GetUtcNow()
         };
         database.Posts.Add(post);
@@ -64,10 +53,24 @@ internal sealed class PostService(
         return new(post.Id, null);
     }
 
-    public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken) =>
-        await GetAsync(id, cancellationToken) is not null;
+    public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.CanRead.TelemetryName());
+        var post = await VisiblePosts.Where(row => row.Id == id)
+            .Select(row => new { row.AuthorId, row.CommunityId }).SingleOrDefaultAsync(cancellationToken);
+        if (post is null ||
+            (post.CommunityId is { } communityId && !await communities.ExistsAsync(communityId, cancellationToken)) ||
+            !await profiles.ExistsAsync(post.AuthorId, cancellationToken))
+        {
+            operation.Rejected(PostRejection.NotFound.TelemetryName());
+            return false;
+        }
 
-    public async Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
+        operation.Success();
+        return true;
+    }
+
+    public async Task<PostDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());
         var post = await VisiblePosts.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
@@ -124,9 +127,12 @@ internal sealed class PostService(
     private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
         PostCursor? before, int count, CancellationToken cancellationToken)
     {
-        var items = new List<PostPreview>(count);
+        const int scanSize = 256;
+        var batchSize = Math.Min(count, scanSize);
+        var items = new List<PostPreview>(batchSize);
         while (items.Count < count)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var remaining = query;
             if (before is not null)
             {
@@ -135,7 +141,7 @@ internal sealed class PostService(
             }
 
             var rows = await remaining.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
-                .Take(count)
+                .Take(batchSize)
                 .Select(row => new { row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
                 .ToArrayAsync(cancellationToken);
             if (rows.Length == 0) break;
@@ -161,7 +167,8 @@ internal sealed class PostService(
                 if (items.Count == count) break;
             }
 
-            if (rows.Length < count) break;
+            if (rows.Length < batchSize) break;
+            batchSize = scanSize;
             // Пропуски из-за недоступных авторов и сообществ не должны обрывать страницу.
             before = new(rows[^1].PublishedAt, rows[^1].Id);
         }

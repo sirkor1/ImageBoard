@@ -68,6 +68,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM public.goose_db_version WHERE version_id = 20261226191300 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM comments.goose_db_version WHERE version_id = 20261226191300 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM comments.goose_db_version WHERE version_id = 20261227164519 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -238,6 +240,187 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, pg_current_snapshot())"));
     }
 
+    private async Task MigrateLegacyCommentsAsync(bool includeParentIndex)
+    {
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-comments-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Comments", "Persistence", "Migrations");
+            var files = new List<string> { "20261226191300_create_comments.sql" };
+            if (includeParentIndex)
+            {
+                files.Add("20261227154910_index_parent_replies.sql");
+            }
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            foreach (var file in files)
+            {
+                File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, file),
+                    Path.Combine(previous.FullName, path, file));
+            }
+            var (exit, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "comments", sqlRoot: previous.FullName);
+            Assert.True(exit == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ParentIndexUpgradePreservesReplies()
+    {
+        await MigrateLegacyCommentsAsync(includeParentIndex: false);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at)
+            VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Корень', now());
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT gen_random_uuid(), post_id, id, gen_random_uuid(), 'Ответ', now() FROM comments.comments;
+            """);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.True(await ScalarAsync<bool>(connection,
+            "SELECT to_regclass('comments.ix_comments_post_parent_created') IS NOT NULL"));
+        Assert.Equal("Ответ", await ScalarAsync<string>(connection, """
+            SELECT c.text FROM comments.comments p JOIN comments.comments c
+              ON c.post_id = p.post_id AND c.parent_id = p.id WHERE p.text = 'Корень'
+            """));
+    }
+
+    [Fact]
+    public async Task CommentUpgradePreservesIdsAndBackfillsEachLevelBeyondTheReplyLimit()
+    {
+        await MigrateLegacyCommentsAsync(includeParentIndex: true);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            CREATE TEMP TABLE original AS
+            WITH nodes AS (
+                SELECT gen_random_uuid() AS id, post_id, n
+                FROM (VALUES (gen_random_uuid()), (gen_random_uuid())) posts(post_id)
+                CROSS JOIN generate_series(0, 120) n
+            )
+            SELECT id, post_id, lag(id) OVER (PARTITION BY post_id ORDER BY n) AS parent_id,
+                   gen_random_uuid() AS author_id, 'Реплика ' || n AS text, now() AS created_at, n AS expected_depth
+            FROM nodes;
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT id, post_id, parent_id, author_id, text, created_at FROM original;
+            """);
+
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        Assert.Equal(2L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name IN ('depth', 'status')
+              AND data_type = 'smallint' AND is_nullable = 'NO' AND column_default IS NULL
+            """));
+        Assert.Equal(242L, await ScalarAsync<long>(connection, "SELECT count(*) FROM comments.comments"));
+        Assert.Equal(242L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM comments.comments c JOIN original o USING (id, post_id, author_id, text, created_at)
+            WHERE c.parent_id IS NOT DISTINCT FROM o.parent_id AND c.depth = o.expected_depth
+              AND c.legacy_depth IS NULL AND c.status = 0
+            """));
+    }
+
+    [Fact]
+    public async Task CommentUpgradePreservesDepthBeyondSmallintForExistingChains()
+    {
+        await MigrateLegacyCommentsAsync(includeParentIndex: true);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            WITH nodes AS (SELECT gen_random_uuid() AS id, n FROM generate_series(0, 32768) n)
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT id, '2b717705-8fab-4a1f-a99d-46e58926686e', lag(id) OVER (ORDER BY n),
+                   gen_random_uuid(), n::text, now()
+            FROM nodes;
+            ANALYZE comments.comments;
+            """);
+
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+
+        Assert.Equal(1L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name = 'legacy_depth'
+              AND data_type = 'integer' AND is_nullable = 'YES' AND column_default IS NULL
+            """));
+        Assert.Equal(32768L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM comments.comments WHERE depth = text::integer AND legacy_depth IS NULL
+            """));
+        Assert.Equal(1L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM comments.comments
+            WHERE text = '32768' AND depth = 32767 AND legacy_depth = 32768 AND status = 0
+            """));
+    }
+
+    [Fact]
+    public async Task CommentUpgradeRollsBackOnCycleAndSucceedsAfterRepair()
+    {
+        await MigrateLegacyCommentsAsync(includeParentIndex: true);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at)
+            VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Корень', now());
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT gen_random_uuid(), post_id, id, gen_random_uuid(), 'Ответ', now() FROM comments.comments;
+            UPDATE comments.comments SET parent_id = (SELECT id FROM comments.comments WHERE text = 'Ответ')
+            WHERE text = 'Корень';
+            """);
+
+        var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "comments");
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("depth", output);
+        Assert.Equal(0L, await ScalarAsync<long>(connection, """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name IN ('depth', 'status', 'legacy_depth')
+            """));
+        await ExecuteAsync(connection, "UPDATE comments.comments SET parent_id = NULL WHERE text = 'Корень'");
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal((short)1, await ScalarAsync<short>(connection, "SELECT depth FROM comments.comments WHERE text = 'Ответ'"));
+    }
+
+    [Fact]
+    public async Task CommentChecksRejectInvalidDepthStatusAndDeletedText()
+    {
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        await using var connection = await OpenAsync();
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at, depth, status)
+            VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Корень', now(), 0, 0);
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at, depth, status)
+            SELECT gen_random_uuid(), post_id, id, gen_random_uuid(), 'Ответ', now(), 1, 0 FROM comments.comments;
+            """);
+
+        foreach (var (assignment, constraint) in new[]
+        {
+            ("depth = 1 WHERE parent_id IS NULL", "ck_comments_depth"),
+            ("depth = 0 WHERE parent_id IS NOT NULL", "ck_comments_depth"),
+            ("depth = -1 WHERE parent_id IS NOT NULL", "ck_comments_depth"),
+            ("legacy_depth = 32768 WHERE parent_id IS NOT NULL", "ck_comments_legacy_depth"),
+            ("depth = 32767, legacy_depth = 32767 WHERE parent_id IS NOT NULL", "ck_comments_legacy_depth"),
+            ("status = -1", "ck_comments_status"),
+            ("status = 3", "ck_comments_status"),
+            ("status = 1", "ck_comments_deleted_text"),
+            ("status = 2", "ck_comments_deleted_text"),
+            ("status = 1, text = 'Комментарий удалён модератором'", "ck_comments_deleted_text"),
+            ("status = 2, text = 'Комментарий удалён пользователем'", "ck_comments_deleted_text"),
+            ("status = 1, text = 'Комментарий удалён пользователем '", "ck_comments_deleted_text"),
+            ("status = 2, text = 'Комментарий удалён модератором '", "ck_comments_deleted_text")
+        })
+        {
+            var denied = await Assert.ThrowsAsync<PostgresException>(() =>
+                ExecuteAsync(connection, $"UPDATE comments.comments SET {assignment}"));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, denied.SqlState);
+            Assert.Equal(constraint, denied.ConstraintName);
+        }
+
+        await ExecuteAsync(connection, """
+            UPDATE comments.comments SET status = 1, text = 'Комментарий удалён пользователем' WHERE parent_id IS NULL;
+            UPDATE comments.comments SET status = 2, text = 'Комментарий удалён модератором' WHERE parent_id IS NOT NULL;
+            """);
+        Assert.Equal(2L, await ScalarAsync<long>(connection, "SELECT count(*) FROM comments.comments WHERE status <> 0"));
+    }
+
     [Fact]
     public async Task CommentsMigrationPreservesPostsAndRejectsCrossPostForeignKeys()
     {
@@ -255,12 +438,12 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         Assert.Equal("Существующий пост", await ScalarAsync<string>(connection, "SELECT text FROM posts.posts"));
         await ExecuteAsync(connection, """
-            INSERT INTO comments.comments (id, post_id, author_id, text, created_at)
-            SELECT gen_random_uuid(), id, gen_random_uuid(), 'Родитель', now() FROM posts.posts;
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at, depth, status)
+            SELECT gen_random_uuid(), id, gen_random_uuid(), 'Родитель', now(), 0, 0 FROM posts.posts;
             """);
         var invalid = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, """
-            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
-            SELECT gen_random_uuid(), gen_random_uuid(), id, gen_random_uuid(), 'Ответ', now() FROM comments.comments;
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at, depth, status)
+            SELECT gen_random_uuid(), gen_random_uuid(), id, gen_random_uuid(), 'Ответ', now(), 1, 0 FROM comments.comments;
             """));
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, invalid.SqlState);
         Assert.Equal("fk_comments_parent", invalid.ConstraintName);
@@ -310,9 +493,22 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         Assert.Equal(PostgresErrorCodes.CheckViolation, invalidRole.SqlState);
         var communitiesHistory = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM communities.goose_db_version"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, communitiesHistory.SqlState);
+        Assert.Equal("status,text", await ScalarAsync<string>(connection, """
+            SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns
+            WHERE table_schema = 'comments' AND table_name = 'comments'
+              AND has_column_privilege('comments.comments', column_name, 'UPDATE')
+            """));
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at, depth, status)
+            VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Реплика', now(), 0, 0);
+            UPDATE comments.comments SET status = 1, text = 'Комментарий удалён пользователем';
+            """);
+        Assert.Equal("Комментарий удалён пользователем", await ScalarAsync<string>(connection,
+            "SELECT text FROM comments.comments WHERE status = 1"));
         foreach (var statement in new[] { "DELETE FROM posts.posts", "UPDATE posts.posts SET is_hidden = true",
                      "DELETE FROM posts.goose_db_version", "DELETE FROM comments.comments",
-                     "UPDATE comments.comments SET text = 'Изменено'", "DELETE FROM comments.goose_db_version" })
+                     "UPDATE comments.comments SET author_id = gen_random_uuid()",
+                     "UPDATE comments.comments SET depth = 0", "DELETE FROM comments.goose_db_version" })
         {
             var denied = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);

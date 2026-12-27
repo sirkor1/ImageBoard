@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Communities.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace ImageBoard.Modules.Communities.Persistence;
@@ -15,14 +16,16 @@ internal sealed class CommunitiesDbContext(DbContextOptions<CommunitiesDbContext
         community.ToTable("communities", "communities");
         community.HasKey(row => row.Id).HasName("pk_communities");
         community.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
-        community.Property(row => row.Name).HasColumnName("name").HasMaxLength(Community.NameMaxLength);
+        community.Property(row => row.Name).HasColumnName("name").HasMaxLength(CommunityLimits.NameMaxLength);
         community.Property(row => row.NormalizedName).HasColumnName("normalized_name").UseCollation("C");
         community.HasIndex(row => row.NormalizedName).IsUnique().HasDatabaseName(UniqueNameIndex);
-        community.Property(row => row.Rules).HasColumnName("rules").HasMaxLength(Community.RulesMaxLength);
+        community.Property(row => row.Rules).HasColumnName("rules").HasMaxLength(CommunityLimits.RulesMaxLength);
 
         var membership = modelBuilder.Entity<Membership>();
         membership.ToTable("memberships", "communities");
         membership.HasKey(row => new { row.CommunityId, row.UserId }).HasName("pk_memberships");
+        membership.HasIndex(row => new { row.UserId, row.CommunityId })
+            .HasDatabaseName("ix_memberships_user_community");
         membership.Property(row => row.CommunityId).HasColumnName("community_id");
         membership.Property(row => row.UserId).HasColumnName("user_id");
         membership.Property(row => row.Role).HasColumnName("role");
@@ -33,9 +36,6 @@ internal sealed class CommunitiesDbContext(DbContextOptions<CommunitiesDbContext
 
 internal sealed class Community
 {
-    internal const int NameMaxLength = 100;
-    internal const int RulesMaxLength = 4000;
-
     public required Guid Id { get; init; }
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }

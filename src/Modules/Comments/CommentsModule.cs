@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Comments.Contracts;
 using ImageBoard.Modules.Comments.Features;
 using ImageBoard.Modules.Comments.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +13,8 @@ public static class CommentsModule
         services.AddDbContext<CommentsDbContext>(options => options.UseNpgsql(connectionString,
             string.IsNullOrWhiteSpace(connectionString) ? null :
                 postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
+        services.AddDataProtection();
         services.AddScoped<ICommentService, CommentService>();
+        services.AddScoped<ICommentModeration, CommentService>();
     }
 }

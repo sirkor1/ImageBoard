@@ -9,11 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Feed.Features;
 
-public interface IFreshFeed
-{
-    Task<FreshFeedPage?> ReadAsync(string? cursor, string? limit, CancellationToken cancellationToken);
-}
-
 internal sealed class FreshFeed(IPublicPosts posts, IDataProtectionProvider protection,
     OperationObserver observer, ILogger<FreshFeed> logger) : IFreshFeed
 {

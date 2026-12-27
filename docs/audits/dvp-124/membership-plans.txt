@@ -1,0 +1,185 @@
+PostgreSQL 18, EXPLAIN (ANALYZE, BUFFERS)
+MembershipCostTests.CompareIndexAndCompletePublishableResponses
+Вместо синтетического UUID параметра показано <user>.
+
+Без индекса по user_id
+read-0
+Sort  (cost=2365.46..2365.47 rows=1 width=38) (actual time=5.680..5.681 rows=0.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=842
+  ->  Nested Loop  (cost=0.29..2365.45 rows=1 width=38) (actual time=5.677..5.677 rows=0.00 loops=1)
+        Buffers: shared hit=842
+        ->  Seq Scan on memberships m  (cost=0.00..2357.15 rows=1 width=16) (actual time=5.676..5.677 rows=0.00 loops=1)
+              Filter: ((role = ANY ('{owner,member}'::text[])) AND (user_id = '<user>'::uuid))
+              Rows Removed by Filter: 101010
+              Buffers: shared hit=842
+        ->  Index Scan using pk_communities on communities c  (cost=0.29..8.30 rows=1 width=38) (never executed)
+              Index Cond: (id = m.community_id)
+              Index Searches: 0
+Planning:
+  Buffers: shared hit=111
+Planning Time: 0.244 ms
+Execution Time: 5.692 ms
+read-10
+Sort  (cost=2469.98..2470.02 rows=15 width=38) (actual time=5.952..5.953 rows=10.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=872
+  ->  Nested Loop  (cost=0.29..2469.69 rows=15 width=38) (actual time=5.880..5.947 rows=10.00 loops=1)
+        Buffers: shared hit=872
+        ->  Seq Scan on memberships m  (cost=0.00..2357.15 rows=15 width=16) (actual time=5.873..5.933 rows=10.00 loops=1)
+              Filter: ((role = ANY ('{owner,member}'::text[])) AND (user_id = '<user>'::uuid))
+              Rows Removed by Filter: 101000
+              Buffers: shared hit=842
+        ->  Index Scan using pk_communities on communities c  (cost=0.29..7.50 rows=1 width=38) (actual time=0.001..0.001 rows=1.00 loops=10)
+              Index Cond: (id = m.community_id)
+              Index Searches: 10
+              Buffers: shared hit=30
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.103 ms
+Execution Time: 5.963 ms
+read-1000
+Sort  (cost=2631.11..2633.29 rows=875 width=38) (actual time=7.220..7.243 rows=1000.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 79kB
+  Buffers: shared hit=936
+  ->  Hash Join  (cost=2368.09..2588.35 rows=875 width=38) (actual time=6.342..7.119 rows=1000.00 loops=1)
+        Hash Cond: (c.id = m.community_id)
+        Buffers: shared hit=936
+        ->  Seq Scan on communities c  (cost=0.00..194.00 rows=10000 width=38) (actual time=0.003..0.322 rows=10000.00 loops=1)
+              Buffers: shared hit=94
+        ->  Hash  (cost=2357.15..2357.15 rows=875 width=16) (actual time=6.336..6.336 rows=1000.00 loops=1)
+              Buckets: 1024  Batches: 1  Memory Usage: 55kB
+              Buffers: shared hit=842
+              ->  Seq Scan on memberships m  (cost=0.00..2357.15 rows=875 width=16) (actual time=6.193..6.275 rows=1000.00 loops=1)
+                    Filter: ((role = ANY ('{owner,member}'::text[])) AND (user_id = '<user>'::uuid))
+                    Rows Removed by Filter: 100010
+                    Buffers: shared hit=842
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.124 ms
+Execution Time: 7.285 ms
+join-1000
+Insert on memberships  (cost=0.29..51.38 rows=0 width=0) (actual time=2.401..2.401 rows=0.00 loops=1)
+  Conflict Resolution: NOTHING
+  Conflict Arbiter Indexes: pk_memberships
+  Tuples Inserted: 1000
+  Conflicting Tuples: 0
+  Buffers: shared hit=8048 dirtied=16 written=16
+  ->  Subquery Scan on "*SELECT*"  (cost=0.29..51.38 rows=1000 width=64) (actual time=0.012..0.192 rows=1000.00 loops=1)
+        Buffers: shared hit=15
+        ->  Limit  (cost=0.29..41.38 rows=1000 width=75) (actual time=0.011..0.141 rows=1000.00 loops=1)
+              Buffers: shared hit=15
+              ->  Index Scan using ux_communities_normalized_name on communities  (cost=0.29..411.29 rows=10000 width=75) (actual time=0.011..0.102 rows=1000.00 loops=1)
+                    Index Searches: 1
+                    Buffers: shared hit=15
+Planning Time: 0.050 ms
+Trigger for constraint fk_memberships_communities: time=2.627 calls=1000
+Execution Time: 5.067 ms
+leave-1000
+Delete on memberships  (cost=0.00..2382.35 rows=0 width=0) (actual time=3.988..3.989 rows=0.00 loops=1)
+  Buffers: shared hit=1851
+  ->  Seq Scan on memberships  (cost=0.00..2382.35 rows=1 width=6) (actual time=3.541..3.699 rows=1000.00 loops=1)
+        Filter: ((user_id = '<user>'::uuid) AND (role = 'member'::text))
+        Rows Removed by Filter: 101010
+        Buffers: shared hit=851
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.038 ms
+Execution Time: 4.036 ms
+
+С индексом ix_memberships_user_community
+read-0
+Sort  (cost=16.75..16.76 rows=1 width=38) (actual time=0.005..0.005 rows=0.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=3
+  ->  Nested Loop  (cost=0.70..16.74 rows=1 width=38) (actual time=0.003..0.004 rows=0.00 loops=1)
+        Buffers: shared hit=3
+        ->  Index Scan using ix_memberships_user_community on memberships m  (cost=0.42..8.44 rows=1 width=16) (actual time=0.003..0.003 rows=0.00 loops=1)
+              Index Cond: (user_id = '<user>'::uuid)
+              Filter: (role = ANY ('{owner,member}'::text[]))
+              Index Searches: 1
+              Buffers: shared hit=3
+        ->  Index Scan using pk_communities on communities c  (cost=0.29..8.30 rows=1 width=38) (never executed)
+              Index Cond: (id = m.community_id)
+              Index Searches: 0
+Planning:
+  Buffers: shared hit=37
+Planning Time: 0.124 ms
+Execution Time: 0.013 ms
+read-10
+Sort  (cost=149.59..149.63 rows=15 width=38) (actual time=0.022..0.022 rows=10.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=34
+  ->  Nested Loop  (cost=0.70..149.30 rows=15 width=38) (actual time=0.010..0.018 rows=10.00 loops=1)
+        Buffers: shared hit=34
+        ->  Index Scan using ix_memberships_user_community on memberships m  (cost=0.42..36.76 rows=15 width=16) (actual time=0.008..0.010 rows=10.00 loops=1)
+              Index Cond: (user_id = '<user>'::uuid)
+              Filter: (role = ANY ('{owner,member}'::text[]))
+              Index Searches: 1
+              Buffers: shared hit=4
+        ->  Index Scan using pk_communities on communities c  (cost=0.29..7.50 rows=1 width=38) (actual time=0.001..0.001 rows=1.00 loops=10)
+              Index Cond: (id = m.community_id)
+              Index Searches: 10
+              Buffers: shared hit=30
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.095 ms
+Execution Time: 0.030 ms
+read-1000
+Sort  (cost=1211.57..1213.76 rows=875 width=38) (actual time=1.057..1.080 rows=1000.00 loops=1)
+  Sort Key: c.normalized_name COLLATE "C"
+  Sort Method: quicksort  Memory: 79kB
+  Buffers: shared hit=112
+  ->  Hash Join  (cost=948.55..1168.81 rows=875 width=38) (actual time=0.174..0.958 rows=1000.00 loops=1)
+        Hash Cond: (c.id = m.community_id)
+        Buffers: shared hit=112
+        ->  Seq Scan on communities c  (cost=0.00..194.00 rows=10000 width=38) (actual time=0.004..0.333 rows=10000.00 loops=1)
+              Buffers: shared hit=94
+        ->  Hash  (cost=937.62..937.62 rows=875 width=16) (actual time=0.167..0.168 rows=1000.00 loops=1)
+              Buckets: 1024  Batches: 1  Memory Usage: 55kB
+              Buffers: shared hit=18
+              ->  Bitmap Heap Scan on memberships m  (cost=31.84..937.62 rows=875 width=16) (actual time=0.032..0.112 rows=1000.00 loops=1)
+                    Recheck Cond: (user_id = '<user>'::uuid)
+                    Filter: (role = ANY ('{owner,member}'::text[]))
+                    Heap Blocks: exact=9
+                    Buffers: shared hit=18
+                    ->  Bitmap Index Scan on ix_memberships_user_community  (cost=0.00..31.62 rows=960 width=0) (actual time=0.026..0.026 rows=1000.00 loops=1)
+                          Index Cond: (user_id = '<user>'::uuid)
+                          Index Searches: 1
+                          Buffers: shared hit=9
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.132 ms
+Execution Time: 1.120 ms
+join-1000
+Insert on memberships  (cost=0.29..51.38 rows=0 width=0) (actual time=3.187..3.187 rows=0.00 loops=1)
+  Conflict Resolution: NOTHING
+  Conflict Arbiter Indexes: pk_memberships
+  Tuples Inserted: 1000
+  Conflicting Tuples: 0
+  Buffers: shared hit=10033 dirtied=16 written=14
+  ->  Subquery Scan on "*SELECT*"  (cost=0.29..51.38 rows=1000 width=64) (actual time=0.009..0.195 rows=1000.00 loops=1)
+        Buffers: shared hit=15
+        ->  Limit  (cost=0.29..41.38 rows=1000 width=75) (actual time=0.008..0.140 rows=1000.00 loops=1)
+              Buffers: shared hit=15
+              ->  Index Scan using ux_communities_normalized_name on communities  (cost=0.29..411.29 rows=10000 width=75) (actual time=0.008..0.100 rows=1000.00 loops=1)
+                    Index Searches: 1
+                    Buffers: shared hit=15
+Planning Time: 0.035 ms
+Trigger for constraint fk_memberships_communities: time=2.512 calls=1000
+Execution Time: 5.734 ms
+leave-1000
+Delete on memberships  (cost=0.42..8.44 rows=0 width=0) (actual time=0.299..0.299 rows=0.00 loops=1)
+  Buffers: shared hit=1018
+  ->  Index Scan using ix_memberships_user_community on memberships  (cost=0.42..8.44 rows=1 width=6) (actual time=0.011..0.108 rows=1000.00 loops=1)
+        Index Cond: (user_id = '<user>'::uuid)
+        Filter: (role = 'member'::text)
+        Index Searches: 1
+        Buffers: shared hit=18
+Planning Time: 0.034 ms
+Execution Time: 0.311 ms

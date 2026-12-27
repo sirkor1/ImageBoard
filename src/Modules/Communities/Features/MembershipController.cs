@@ -16,8 +16,8 @@ public sealed class MembershipController(MembershipService memberships, ICurrent
 {
     [HttpGet(Name = "GetMyCommunityMembership")]
     [EndpointSummary("Прочитать свою роль и право публикации")]
-    [ProducesResponseType<MembershipResponse>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<MembershipResponse>> GetAsync(Guid id, CancellationToken cancellationToken)
+    [ProducesResponseType<MembershipStatus>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<MembershipStatus>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } userId)
         {
@@ -62,6 +62,3 @@ public sealed class MembershipController(MembershipService memberships, ICurrent
         };
     }
 }
-
-/// <summary>Роль и право публикации пользователя текущей сессии.</summary>
-public sealed record MembershipResponse(string Role, bool CanPublish);

@@ -1,0 +1,169 @@
+PostgreSQL 18. EXPLAIN (ANALYZE, BUFFERS) для SELECT страниц из DiscussionCostTests.
+Синтетические UUID, одно время UTC. Прогрев до трёх измерений HTTP.
+Параметры запроса сохранены при копировании фактической команды Npgsql.
+
+deep-open
+Limit  (cost=8.30..8.88 rows=1 width=245) (actual time=0.022..0.022 rows=1.00 loops=1)
+  Buffers: shared hit=6
+  ->  Result  (cost=8.30..8.88 rows=1 width=245) (actual time=0.021..0.022 rows=1.00 loops=1)
+        Buffers: shared hit=6
+        ->  Sort  (cost=8.30..8.31 rows=1 width=244) (actual time=0.009..0.009 rows=1.00 loops=1)
+              Sort Key: c.created_at, c.id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=3
+              ->  Index Scan using ix_comments_post_parent_created on comments c  (cost=0.28..8.29 rows=1 width=244) (actual time=0.005..0.005 rows=1.00 loops=1)
+                    Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (parent_id IS NULL))
+                    Index Searches: 1
+                    Buffers: shared hit=3
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.010..0.010 rows=1.00 loops=1)
+                Buffers: shared hit=3
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.009..0.009 rows=1.00 loops=1)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 1
+                      Index Searches: 1
+                      Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=72
+Planning Time: 0.186 ms
+Execution Time: 0.037 ms
+
+deep-replies
+Limit  (cost=0.28..8.86 rows=1 width=245) (actual time=0.014..0.014 rows=1.00 loops=1)
+  Buffers: shared hit=6
+  ->  Index Scan using ix_comments_post_parent_created on comments c  (cost=0.28..8.86 rows=1 width=245) (actual time=0.014..0.014 rows=1.00 loops=1)
+        Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (parent_id = '00000000-0000-0000-0000-000000000001'::uuid))
+        Index Searches: 1
+        Buffers: shared hit=6
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.006..0.006 rows=1.00 loops=1)
+                Buffers: shared hit=3
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.005..0.005 rows=1.00 loops=1)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 1
+                      Index Searches: 1
+                      Buffers: shared hit=3
+Planning Time: 0.067 ms
+Execution Time: 0.024 ms
+
+deep-last
+Limit  (cost=0.28..8.86 rows=1 width=245) (actual time=0.010..0.010 rows=1.00 loops=1)
+  Buffers: shared hit=5
+  ->  Index Scan using ix_comments_post_parent_created on comments c  (cost=0.28..8.86 rows=1 width=245) (actual time=0.009..0.010 rows=1.00 loops=1)
+        Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (parent_id = '00000000-0000-0000-0000-000000001000'::uuid))
+        Index Searches: 1
+        Buffers: shared hit=5
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.002..0.002 rows=0.00 loops=1)
+                Buffers: shared hit=2
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.002..0.002 rows=0.00 loops=1)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 0
+                      Index Searches: 1
+                      Buffers: shared hit=2
+Planning Time: 0.065 ms
+Execution Time: 0.020 ms
+
+roots-open
+Limit  (cost=0.28..130.22 rows=21 width=245) (actual time=0.010..0.025 rows=21.00 loops=1)
+  Buffers: shared hit=45
+  ->  Index Scan using ix_comments_post_created on comments c  (cost=0.28..6194.16 rows=1001 width=245) (actual time=0.009..0.023 rows=21.00 loops=1)
+        Index Cond: (post_id = '20000000-0000-4000-8000-000000000001'::uuid)
+        Filter: (parent_id IS NULL)
+        Index Searches: 1
+        Buffers: shared hit=45
+        SubPlan 1
+          ->  Limit  (cost=0.28..6.05 rows=1 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                Buffers: shared hit=42
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..6.05 rows=1 width=17) (actual time=0.000..0.000 rows=0.00 loops=21)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 0
+                      Index Searches: 21
+                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=77
+Planning Time: 0.139 ms
+Execution Time: 0.036 ms
+
+roots-next
+Limit  (cost=0.28..12.10 rows=1 width=245) (actual time=0.012..0.028 rows=21.00 loops=1)
+  Buffers: shared hit=46
+  ->  Index Scan using ix_comments_post_created on comments c  (cost=0.28..12.10 rows=1 width=245) (actual time=0.011..0.026 rows=21.00 loops=1)
+        Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (ROW(created_at, id) > ROW('2026-01-01 00:00:00+00'::timestamp with time zone, '00000000-0000-0000-0000-000000000020'::uuid)))
+        Filter: (parent_id IS NULL)
+        Index Searches: 1
+        Buffers: shared hit=46
+        SubPlan 1
+          ->  Limit  (cost=0.28..6.05 rows=1 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                Buffers: shared hit=42
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..6.05 rows=1 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 0
+                      Index Searches: 21
+                      Buffers: shared hit=42
+Planning Time: 0.069 ms
+Execution Time: 0.047 ms
+
+wide-open
+Limit  (cost=8.30..8.88 rows=1 width=245) (actual time=0.019..0.020 rows=1.00 loops=1)
+  Buffers: shared hit=6
+  ->  Result  (cost=8.30..8.88 rows=1 width=245) (actual time=0.019..0.019 rows=1.00 loops=1)
+        Buffers: shared hit=6
+        ->  Sort  (cost=8.30..8.31 rows=1 width=244) (actual time=0.008..0.008 rows=1.00 loops=1)
+              Sort Key: c.created_at, c.id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=3
+              ->  Index Scan using ix_comments_post_parent_created on comments c  (cost=0.28..8.29 rows=1 width=244) (actual time=0.005..0.005 rows=1.00 loops=1)
+                    Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (parent_id IS NULL))
+                    Index Searches: 1
+                    Buffers: shared hit=3
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.009..0.009 rows=1.00 loops=1)
+                Buffers: shared hit=3
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.008..0.008 rows=1.00 loops=1)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 1
+                      Index Searches: 1
+                      Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=72
+Planning Time: 0.146 ms
+Execution Time: 0.032 ms
+
+wide-replies
+Limit  (cost=0.28..15.13 rows=21 width=245) (actual time=0.017..0.032 rows=21.00 loops=1)
+  Buffers: shared hit=45
+  ->  Index Scan using ix_comments_post_created on comments c  (cost=0.28..707.81 rows=1000 width=245) (actual time=0.017..0.030 rows=21.00 loops=1)
+        Index Cond: (post_id = '20000000-0000-4000-8000-000000000001'::uuid)
+        Filter: (parent_id = '00000000-0000-0000-0000-000000000001'::uuid)
+        Rows Removed by Filter: 1
+        Index Searches: 1
+        Buffers: shared hit=45
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                Buffers: shared hit=42
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 0
+                      Index Searches: 21
+                      Buffers: shared hit=42
+Planning Time: 0.078 ms
+Execution Time: 0.043 ms
+
+wide-next
+Limit  (cost=0.28..6.61 rows=1 width=245) (actual time=0.012..0.028 rows=21.00 loops=1)
+  Buffers: shared hit=46
+  ->  Index Scan using ix_comments_post_parent_created on comments c  (cost=0.28..6.61 rows=1 width=245) (actual time=0.011..0.026 rows=21.00 loops=1)
+        Index Cond: ((post_id = '20000000-0000-4000-8000-000000000001'::uuid) AND (parent_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (ROW(created_at, id) > ROW('2026-01-01 00:00:00+00'::timestamp with time zone, '00000000-0000-0000-0000-000000000021'::uuid)))
+        Index Searches: 1
+        Buffers: shared hit=46
+        SubPlan 1
+          ->  Limit  (cost=0.28..0.56 rows=1 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                Buffers: shared hit=42
+                ->  Index Only Scan using ix_comments_post_parent_created on comments c0  (cost=0.28..96.04 rows=333 width=17) (actual time=0.001..0.001 rows=0.00 loops=21)
+                      Index Cond: ((post_id = c.post_id) AND (parent_id IS NOT NULL) AND (parent_id >= c.id))
+                      Heap Fetches: 0
+                      Index Searches: 21
+                      Buffers: shared hit=42
+Planning Time: 0.075 ms
+Execution Time: 0.048 ms

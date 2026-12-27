@@ -34,15 +34,6 @@ export function usePostRead<T extends object>(url: string, id: string, validate:
   const [{ result, attempt }, setRead] = useState<ReadState<T>>({ result: "loading", attempt: 0 });
   const refresh = useCallback(() => setRead(reload<T>), []);
 
-  const update = useCallback((change?: (current: T) => T) => {
-    setRead(current => {
-      if (current.result === "missing") return current;
-      // GET до фиксации POST мог вернуть старые данные или ошибку. Повторяем только чтение.
-      if (!change || typeof current.result === "string") return reload(current);
-      return { ...current, result: change(current.result) };
-    });
-  }, []);
-
   useRefreshOnRestore(refresh);
 
   useEffect(() => {
@@ -67,5 +58,5 @@ export function usePostRead<T extends object>(url: string, id: string, validate:
     return () => request.abort();
   }, [url, id, attempt, validate]);
 
-  return { result, refresh, update };
+  return { result, refresh };
 }

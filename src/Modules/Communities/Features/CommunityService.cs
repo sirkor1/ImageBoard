@@ -7,8 +7,6 @@ using Npgsql;
 
 namespace ImageBoard.Modules.Communities.Features;
 
-internal sealed record CreateCommunityResult(Guid? Id, CommunityRejection? Rejection);
-
 public sealed class CommunityService : IPublicCommunities
 {
     private readonly CommunitiesDbContext database;
@@ -20,6 +18,14 @@ public sealed class CommunityService : IPublicCommunities
         this.database = database;
         this.observer = observer;
         this.logger = logger;
+    }
+
+    public async Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.Exists.TelemetryName());
+        var exists = await database.Communities.AnyAsync(row => row.Id == id, cancellationToken);
+        operation.Success();
+        return exists;
     }
 
     internal async Task<CreateCommunityResult> CreateAsync(Guid creatorId, Guid? expectedUserId, string name, string rules, CancellationToken cancellationToken)
@@ -93,11 +99,11 @@ public sealed class CommunityService : IPublicCommunities
         return summary;
     }
 
-    internal async Task<CommunityResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
+    internal async Task<CommunityDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommunityOperation.Get.TelemetryName());
         var community = await database.Communities.Where(row => row.Id == id)
-            .Select(row => new CommunityResponse(row.Id, row.Name, row.Rules))
+            .Select(row => new CommunityDetails(row.Id, row.Name, row.Rules))
             .SingleOrDefaultAsync(cancellationToken);
         if (community is null)
         {

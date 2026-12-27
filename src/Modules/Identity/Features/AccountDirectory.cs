@@ -7,10 +7,29 @@ namespace ImageBoard.Modules.Identity.Features;
 
 internal sealed class AccountDirectory(IdentityDbContext database, OperationObserver observer) : IAccountDirectory
 {
-    public Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken) =>
-        database.Accounts.Where(account => account.Id == userId)
+    public async Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(IdentityOperation.Exists.TelemetryName());
+        var exists = await database.Accounts.AnyAsync(row => row.Id == id, cancellationToken);
+        operation.Success();
+        return exists;
+    }
+
+    public async Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(IdentityOperation.Username.TelemetryName());
+        var username = await database.Accounts.Where(account => account.Id == userId)
             .Select(account => account.Username)
             .SingleOrDefaultAsync(cancellationToken);
+        if (username is null)
+        {
+            operation.Rejected(IdentityRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        operation.Success();
+        return username;
+    }
 
     public async Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(
         Guid[] userIds, CancellationToken cancellationToken)

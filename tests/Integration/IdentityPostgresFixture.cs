@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -9,7 +10,7 @@ namespace ImageBoard.IntegrationTests;
 
 public sealed class IdentityPostgresFixture : IAsyncLifetime
 {
-    private const string ApiPassword = "Test database API password";
+    internal const string ApiPassword = "Test database API password";
     private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder("postgres:18")
         .WithDatabase("imageboard")
         .Build();
@@ -18,6 +19,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
     public string ConnectionString => postgres.GetConnectionString();
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => api!.Services;
+    internal IInterceptor[] Interceptors { get; init; } = [];
     internal TelemetryCapture Telemetry { get; } = new();
 
     public async Task InitializeAsync()
@@ -26,6 +28,7 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         await postgres.StartAsync(timeout.Token);
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, ApiPassword);
         Assert.True(exitCode == 0, output);
+        await ModuleDatabases.RestrictAsync(ConnectionString);
         var apiConnection = new NpgsqlConnectionStringBuilder(ConnectionString)
         {
             Username = "imageboard_api",
@@ -35,9 +38,19 @@ public sealed class IdentityPostgresFixture : IAsyncLifetime
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:imageboard", apiConnection.ConnectionString);
+            builder.ConfigureServices(services => ModuleDatabases.Configure(services, apiConnection.ConnectionString, Interceptors));
             Telemetry.Configure(builder);
         });
         Client = CreateClient();
+    }
+
+    internal async Task<Guid> SessionIdAsync(Guid userId)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT id FROM identity.sessions WHERE account_id = @id", connection);
+        command.Parameters.AddWithValue("id", userId);
+        return Assert.IsType<Guid>(await command.ExecuteScalarAsync());
     }
 
     public Task PausePostgresAsync(CancellationToken cancellationToken) => postgres.PauseAsync(cancellationToken);

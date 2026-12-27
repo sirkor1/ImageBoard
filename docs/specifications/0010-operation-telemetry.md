@@ -12,9 +12,14 @@
 
 | Операция | Причины отказа | События журнала |
 | --- | --- | --- |
+| `identity.exists` | — | — |
+| `users.profile.exists` | — | — |
+| `communities.exists` | — | — |
+| `posts.can_read` | `not_found` | — |
 | `identity.register` | `username_taken` | 3001 AccountRegistered, 3002 UsernameTaken, 3006 RegistrationUnavailable |
 | `identity.signin` | `invalid_credentials`, `rate_limited` | 3003 SignedIn, 3004 SignInRejected |
 | `identity.signout` | — | 3005 SignedOut |
+| `identity.username` | `not_found` | — |
 | `identity.usernames` | — | — |
 | `users.profile.display_names` | — | — |
 | `users.profile.get` | `not_found` | — |
@@ -33,9 +38,17 @@
 | `posts.author` | `not_found` | — |
 | `posts.latest` | — | — |
 | `feed.fresh` | `invalid_cursor`, `invalid_limit` | 6001 FreshFeedRejected |
-| `comments.create` | `account_changed`, `post_unavailable`, `parent_not_found` | 7001 CommentCreated, 7002 CommentRejected |
+| `comments.create` | `account_changed`, `post_unavailable`, `parent_not_found`, `depth_limit` | 7001 CommentCreated, 7002 CommentRejected |
+| `comments.context` | `post_unavailable`, `not_found` | — |
+| `comments.page` | `invalid_limit`, `invalid_cursor`, `post_unavailable`, `parent_not_found` | 7002 CommentRejected |
+| `comments.delete` | `account_changed`, `post_unavailable`, `not_found` | 7003 CommentDeleted (author), 7002 CommentRejected |
+| `comments.moderate` | `post_unavailable`, `not_found` | 7003 CommentDeleted (moderator), 7002 CommentRejected |
 | `comments.list` | `post_unavailable` | — |
 | `comments.get` | `post_unavailable`, `not_found` | — |
+
+В чтении и обновлении профиля один вызов `GetUsernameAsync` даёт дочернюю операцию `identity.username`. При отсутствии учётной записи Identity и Users фиксируют каждый свой отказ `not_found`. Необработанный сбой оставляет обе операции в `incomplete` и одну запись ошибки на границе запроса. Для диагностики задержки открой в той же трассе дочерний интервал Identity и его `postgresql.command`. Длительность Users уже включает это время, суммировать интервалы нельзя. Пакетный `GetUsernamesAsync` создаёт одну операцию `identity.usernames` независимо от размера списка, без отдельных измерений на каждый UUID.
+
+Проверка видимости для Comments измеряется как `posts.can_read`. Недоступный пост даёт `not_found`. Для запросов `*.exists` результат `false` означает успешное получение признака. По дочерним операциям различимы проверки сообщества, профиля и учётной записи. Прямой GET по-прежнему измеряется как `posts.get`.
 
 Для [членства](0011-community-membership.md) события 1003 и 1004 фиксируют фактическое изменение. Повтор без изменения даёт только успешное измерение и трассировку. Событие 1005 фиксирует отказ владельцу.
 

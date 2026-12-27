@@ -40,7 +40,7 @@ for (const reverse of [false, true]) {
       json: { items: [d, ...posts], hasMore: false },
     }));
     await page.route(`**/api/posts/${a.id}`, route => route.fulfill({ json: { ...posts[2], text: a.preview } }));
-    await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
+    await page.route("**/api/posts/*/comments/page*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
 
     await page.goto("/register");
     await page.getByRole("link", { name: "Свежее" }).click();
@@ -151,7 +151,7 @@ test("назад из поста возвращает к догруженной 
     ? { items: [a], nextCursor: null }
     : { items: hidden ? [c] : [c, b], nextCursor: cursor } }));
   await page.route(`**/api/posts/${a.id}`, route => route.fulfill({ json: { ...a, text: a.preview } }));
-  await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
+  await page.route("**/api/posts/*/comments/page*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.goto(path);
   await page.getByRole("button", { name: "Показать ещё" }).click();
@@ -254,6 +254,7 @@ test("повреждённая карточка, повтор и запрет д
 });
 
 test("пустое начало сохраняет действие, переносы и длинные имена помещаются при увеличении", async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.route(api, route => route.fulfill({ json: {
     items: [{ ...b, preview: " \n\u200b ", author: { ...author, displayName: "я".repeat(64) } },
       { ...a, preview: "Первая  строка\nВторая строка" }],

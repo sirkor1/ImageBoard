@@ -84,9 +84,3 @@ public sealed class SessionsController(IAccountSessions sessions, ICurrentUser c
         return NoContent();
     }
 }
-
-/// <summary>Имя и пароль существующей учётной записи.</summary>
-public sealed record StartSessionRequest(string? Username, string? Password);
-
-/// <summary>Идентификатор и имя пользователя текущей сессии.</summary>
-public sealed record SessionResponse(Guid UserId, string Username);

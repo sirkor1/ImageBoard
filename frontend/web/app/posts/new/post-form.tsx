@@ -9,12 +9,12 @@ import { createdId, hasContent, isUuid } from "../../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
 import { useRefreshOnReturn } from "../use-post-read";
 
-type Choices = CommunitySummary[] | "loading" | "guest" | "failed" | "sessionFailed";
+type Choices = CommunitySummary[] | "loading" | "pending" | "guest" | "failed" | "sessionFailed";
 type ErrorCode = "invalid" | "session" | "denied" | "failed" | "missingId";
 const limit = 10_000;
 
 export function PostForm({ initialId }: { initialId: string }) {
-  const [userId, setUserId] = useState<string>();
+  const [author, setAuthor] = useState<{ userId?: string; initialId: string }>({ initialId });
   const [choices, setChoices] = useState<Choices>("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -22,7 +22,7 @@ export function PostForm({ initialId }: { initialId: string }) {
     const request = new AbortController();
     const options = { cache: "no-store", signal: request.signal } as const;
     function signedOut() {
-      setUserId(undefined);
+      setAuthor({ initialId: "" });
       setChoices("guest");
     }
 
@@ -33,7 +33,13 @@ export function PostForm({ initialId }: { initialId: string }) {
         if (request.signal.aborted) return;
         if (session.status === 401) return signedOut();
         if (!isUuid(user?.userId)) return setChoices("sessionFailed");
-        setUserId(user.userId);
+        const userId = user.userId.toLowerCase();
+        // Предвыбор из ссылки принадлежит только первому подтверждённому автору.
+        setAuthor(previous => ({
+          userId,
+          initialId: previous.userId && previous.userId !== userId ? "" : previous.initialId,
+        }));
+        setChoices("pending");
       } catch {
         if (!request.signal.aborted) setChoices("sessionFailed");
         return;
@@ -66,10 +72,10 @@ export function PostForm({ initialId }: { initialId: string }) {
   }, [refresh]);
 
   // Черновик живёт только в редакторе текущего пользователя. Сервер сам определяет автора по сессии.
-  return <PostEditor key={userId} initialId={initialId} choices={choices} refresh={refresh} />;
+  return <PostEditor key={author.userId} {...author} choices={choices} refresh={refresh} />;
 }
 
-function PostEditor({ initialId, choices, refresh }: { initialId: string; choices: Choices; refresh: () => void }) {
+function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; initialId: string; choices: Choices; refresh: () => void }) {
   const router = useRouter();
   const [destination, setDestination] = useState(isUuid(initialId) ? initialId.toLowerCase() : "");
   const [text, setText] = useState("");
@@ -79,17 +85,13 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
   const submission = useRef<AbortController | null>(null);
 
   useEffect(() => () => submission.current?.abort(), []);
-  useEffect(() => {
-    if (choices === "loading") {
-      setError(previous => previous === "session" || previous === "denied" ? undefined : previous);
-    }
-  }, [choices]);
+  if (choices === "loading" && (error === "session" || error === "denied")) setError(undefined);
 
   const selected = Array.isArray(choices) ? choices.find(choice => choice.id === destination) : undefined;
   const withoutCommunity = destination === "none";
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || (!withoutCommunity && !selected) || error === "denied" || error === "session") return;
+    if (!userId || locked || (!withoutCommunity && !selected) || error === "denied" || error === "session") return;
     if (!hasContent(text) || text.length > limit) return setError("invalid");
     const request = new AbortController();
     submission.current = request;
@@ -99,7 +101,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
       const response = await fetch("/api/posts", {
         method: "POST",
         signal: request.signal,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Expected-User-Id": userId },
         body: JSON.stringify({ communityId: withoutCommunity ? null : destination, text }),
       });
       switch (response.status) {
@@ -111,6 +113,13 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
             return;
           }
           setError("missingId");
+          break;
+        }
+        case 409: {
+          const conflict = await response.json().catch(() => null);
+          if (request.signal.aborted) return;
+          if (conflict?.code === "account_changed") refresh();
+          else setError("failed");
           break;
         }
         case 400: setError("invalid"); break;
@@ -140,7 +149,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
         value={selected || withoutCommunity ? destination : ""}
         onChange={event => { setDestination(event.target.value); setError(undefined); }}
         hint={selected || withoutCommunity ? "Пост увидят все в «Свежем» и в вашем профиле."
-          : destination && choices !== "failed" ? "Публикация в выбранном сообществе недоступна. Выберите другое место." : undefined}>
+          : destination && Array.isArray(choices) ? "Публикация в выбранном сообществе недоступна. Выберите другое место." : undefined}>
         <option value="" disabled>Выберите место публикации</option>
         <option value="none">Без сообщества</option>
         {Array.isArray(choices) && choices.length > 0 && (
@@ -154,6 +163,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
           Правила сообщества «<bdi>{selected.name}</bdi>» ↗
         </Link>
       )}
+      {choices === "pending" && <Message>Загружаем сообщества…</Message>}
       {choices === "failed" && (
         <>
           <Message kind="error">Не удалось загрузить сообщества. Можно опубликовать без сообщества.</Message>

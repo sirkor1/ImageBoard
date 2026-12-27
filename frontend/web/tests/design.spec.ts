@@ -65,6 +65,11 @@ test("формы при 320 px и 200% сохраняют подписи и до
   await page.setViewportSize({ width: 320, height: 680 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const path of ["/", "/login", "/communities/new"]) {
+    if (path === "/communities/new") {
+      await page.route("**/api/identity/session", route => route.fulfill({
+        json: { userId: "30000000-0000-4000-8000-000000000001", username: "owner" },
+      }));
+    }
     await page.goto(path);
     if (path === "/") await expect(page).toHaveURL("/register");
     await page.addStyleTag({ content: ":root { font-size: 200% }" });

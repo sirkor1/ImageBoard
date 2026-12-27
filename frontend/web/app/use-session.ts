@@ -33,34 +33,35 @@ export function useSession() {
 
   const update = useCallback((session: Result, signal: AbortSignal) => {
     // Последний UUID сохраняет черновик до ответа. Доступ даёт только подтверждённая сессия.
-    setState(previous => previous.signal !== signal ? previous : {
+    setState(previous => ({
       session,
       signal,
       lastUserId: session === "failed" ? previous.lastUserId : session?.userId ?? null,
-    });
+    }));
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (active.current?.signal.aborted) return;
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => {
     active.current?.abort();
+    setState(previous => ({ ...previous, session: "loading", signal: undefined }));
+    setAttempt(value => value + 1);
+  }, []);
+
+  useEffect(() => {
     const request = new AbortController();
     active.current = request;
-    setState(previous => ({ ...previous, session: "loading", signal: request.signal }));
-    const result = await readSession(request.signal);
-    if (!request.signal.aborted) update(result, request.signal);
-  }, [update]);
+    void readSession(request.signal).then(result => {
+      if (!request.signal.aborted) update(result, request.signal);
+    });
+    return () => request.abort();
+  }, [attempt, update]);
 
   useEffect(() => {
     function onChange(event: MessageEvent) {
       if (event.data === "session") void refresh();
     }
-    active.current = null;
     accountChanges?.addEventListener("message", onChange);
-    void refresh();
-    return () => {
-      active.current?.abort();
-      accountChanges?.removeEventListener("message", onChange);
-    };
+    return () => accountChanges?.removeEventListener("message", onChange);
   }, [refresh]);
 
   return { ...state, refresh, update };

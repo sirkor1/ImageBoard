@@ -1,42 +1,72 @@
 "use client";
 
-import { Button, Field } from "../../../components/ui/controls";
+import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createdId } from "../../api-values";
+import { useSession } from "../../use-session";
+import { useRefreshOnReturn } from "../../posts/use-post-read";
 import { validFields } from "../community";
 
 export function CommunityForm() {
+  const { session, lastUserId, refresh, signal } = useSession();
+  useRefreshOnReturn(refresh);
+  if (session === null) return <p>Чтобы создать сообщество, <Link href="/login">войдите в аккаунт</Link>.</p>;
+
+  return (
+    <>
+      {session === "loading" && <Message>Проверяем сессию…</Message>}
+      {session === "failed" && (
+        <>
+          <Message kind="error">Не удалось проверить сессию.</Message>
+          <Button onClick={refresh}>Проверить сессию</Button>
+        </>
+      )}
+      {lastUserId && <CommunityEditor key={lastUserId} owner={lastUserId}
+        signal={typeof session === "string" ? undefined : signal} refresh={refresh} />}
+    </>
+  );
+}
+
+function CommunityEditor({ owner, signal, refresh }: {
+  owner: string; signal?: AbortSignal; refresh: () => void;
+}) {
   const router = useRouter();
+  const [name, setName] = useState("");
+  const [rules, setRules] = useState("");
+  const submission = useRef<AbortController | null>(null);
+  useEffect(() => () => submission.current?.abort(), []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<"invalid" | "session" | "taken" | "failed" | "missingId">();
   const createdWithoutLink = error === "missingId";
 
+  if (!signal) return null;
+
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || createdWithoutLink) return;
-
-    const fields = new FormData(event.currentTarget);
-    const name = String(fields.get("name") ?? "");
-    const rules = String(fields.get("rules") ?? "");
+    if (!signal || signal.aborted || pending || createdWithoutLink) return;
     if (!validFields(name, rules)) {
       setError("invalid");
       return;
     }
 
+    const request = new AbortController();
+    submission.current = request;
     setPending(true);
     setError(undefined);
     try {
       const response = await fetch("/api/communities", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: request.signal,
+        headers: { "Content-Type": "application/json", "X-Expected-User-Id": owner },
         body: JSON.stringify({ name, rules }),
       });
       switch (response.status) {
         case 201: {
           const id = await createdId(response, "communities");
-          if (id) {
+          if (request.signal.aborted) return;
+          if (id && !signal.aborted) {
             router.replace(`/communities/${id}`);
             return;
           }
@@ -45,10 +75,17 @@ export function CommunityForm() {
         }
         case 400: setError("invalid"); break;
         case 401: setError("session"); break;
-        case 409: setError("taken"); break;
+        case 409: {
+          const reason = (await response.json().catch(() => null))?.code;
+          if (request.signal.aborted) return;
+          if (reason === "account_changed") refresh();
+          else setError(reason === undefined || reason === "name_taken" ? "taken" : "failed");
+          break;
+        }
         default: setError("failed");
       }
     } catch {
+      if (request.signal.aborted) return;
       setError("failed");
     }
     setPending(false);
@@ -57,11 +94,11 @@ export function CommunityForm() {
   return (
     <form method="post" onSubmit={create} onInput={() => setError(undefined)} aria-busy={pending}>
       <p className="hint">Для создания сообщества нужен вход в аккаунт.</p>
-      <Field label="Название" id="name" name="name" maxLength={100} required disabled={pending}
+      <Field label="Название" id="name" name="name" value={name} onChange={event => setName(event.target.value)} maxLength={100} required disabled={pending}
         readOnly={createdWithoutLink} aria-invalid={error === "taken"}
         aria-describedby={error === "taken" || error === "invalid" ? "community-error" : undefined}
         hint="До 100 символов. Название должно быть уникальным." />
-      <Field as="textarea" label="Правила сообщества" id="rules" name="rules" rows={6} maxLength={4000}
+      <Field as="textarea" label="Правила сообщества" id="rules" name="rules" value={rules} onChange={event => setRules(event.target.value)} rows={6} maxLength={4000}
         required disabled={pending} readOnly={createdWithoutLink}
         aria-describedby={error === "invalid" ? "community-error" : undefined}
         hint="До 4000 символов. Правила видны всем посетителям." />

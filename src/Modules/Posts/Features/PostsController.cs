@@ -45,11 +45,16 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
             expectedUserId = expected;
         }
 
-        var input = new CreatePostInput(request.Text, request.CommunityId);
+        var input = new CreatePostInput(request.Text, request.CommunityId, request.Tags);
         var result = await posts.CreateAsync(authorId, expectedUserId, input, cancellationToken);
         if (result.Id is { } id)
         {
             return CreatedAtRoute("GetPost", new { id }, new CreatePostResponse(id));
+        }
+        if (result.Rejection == PostRejection.InvalidTags)
+        {
+            ModelState.AddModelError("tags", "Укажите до пяти тегов длиной от 1 до 32 символов.");
+            return ValidationProblem(ModelState);
         }
         if (result.Rejection == PostRejection.PublishingDenied)
         {

@@ -1,5 +1,6 @@
 "use client";
 
+import { PostTags } from "../tags/post-tags";
 import { Vote, VoteProvider } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { PostTime, PreviewLink } from "../../components/ui/reading";
@@ -20,6 +21,7 @@ const AuthorRow = memo(function AuthorRow({ post, linkProps }: {
     <li>
       <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
         preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+      <PostTags tags={post.tags} />
       <p className="hint">
         {post.community && <><Link href={`/communities/${post.community.id}`}
           {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}

@@ -21,6 +21,31 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/identity/session", route => route.fulfill({ json: { ...author, username: "reader" } }));
 });
 
+test("теги подтверждаются Enter и запятой, удаляются до публикации", async ({ page }) => {
+  await page.route(choices, route => route.fulfill({ json: [community] }));
+  await page.route(posts, route => route.fulfill({ status: 201, json: { id } }));
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: { ...post, tags: ["кино", "научная-фантастика"] } }));
+  await page.goto("/posts/new");
+  await fillPost(page);
+  const input = page.getByLabel("Теги", { exact: true });
+  await expect(input).toBeVisible();
+  await input.fill("#КИНО");
+  await input.press("Enter");
+  await input.fill("лишнее,");
+  await page.getByRole("button", { name: "Убрать #лишнее" }).press("Enter");
+  await input.fill("кино,Научная__фантастика,");
+  await expect(page.getByRole("button", { name: "Убрать #кино" })).toHaveCount(1);
+  await input.fill("!");
+  await input.press("Enter");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await input.fill("");
+  const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/posts"));
+  await page.getByRole("button", { name: "Опубликовать" }).click();
+  expect((await request).postDataJSON().tags).toEqual(["кино", "научная-фантастика"]);
+  await expect(page.getByText("#научная-фантастика", { exact: true })).toBeVisible();
+  await expectFits(page);
+});
+
 async function fillPost(page: Page) {
   await page.getByLabel("Где опубликовать").selectOption(community.id);
   await page.getByLabel("Текст поста").fill(text);

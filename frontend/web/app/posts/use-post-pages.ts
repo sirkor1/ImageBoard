@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { validTags } from "../tags/tag-key";
 import { isUuid } from "../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../communities/community";
 import { useRefreshOnReturn } from "./use-post-read";
 
-export type Preview = { id: string; preview: string; publishedAt: string; community: CommunitySummary | null };
+export type Preview = { id: string; tags?: string[]; preview: string; publishedAt: string; community: CommunitySummary | null };
 export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string };
 
 export function isPreview(post: unknown): post is Preview {
   return typeof post === "object" && post !== null && "id" in post && isUuid(post.id) &&
+    (!("tags" in post) || validTags(post.tags)) &&
     "preview" in post && typeof post.preview === "string" &&
     "publishedAt" in post && typeof post.publishedAt === "string" && Number.isFinite(Date.parse(post.publishedAt)) &&
     "community" in post && (post.community === null || isCommunitySummary(post.community));

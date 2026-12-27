@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Общая лента ImageBoard
-  version: 1.1.0
+  version: 1.2.0
 paths:
   /api/feed/fresh:
     get:
@@ -85,11 +85,12 @@ components:
                 maxItems: 50
                 items:
                   type: object
-                  required: [id, preview, publishedAt, author, community]
+                  required: [id, preview, publishedAt, author, community, tags]
                   properties:
                     id:
                       type: string
                       format: uuid
+                    tags: { $ref: './posts.yaml#/components/schemas/PostTags' }
                     preview:
                       type: string
                       maxLength: 160
@@ -113,6 +114,7 @@ components:
           example:
             items:
               - id: 33fd404d-094d-4432-987c-334963775d27
+                tags: []
                 preview: Делюсь планами на январь.
                 publishedAt: '2026-12-26T08:00:00Z'
                 author:
@@ -120,6 +122,7 @@ components:
                   displayName: Читатель
                 community: null
               - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                tags: [книги, научная-фантастика]
                 preview: Что читаем в январе?
                 publishedAt: '2026-12-26T07:35:00Z'
                 author:

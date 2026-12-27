@@ -25,7 +25,7 @@ public sealed record PublicPostBatch(string Snapshot, IReadOnlyList<PostPreview>
 
 /// <summary>Карточка доступного поста. Отсутствие сообщества означает публикацию без сообщества.</summary>
 public sealed record PostPreview(
-    Guid Id, string Preview, DateTimeOffset PublishedAt, PostAuthor Author, PostCommunity? Community);
+    Guid Id, string Preview, DateTimeOffset PublishedAt, PostAuthor Author, PostCommunity? Community, string[] Tags);
 
 /// <summary>Ссылка на публичный профиль автора.</summary>
 public sealed record PostAuthor(Guid UserId, string DisplayName);

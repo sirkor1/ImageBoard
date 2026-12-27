@@ -3,6 +3,7 @@
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { tagKey } from "../../tags/tag-key";
 import { accountChanges } from "../../account-changes";
 import { createdId, hasContent, isUuid } from "../../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
@@ -79,6 +80,32 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
   const openCreated = useCreatedRedirect(confirmed);
   const [destination, setDestination] = useState(isUuid(initialId) ? initialId.toLowerCase() : "");
   const [text, setText] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [draft, setDraft] = useState("");
+  const [tagError, setTagError] = useState<string>();
+  const tagInput = useRef<HTMLInputElement>(null);
+
+  function addTags(value: string, confirm = false) {
+    const parts = value.split(",");
+    const rest = confirm ? "" : parts.pop()!;
+    const next = new Set(tags);
+    for (const part of parts) {
+      const key = tagKey(part);
+      if (!key || (next.size === 5 && !next.has(key))) {
+        setTagError(!key ? "Введите от 1 до 32 символов. Используйте буквы, цифры и разделители между ними." :
+          "Можно добавить до пяти тегов.");
+        setDraft(value);
+        tagInput.current?.focus();
+        return null;
+      }
+      next.add(key);
+    }
+    const result = Array.from(next);
+    setTags(result);
+    setDraft(rest);
+    setTagError(undefined);
+    return result;
+  }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ErrorCode>();
   const locked = pending || error === "missingId";
@@ -93,6 +120,8 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
     event.preventDefault();
     if (!userId || !confirmed || locked || (!withoutCommunity && !selected) || error === "denied") return;
     if (!hasContent(text) || text.length > limit) return setError("invalid");
+    const keys = draft ? addTags(draft, true) : tags;
+    if (!keys) return;
     const request = new AbortController();
     submission.current = request;
     setPending(true);
@@ -102,7 +131,7 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
         method: "POST",
         signal: request.signal,
         headers: { "Content-Type": "application/json", "X-Expected-User-Id": userId },
-        body: JSON.stringify({ communityId: withoutCommunity ? null : destination, text }),
+        body: JSON.stringify({ communityId: withoutCommunity ? null : destination, text, tags: keys.length ? keys : undefined }),
       });
       switch (response.status) {
         case 201: {
@@ -122,7 +151,14 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
           if (response.status === 401) setError("session");
           refresh();
           break;
-        case 400: setError("invalid"); break;
+        case 400: {
+          const problem = await response.json().catch(() => null);
+          if (request.signal.aborted) return;
+          if (Object.keys(problem?.errors ?? {}).some(field => /tags/i.test(field))) {
+            setTagError("Проверьте теги. Не удалось опубликовать пост.");
+          } else setError("invalid");
+          break;
+        }
         case 403: setError(withoutCommunity ? "failed" : "denied"); break;
         default: setError("failed");
       }
@@ -182,6 +218,25 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
           <span>Пост смогут прочитать все, у кого есть ссылка.</span>
           <span>{text.length} / {limit}</span>
         </div>} />
+      <div className="field">
+        <Field label="Теги" id="tags" ref={tagInput} value={draft} readOnly={locked} autoComplete="off"
+          hint="Необязательно. До пяти тегов по 32 символа. Нажмите Enter или поставьте запятую."
+          error={tagError} onChange={event => addTags(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (draft && !locked) addTags(draft, true);
+            }
+          }} />
+        {tags.length > 0 && <div className="tags">
+          {tags.map(key => <Button key={key} variant="secondary" disabled={locked}
+            aria-label={`Убрать #${key}`} onClick={() => {
+              setTags(tags.filter(tag => tag !== key));
+              setTagError(undefined);
+              tagInput.current?.focus();
+            }}><bdi>#{key}</bdi> ×</Button>)}
+        </div>}
+      </div>
       {error && (
         <p id="post-error" className="error" role="alert">
           {error === "invalid" && "Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно."}

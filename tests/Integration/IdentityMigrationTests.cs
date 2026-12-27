@@ -279,6 +279,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var original = await ScalarAsync<Guid>(connection, query);
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         Assert.Equal(original, await ScalarAsync<Guid>(connection, query));
+        Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM posts.post_tags"));
         await ExecuteAsync(connection, """
             INSERT INTO posts.posts VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'Личный', now(), false);
             """);

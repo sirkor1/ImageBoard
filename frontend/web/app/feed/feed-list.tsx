@@ -1,5 +1,6 @@
 "use client";
 
+import { PostTags } from "../tags/post-tags";
 import { Vote, useVoteStore } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
@@ -46,6 +47,7 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
         </header>
         <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
           preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+        <PostTags tags={post.tags} />
         <Vote id={post.id} />
       </article>
     </li>

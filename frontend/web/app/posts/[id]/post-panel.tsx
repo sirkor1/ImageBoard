@@ -1,5 +1,7 @@
 "use client";
 
+import { PostTags } from "../../tags/post-tags";
+import { validTags } from "../../tags/tag-key";
 import { Vote, VoteProvider } from "../../voting/votes";
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime } from "../../../components/ui/reading";
@@ -14,6 +16,7 @@ import { Comments, useCommentSession } from "./comments";
 type Post = {
   id: string;
   text: string;
+  tags?: string[];
   publishedAt: string;
   author: { userId: string; displayName: string };
   community: CommunitySummary | null;
@@ -22,6 +25,7 @@ type Post = {
 function isPost(value: unknown, id: string): value is Post {
   return typeof value === "object" && value !== null &&
     "id" in value && isUuid(value.id) && value.id.toLowerCase() === id.toLowerCase() &&
+    (!("tags" in value) || validTags(value.tags)) &&
     "text" in value && hasContent(value.text) &&
     "publishedAt" in value && typeof value.publishedAt === "string" && Number.isFinite(Date.parse(value.publishedAt)) &&
     "author" in value && typeof value.author === "object" && value.author !== null &&
@@ -69,6 +73,7 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
+      <PostTags tags={result.tags} />
       <div className="comment-actions">
         <Vote id={result.id} />
         <ReportButton targetType="post" targetId={result.id} />

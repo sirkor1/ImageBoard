@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 3.2.0
+  version: 3.3.0
 paths:
   /api/posts:
     post:
@@ -31,6 +31,15 @@ paths:
                   format: uuid
                   nullable: true
                   description: UUID сообщества, отличный от нулевого, или явный null для публикации без сообщества
+                tags:
+                  type: array
+                  maxItems: 5
+                  items: { type: string }
+                  description: >-
+                    Необязательный массив, null недопустим. До пяти элементов до удаления повторов.
+                    Убираем пробелы по краям и один начальный #, применяем NFC и нижний регистр без локали.
+                    Между буквами и десятичными цифрами Unicode группы пробелов, дефисов и подчёркиваний
+                    сводятся к дефису. Остальные символы, пустой ключ или длина свыше 32 кодовых точек дают 400.
                 text:
                   type: string
                   minLength: 1
@@ -45,6 +54,7 @@ paths:
                 value:
                   communityId: 44bd7c17-028e-430f-ad03-3741750bafbf
                   text: Что читаем в январе?
+                  tags: ["#Книги", "Научная фантастика"]
       responses:
         '201':
           description: Пост опубликован
@@ -137,11 +147,12 @@ paths:
                     maxItems: 10
                     items:
                       type: object
-                      required: [id, preview, publishedAt, community]
+                      required: [id, preview, publishedAt, community, tags]
                       properties:
                         id:
                           type: string
                           format: uuid
+                        tags: { $ref: '#/components/schemas/PostTags' }
                         preview:
                           type: string
                           maxLength: 160
@@ -156,10 +167,12 @@ paths:
                 items:
                   - id: 33fd404d-094d-4432-987c-334963775d27
                     preview: Делюсь планами на январь.
+                    tags: []
                     publishedAt: '2026-12-26T08:00:00Z'
                     community: null
                   - id: 17f0ac13-e458-44bc-9702-0ae200011630
                     preview: Что читаем в январе?
+                    tags: [книги, научная-фантастика]
                     publishedAt: '2026-12-26T07:35:00Z'
                     community:
                       id: 44bd7c17-028e-430f-ad03-3741750bafbf
@@ -216,9 +229,10 @@ paths:
                     maxItems: 10
                     items:
                       type: object
-                      required: [id, preview, publishedAt, author, community]
+                      required: [id, preview, publishedAt, author, community, tags]
                       properties:
                         id: { type: string, format: uuid }
+                        tags: { $ref: '#/components/schemas/PostTags' }
                         preview: { type: string, maxLength: 160 }
                         publishedAt: { type: string, format: date-time }
                         author:
@@ -234,6 +248,7 @@ paths:
                 items:
                   - id: 17f0ac13-e458-44bc-9702-0ae200011630
                     preview: Что читаем в январе?
+                    tags: [книги, научная-фантастика]
                     publishedAt: '2026-12-26T07:35:00Z'
                     author: { userId: 30784b67-8243-48aa-bfef-64c00104308a, displayName: Читатель }
                     community: { id: 44bd7c17-028e-430f-ad03-3741750bafbf, name: Книжный клуб }
@@ -278,6 +293,7 @@ paths:
               example:
                 id: 17f0ac13-e458-44bc-9702-0ae200011630
                 text: Что читаем в январе?
+                tags: [книги, научная-фантастика]
                 publishedAt: '2026-12-26T07:35:00Z'
                 author:
                   userId: 052360a7-2e6a-4a2e-8e17-dacfbce1b594
@@ -307,6 +323,12 @@ components:
           schema:
             $ref: './identity.yaml#/components/schemas/ProblemDetails'
   schemas:
+    PostTags:
+      type: array
+      maxItems: 5
+      uniqueItems: true
+      items: { type: string, minLength: 1, maxLength: 32 }
+      description: Ключи без # в порядке первого появления. Без тегов возвращается пустой массив.
     PostId:
       type: object
       required: [id]
@@ -336,8 +358,9 @@ components:
       allOf:
         - $ref: '#/components/schemas/PostId'
         - type: object
-          required: [text, publishedAt, author, community]
+          required: [text, publishedAt, author, community, tags]
           properties:
+            tags: { $ref: '#/components/schemas/PostTags' }
             text:
               type: string
               minLength: 1

@@ -50,14 +50,15 @@
 .card form + p { margin-block: calc(6 * var(--step)); }
 .card[aria-labelledby="session-title"] .action { width: 100%; }
 
-.post { width: min(100%, 42rem); min-width: 0; overflow-wrap: anywhere; }
-.post :is(form, .field, select) { min-width: 0; }
+.post { width: min(100%, var(--measure)); }
+.post form, .post .field { grid-template-columns: minmax(0, 1fr); }
+.post form > a { justify-self: start; }
 .post a { color: var(--action); font-weight: 650; }
 .post .field-footer, .post-meta {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.5rem 1rem;
+  gap: calc(2 * var(--step)) calc(4 * var(--step));
   flex-wrap: wrap;
 }
 .post-meta { border-bottom: 1px solid var(--line); padding-bottom: 1rem; }

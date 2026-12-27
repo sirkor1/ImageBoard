@@ -4,6 +4,8 @@ const baseURL = "http://127.0.0.1:3100";
 
 export default defineConfig({
   testDir: "./tests",
+  reporter: [["list"], ["./tools/required-tests.ts"]],
+  forbidOnly: !!process.env.CI,
   use: { baseURL },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },

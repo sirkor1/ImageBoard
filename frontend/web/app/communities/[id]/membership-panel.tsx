@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionLink, Button, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { accountChanges } from "../../account-changes";
@@ -91,17 +92,17 @@ export function MembershipPanel({ id }: { id: string }) {
     <section className="membership" aria-label="Участие в сообществе" aria-live="polite">
       {state === "loading" && <p className="hint">Проверяем участие…</p>}
       {state === "guest" && <p><Link href="/login">Войдите</Link>, чтобы вступить в сообщество.</p>}
-      {state === "missing" && <p role="alert" className="error">Сообщество больше недоступно.</p>}
+      {state === "missing" && <Message kind="error">Сообщество больше недоступно.</Message>}
       {(state === "failed" || state === "unconfirmed") && (
         <>
-          <p role="alert" className="error">
+          <Message kind="error">
             {state === "failed" ? "Не удалось проверить участие." : "Не удалось подтвердить изменение."}
-          </p>
-          <button type="button" onClick={reload}>Проверить участие</button>
+          </Message>
+          <Button variant="secondary" onClick={reload}>Проверить участие</Button>
         </>
       )}
       {changing && (
-        <button type="button" disabled>{state === "joining" ? "Вступаем…" : "Выходим…"}</button>
+        <Button pending>{state === "joining" ? "Вступаем…" : "Выходим…"}</Button>
       )}
       {typeof state === "object" && (
         <>
@@ -112,13 +113,13 @@ export function MembershipPanel({ id }: { id: string }) {
               {state.role === "owner" && " Владелец не может выйти из сообщества."}</p>
           </div>
           {state.role === "none" && (
-            <button type="button" disabled={clickLocked} onClick={() => change("PUT")}>Вступить в сообщество</button>
+            <Button disabled={clickLocked} onClick={() => change("PUT")}>Вступить в сообщество</Button>
           )}
           {state.role === "member" && (
-            <button type="button" className="leave" disabled={clickLocked} onClick={() => change("DELETE")}>Выйти из сообщества</button>
+            <Button variant="secondary" disabled={clickLocked} onClick={() => change("DELETE")}>Выйти из сообщества</Button>
           )}
           {state.canPublish && (
-            <p className="write-post"><Link href={`/posts/new?communityId=${id}`}>Написать пост</Link></p>
+            <p className="write-post"><ActionLink href={`/posts/new?communityId=${id}`}>Написать пост</ActionLink></p>
           )}
         </>
       )}

@@ -110,32 +110,23 @@
   .entries li { padding-block: calc(5 * var(--step)) calc(3 * var(--step)); }
 }
 
-.community { width: min(100%, 38rem); min-width: 0; overflow-wrap: anywhere; }
-.community h2 {
+.community { width: min(100%, var(--measure)); }
+.community h2, .membership {
   border-top: 1px solid var(--line);
-  padding-top: 1.5rem;
-  margin: 0 0 0.75rem;
-  font-size: 1.125rem;
+  padding-top: calc(6 * var(--step));
+  margin-top: calc(6 * var(--step));
 }
-.community-rules { margin: 0; line-height: 1.6; white-space: pre-wrap; }
-.community > .error { margin-bottom: 1rem; }
-.community h1:last-child { margin-bottom: 0; }
+.community > .error { margin-bottom: calc(4 * var(--step)); }
 .membership {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--line);
+  gap: calc(4 * var(--step));
 }
 .membership p { margin: 0; }
-.membership .write-post { flex-basis: 100%; }
-.membership strong + p { margin-top: 0.25rem; }
-.membership a { color: var(--action); font-weight: 650; }
-.membership .leave { background: var(--surface); border-color: var(--line); color: var(--action); }
-.membership .leave:hover { background: var(--soft); }
+.membership strong + p { margin-top: var(--step); }
+.membership .secondary + .write-post { flex-basis: 100%; }
 
 .profile { width: min(100%, var(--measure)); }
 .profile h1 { margin-bottom: calc(2 * var(--step)); }

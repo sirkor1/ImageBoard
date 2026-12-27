@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Field } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -55,20 +56,16 @@ export function CommunityForm() {
 
   return (
     <form method="post" onSubmit={create} onInput={() => setError(undefined)} aria-busy={pending}>
-      <div className="field">
-        <label htmlFor="name">Название</label>
-        <input id="name" name="name" maxLength={100} required disabled={pending} readOnly={createdWithoutLink}
-          aria-invalid={error === "taken"} aria-describedby="name-hint" />
-        <p id="name-hint" className="hint">До 100 символов. Название должно быть уникальным.</p>
-      </div>
-      <div className="field">
-        <label htmlFor="rules">Правила сообщества</label>
-        <textarea id="rules" name="rules" rows={6} maxLength={4000} required disabled={pending} readOnly={createdWithoutLink}
-          aria-describedby="rules-hint" />
-        <p id="rules-hint" className="hint">До 4000 символов. Правила видны всем посетителям.</p>
-      </div>
+      <Field label="Название" id="name" name="name" maxLength={100} required disabled={pending}
+        readOnly={createdWithoutLink} aria-invalid={error === "taken"}
+        aria-describedby={error === "taken" || error === "invalid" ? "community-error" : undefined}
+        hint="До 100 символов. Название должно быть уникальным." />
+      <Field as="textarea" label="Правила сообщества" id="rules" name="rules" rows={6} maxLength={4000}
+        required disabled={pending} readOnly={createdWithoutLink}
+        aria-describedby={error === "invalid" ? "community-error" : undefined}
+        hint="До 4000 символов. Правила видны всем посетителям." />
       {error && (
-        <p className="error" role="alert">
+        <p id="community-error" className="error" role="alert">
           {error === "invalid" && "Проверьте название и правила. Оба поля обязательны. Укажите название в одну строку."}
           {error === "session" && <>Чтобы создать сообщество, <Link href="/login">войдите в аккаунт</Link>.</>}
           {error === "taken" && "Это название уже занято. Выберите другое."}
@@ -76,7 +73,7 @@ export function CommunityForm() {
           {createdWithoutLink && "Сообщество создано, но получить ссылку на него не удалось."}
         </p>
       )}
-      {!createdWithoutLink && <button type="submit" disabled={pending}>{pending ? "Создаём…" : "Создать сообщество"}</button>}
+      {!createdWithoutLink && <Button type="submit" pending={pending}>{pending ? "Создаём…" : "Создать сообщество"}</Button>}
     </form>
   );
 }

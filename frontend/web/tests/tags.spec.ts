@@ -65,3 +65,93 @@ test("игнор с клавиатуры сохраняется при пере�
   await expect(input).not.toBeVisible();
   await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
 });
+
+test("ошибка чтения настроек не мешает чтению и допускает повтор на странице темы", async ({ page }) => {
+  let failed = true;
+  await page.route("**/api/identity/session", route => route.fulfill({ json: me }));
+  await page.route(ignored, route => route.fulfill(failed ? { status: 500 } : { json: ["кино"] }));
+  const post = { id: "17f0ac13-e458-44bc-9702-0ae200011630", publishedAt: "2026-12-26T07:35:00Z",
+    author: { ...me, displayName: "Автор" }, preview: "Развязка", community: null, tags: ["кино"] };
+  for (const url of ["**/api/feed/fresh", "**/api/posts/by-tag?*"])
+    await page.route(url, route => route.fulfill({ json: { items: [post], nextCursor: null } }));
+  const read = page.waitForResponse(response => response.url().endsWith("/api/me/ignored-tags"));
+  await page.goto("/feed/fresh");
+  await read;
+  const retry = page.getByRole("button", { name: "Загрузить настройки ещё раз" });
+  await expect(page.getByText("Развязка")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await page.getByRole("link", { name: "#кино" }).click();
+  await expect(retry).toBeVisible();
+  await expect(page.getByText("Развязка")).toBeVisible();
+  failed = false;
+  await retry.click();
+  await expect(page.getByRole("button", { name: "Перестать игнорировать #кино" })).toHaveCount(2);
+});
+
+test("профиль скрывает настройки при повторной проверке сессии и её сбое", async ({ page }) => {
+  let failed = false;
+  const post = { id: "17f0ac13-e458-44bc-9702-0ae200011630", publishedAt: "2026-12-26T07:35:00Z",
+    preview: "Развязка", community: null, tags: ["кино"] };
+  await page.route("**/api/identity/session", route =>
+    route.fulfill(failed ? { status: 500 } : { json: me }));
+  await page.route("**/api/votes/post/summary", route => route.fulfill({
+    json: { viewerId: me.userId, items: [{ id: post.id, score: 0, choice: 0 }] },
+  }));
+  await page.route("**/api/users/*/profile", route => route.fulfill({ json: { ...me, displayName: "Автор", bio: null } }));
+  await page.route("**/api/posts/author/*", route => route.fulfill({ json: { items: [post], hasMore: false } }));
+  await page.route(ignored, route => route.fulfill({ json: ["кино"] }));
+  await page.goto(`/users/${me.userId}`);
+  const remove = page.getByRole("button", { name: "Перестать игнорировать #кино" });
+  await expect(remove).toBeVisible();
+  failed = true;
+  await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
+  await expect(page.getByRole("main").getByText("Не удалось проверить сессию.")).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByText("Развязка")).toBeVisible();
+});
+
+test("клиент сохраняет ключ сервера при разных версиях Unicode", async ({ page }) => {
+  const key = "\u1c89";
+  const post = { id: "17f0ac13-e458-44bc-9702-0ae200011630", publishedAt: "2026-12-26T07:35:00Z",
+    author: { ...me, displayName: "Автор" }, preview: "Рассказ", community: null, tags: [key] };
+  await page.route("**/api/identity/session", route => route.fulfill({ json: me }));
+  await page.route("**/api/feed/fresh", route => route.fulfill({ json: { items: [post], nextCursor: null } }));
+  await page.route(ignored, route => route.fulfill({ json: [key] }));
+  await page.route("**/api/posts/by-tag?*", route =>
+    route.fulfill(new URL(route.request().url()).searchParams.get("tag") === key
+      ? { json: { items: [post], nextCursor: null } } : { status: 400 }));
+  await page.goto("/feed/fresh");
+  await expect(page.getByRole("button", { name: `Перестать игнорировать #${key}` })).toBeVisible();
+  await page.getByRole("link", { name: `#${key}` }).click();
+  await expect(page.getByRole("heading", { name: `#${key}` })).toBeVisible();
+  await expect(page.getByText("Рассказ")).toBeVisible();
+});
+
+test("сигнал другой вкладки во время записи приводит к повторному чтению", async ({ page }) => {
+  const tags: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/identity/session", route => route.fulfill({ json: me }));
+  await page.route(ignored, route => route.fulfill({ json: tags }));
+  await page.route(ignored + "/*", async route => {
+    await hold;
+    tags.push("кино");
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto("/settings/ignored-tags");
+  const input = page.getByLabel("Добавить тег");
+  await input.fill("кино");
+  const pending = page.waitForRequest(request => request.method() === "PUT");
+  await input.press("Enter");
+  await pending;
+  tags.push("серии");
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const listener = new BroadcastChannel("imageboard.account");
+    listener.onmessage = () => { listener.close(); resolve(); };
+    new BroadcastChannel("imageboard.account").postMessage("ignored-tags");
+  }));
+  release();
+  await expect(page.getByRole("link", { name: "#кино" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "#серии" })).toBeVisible();
+});

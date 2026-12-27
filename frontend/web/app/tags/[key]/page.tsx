@@ -3,13 +3,14 @@ import { FeedList } from "../../feed/feed-list";
 import { SiteHeader } from "../../site-header";
 import { VoteProvider } from "../../voting/votes";
 import { IgnoreButton, TagPreferences } from "../preferences";
-import { tagKey } from "../tag-key";
+import { isTagKey, tagKey } from "../tag-key";
 
 export default async function TagPage({ params }: { params: Promise<{ key: string }> }) {
   const segment = (await params).key;
   let key: string | null;
   try {
-    key = tagKey(decodeURIComponent(segment));
+    const decoded = decodeURIComponent(segment);
+    key = isTagKey(decoded) ? decoded : tagKey(decoded);
   } catch {
     notFound();
   }

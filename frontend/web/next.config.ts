@@ -18,7 +18,6 @@ const config: NextConfig = {
       { source: "/api/identity/session", destination: `${apiOrigin}/api/identity/session` },
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },
       { source: "/api/me/ignored-tags", destination: `${apiOrigin}/api/me/ignored-tags` },
-      { source: "/api/me/ignored-tags/:key", destination: `${apiOrigin}/api/me/ignored-tags/:key` },
       { source: "/api/posts", destination: `${apiOrigin}/api/posts` },
       { source: "/api/posts/author/:authorId", destination: `${apiOrigin}/api/posts/author/:authorId` },
       { source: "/api/posts/community/:communityId", destination: `${apiOrigin}/api/posts/community/:communityId` },

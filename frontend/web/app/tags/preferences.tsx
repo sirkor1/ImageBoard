@@ -5,7 +5,7 @@ import { Button, Message } from "../../components/ui/controls";
 import { accountChanges, invalidateSession } from "../account-changes";
 import { useRefreshOnReturn } from "../posts/use-post-read";
 import { useSession } from "../use-session";
-import { tagKey } from "./tag-key";
+import { isTagKey } from "./tag-key";
 
 const url = "/api/me/ignored-tags";
 const changed = "ignored-tags";
@@ -47,13 +47,15 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const writing = useRef(false);
+  const refreshAfterSave = useRef(false);
   const current = snapshot?.session === signal ? snapshot : undefined;
   const keys = current?.keys;
   const status = userId === null ? "guest" : userId === "failed" || keys === null ? "failed"
     : keys ? "ready" : "loading";
 
   const reload = useCallback(() => {
-    if (!writing.current) refresh();
+    if (writing.current) refreshAfterSave.current = true;
+    else refresh();
   }, [refresh]);
   useRefreshOnReturn(reload);
   useEffect(() => {
@@ -75,7 +77,7 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
         });
         if (response.status === 200) {
           const body: unknown = await response.json();
-          if (Array.isArray(body) && body.every(key => typeof key === "string" && tagKey(key) === key))
+          if (Array.isArray(body) && body.every(isTagKey))
             result = new Set(body);
         }
       } catch {
@@ -117,6 +119,10 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
     } finally {
       writing.current = false;
       setPending(false);
+      if (refreshAfterSave.current) {
+        refreshAfterSave.current = false;
+        if (!token.aborted && !signal?.aborted) refresh();
+      }
     }
   }
 
@@ -130,6 +136,9 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
 
 export function IgnoreButton({ tag, compact = false }: { tag: string; compact?: boolean }) {
   const preferences = usePreferences();
+  if (!compact && preferences?.status === "failed") {
+    return <Button variant="secondary" onClick={preferences.retry}>Загрузить настройки ещё раз</Button>;
+  }
   if (preferences?.status !== "ready") return null;
   const ignored = preferences.keys.has(tag);
   const label = ignored ? "Перестать игнорировать" : "Игнорировать в лентах";

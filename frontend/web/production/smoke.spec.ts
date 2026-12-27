@@ -1,5 +1,19 @@
 import { expect, test } from "@playwright/test";
 
+test("недоступность API тем даёт безопасный ответ без личного URL", async ({ request }) => {
+  const marker = "private-marker-ignored";
+  const responses = [
+    await request.put(`/api/me/ignored-tags/${marker}`),
+    await request.delete(`/api/me/ignored-tags/${marker}`),
+    await request.get(`/api/posts/by-tag?tag=${marker}&cursor=${marker}`),
+  ];
+  for (const response of responses) {
+    expect(response.status()).toBe(502);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.text()).not.toContain(marker);
+  }
+});
+
 test("главная отдаёт HTML Горячего без перехода на регистрацию", async ({ page }) => {
   await page.route("**/api/feed/hot", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   const response = await page.goto("/");

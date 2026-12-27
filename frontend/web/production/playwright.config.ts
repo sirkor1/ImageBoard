@@ -15,6 +15,7 @@ export default defineConfig({
   webServer: {
     command: "npm run start -- --hostname 127.0.0.1 --port 3190",
     cwd: "..",
+    env: { IMAGEBOARD_API_URL: "http://127.0.0.1:1" },
     url: baseURL + "/register",
   },
 });

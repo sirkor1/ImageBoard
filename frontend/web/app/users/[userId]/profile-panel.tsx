@@ -59,7 +59,8 @@ export function ProfilePanel({ userId }: { userId: string }) {
   }, []);
 
   const posts = isUuid(userId) && (state.status === "loading" || state.status === "ready")
-    ? <AuthorPosts key={userId} authorId={userId.toLowerCase()} viewerId={lastUserId} confirmed={state.status === "ready"} />
+    ? <AuthorPosts key={userId} authorId={userId.toLowerCase()} viewerId={typeof session === "string" ? undefined : session?.userId ?? null}
+        confirmed={state.status === "ready"} />
     : null;
   if (state.status !== "ready") {
     return (

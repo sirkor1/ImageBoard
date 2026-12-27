@@ -5,6 +5,7 @@
 @communityId = 44bd7c17-028e-430f-ad03-3741750bafbf
 @postId = 17f0ac13-e458-44bc-9702-0ae200011630
 @commentId = 0776bd90-156f-4d3e-80db-50c59ab44320
+@reportId = 92ba3eb3-cc42-43af-99c3-2b805f683d0c
 @hotCursor = replace_with_nextCursor
 
 ### Живость процесса
@@ -163,6 +164,17 @@ X-Expected-User-Id: {{userId}}
 
 ### Открытые жалобы. Для следующей страницы передай ?cursor=<nextCursor>
 GET {{api}}/api/moderation/reports
+X-Expected-User-Id: {{userId}}
+
+### После входа назначенного модератора подставь его userId и номер жалобы
+PUT {{api}}/api/moderation/reports/{{reportId}}/decision
+X-Expected-User-Id: {{userId}}
+Content-Type: application/json
+
+{ "action": "dismiss" }
+
+### Запись решения. Для проверки скрытия выбери другую жалобу и передай hide
+GET {{api}}/api/moderation/reports/{{reportId}}/decision
 X-Expected-User-Id: {{userId}}
 
 ### Неверные данные. Ожидается 401.

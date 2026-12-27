@@ -83,7 +83,15 @@
   column-gap: calc(4 * var(--step));
   margin-block: var(--step) calc(2 * var(--step));
 }
-.report-meta + a:hover { text-decoration: underline; }
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(3 * var(--step));
+}
+.report-actions > a { margin-inline-end: auto; }
+.report-actions > a:hover { text-decoration: underline; }
+.report-actions[role="group"] > button { flex-grow: 1; }
 
 .comments { margin-top: calc(8 * var(--step)); border-top: 1px solid var(--line); }
 .comments h2 { margin-top: calc(6 * var(--step)); }

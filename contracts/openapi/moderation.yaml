@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Жалобы ImageBoard
-  version: 1.0.0
+  version: 1.1.0
 security:
   - Session: []
 paths:
@@ -13,7 +13,7 @@ paths:
         - $ref: '#/components/parameters/ExpectedUser'
       responses:
         '200':
-          description: Назначение модератором площадки для текущей сессии
+          description: Назначение модератором площадки либо конкретного сообщества
           content:
             application/json:
               schema:
@@ -57,8 +57,8 @@ paths:
         '500': { $ref: '#/components/responses/Failure' }
     get:
       operationId: getPendingReports
-      summary: Очередь назначенного модератора площадки
-      description: По возрастанию времени и UUID. Без сведений о заявителе. Все ответы API модерации имеют Cache-Control no-store.
+      summary: Очередь жалоб в пределах текущих назначений
+      description: Для площадки доступны все жалобы, для локального модератора только жалобы своих сообществ. По возрастанию времени и UUID. Без сведений о заявителе. Все ответы API модерации имеют Cache-Control no-store.
       parameters:
         - name: cursor
           in: query
@@ -71,8 +71,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, nextCursor]
+                required: [items, nextCursor, scopeVersion]
                 properties:
+                  scopeVersion:
+                    type: string
+                    minLength: 1
+                    description: Непрозрачная версия полномочий. При смене значения очистить прежние страницы и запросить очередь заново.
                   items:
                     type: array
                     maxItems: 20
@@ -85,12 +89,86 @@ paths:
                             id: { type: string, format: uuid }
                             postId: { type: string, format: uuid }
                             status: { type: string, enum: [pending] }
+                            pendingAction:
+                              type: string
+                              nullable: true
+                              enum: [hide, null]
+                              description: При hide решение принято, доступно только завершение скрытия.
                             createdAt: { type: string, format: date-time }
                   nextCursor: { type: string, format: uuid, nullable: true }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: Нет назначения модератором площадки }
+        '403': { description: Нет назначения модератором }
         '409': { $ref: '#/components/responses/Changed' }
+        '500': { $ref: '#/components/responses/Failure' }
+  /api/moderation/reports/{id}/decision:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Номер жалобы
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getReportDecision
+      summary: Прочитать запись журнала в пределах полномочий
+      parameters:
+        - $ref: '#/components/parameters/ExpectedUser'
+      responses:
+        '200':
+          description: Первое принятое решение. Поле applied указывает на завершение применения.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reportId, targetType, targetId, moderatorId, action, decidedAt, applied]
+                properties:
+                  reportId: { type: string, format: uuid }
+                  targetType: { type: string, enum: [post, comment] }
+                  targetId: { type: string, format: uuid }
+                  moderatorId: { type: string, format: uuid }
+                  action: { type: string, enum: [dismiss, hide] }
+                  decidedAt: { type: string, format: date-time, description: Время решения в UTC }
+                  applied: { type: boolean }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Нет назначения модератором }
+        '404': { description: Запись отсутствует или недоступна }
+        '409': { $ref: '#/components/responses/Changed' }
+        '500': { $ref: '#/components/responses/Failure' }
+    put:
+      operationId: makeReportDecision
+      summary: Отклонить жалобу или скрыть материал
+      description: Действие определяет первая запись. Повтор с тем же действием завершает прерванное применение и сохраняет первого инициатора.
+      parameters:
+        - name: X-Expected-User-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [dismiss, hide] }
+      responses:
+        '204': { description: Решение применено или уже было исполнено }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Нет назначения модератором }
+        '404': { description: Жалоба отсутствует или недоступна }
+        '409':
+          description: Смена аккаунта либо попытка изменить принятое решение
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: { type: string, enum: [account_changed, decision_conflict] }
+        '415': { description: Требуется JSON }
         '500': { $ref: '#/components/responses/Failure' }
 components:
   securitySchemes:

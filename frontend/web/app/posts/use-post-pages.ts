@@ -4,7 +4,7 @@ import { isCommunitySummary, type CommunitySummary } from "../communities/commun
 import { useRefreshOnReturn } from "./use-post-read";
 
 export type Preview = { id: string; preview: string; publishedAt: string; community: CommunitySummary | null };
-export type PostPage<T> = { items: T[]; next: string | null };
+export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string };
 
 export function isPreview(post: unknown): post is Preview {
   return typeof post === "object" && post !== null && "id" in post && isUuid(post.id) &&
@@ -15,8 +15,23 @@ export function isPreview(post: unknown): post is Preview {
 
 type ListState = "loading" | "ready" | "missing" | "failed" | "appending" | "appendFailed" | "invalidCursor" | "sessionChanged";
 
-function rememberList(url: string, depth: number, target?: string | number) {
+function rememberList(url: string, depth: number, target?: string) {
   history.replaceState({ ...history.state, postList: { url, depth, target } }, "");
+}
+
+// В памяти вкладки остаётся только последний переход. История не содержит ни номера, ни позиции жалобы.
+let privateReturn: { key: string; userId: string; target: string } | undefined;
+
+function rememberPrivateTarget(userId: string, target: string) {
+  const key = crypto.getRandomValues(new Uint32Array(4)).join("-");
+  privateReturn = { key, userId, target };
+  return key;
+}
+
+function takePrivateTarget(userId: string, key: unknown) {
+  const saved = privateReturn;
+  privateReturn = undefined;
+  return saved && saved.key === key && saved.userId === userId ? saved.target : "unavailable";
 }
 
 export function usePostPages<T extends { id: string }>(
@@ -30,12 +45,15 @@ export function usePostPages<T extends { id: string }>(
   const depth = useRef(1);
   const targets = useRef(new WeakMap<Element, string>());
   const focusTarget = useRef<string | null>(null);
+  const restoring = useRef<string | undefined>(undefined);
+  const [targetMissing, setTargetMissing] = useState(false);
 
-  const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string | number) => {
+  const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string) => {
     if (previous && pending.current) return;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
+    if (expectedUserId) restoring.current = restoreTarget;
     // Убираем устаревшие ссылки, сохраняя место списка и позицию прокрутки.
     if (!previous) setLoadingHeight(section.current?.offsetHeight ?? 0);
     setState(previous ? "appending" : "loading");
@@ -44,6 +62,14 @@ export function usePostPages<T extends { id: string }>(
     const target = previous ? depth.current + 1 : depth.current;
     let loaded = previous ? depth.current : 0;
     let query: string | null = previous?.next ?? "";
+    let scopeVersion = previous?.scopeVersion;
+
+    function discardPrivatePages() {
+      depth.current = 1;
+      rememberList(url, 1);
+      setPage({ items: [], next: null });
+      setState("invalidCursor");
+    }
 
     // При восстановлении сохраняем только заново проверенные страницы и их границу.
     function showLoaded(result: "ready" | "appendFailed" | "invalidCursor") {
@@ -52,10 +78,13 @@ export function usePostPages<T extends { id: string }>(
       // Для возврата сохраняем глубину, а курсоры при каждом чтении получаем заново.
       if (loaded !== depth.current) rememberList(url, loaded);
       depth.current = loaded;
-      focusTarget.current = typeof restoreTarget === "number" ? items[restoreTarget]?.id ?? "end" : restoreTarget ?? null;
+      focusTarget.current = restoreTarget ?? null;
+      if (expectedUserId) {
+        setTargetMissing(!!restoreTarget && restoreTarget !== "first" && !ids.has(restoreTarget.toLowerCase()));
+      }
       if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
       if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
-      setPage({ items, next: result === "invalidCursor" ? null : query });
+      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion });
       setState(result);
     }
 
@@ -68,10 +97,17 @@ export function usePostPages<T extends { id: string }>(
         });
         if (request.signal.aborted) return;
         if (expectedUserId && (response.status === 401 || response.status === 409)) return setState("sessionChanged");
-        if (query && (response.status === 400 || response.status === 410)) return showLoaded("invalidCursor");
+        if (query && (response.status === 400 || response.status === 410)) {
+          // Недоступный курсор закрытой очереди может означать отзыв части назначений.
+          return expectedUserId ? discardPrivatePages() : showLoaded("invalidCursor");
+        }
         if (response.status === 401 || response.status === 403 || response.status === 404) return setState("missing");
-        const next: PostPage<T> | null = response.status === 200 ? parse(await response.json()) : null;
+        const next: PostPage<T> | null = response.status === 200 ? parse(await response.json().catch(() => null)) : null;
         if (request.signal.aborted) return;
+        // Курсор может оставаться доступным после отзыва прав на другие строки.
+        if (expectedUserId && loaded && response.status === 200 && (!next || next.scopeVersion !== scopeVersion)) {
+          return discardPrivatePages();
+        }
         if (!next || next.next === query || (next.next && !next.items.length)) {
           return showLoaded("appendFailed");
         }
@@ -81,6 +117,7 @@ export function usePostPages<T extends { id: string }>(
           ids.add(key);
         }
         items.push(...next.items);
+        scopeVersion = next.scopeVersion;
         query = next.next;
         loaded++;
       }
@@ -88,13 +125,17 @@ export function usePostPages<T extends { id: string }>(
     } catch {
       if (!request.signal.aborted) showLoaded("appendFailed");
     } finally {
-      if (pending.current === request) pending.current = null;
+      if (pending.current === request) {
+        pending.current = null;
+        if (!request.signal.aborted) restoring.current = undefined;
+      }
     }
   }, [url, parse, expectedUserId]);
 
   const refresh = useCallback(() => {
     const active = document.activeElement;
-    void read(undefined, active ? targets.current.get(active) : undefined);
+    // При восстановлении документа pageshow и visibilitychange могут прервать одно и то же чтение.
+    void read(undefined, (active && targets.current.get(active)) ?? restoring.current);
   }, [read]);
   useRefreshOnReturn(refresh);
 
@@ -107,10 +148,18 @@ export function usePostPages<T extends { id: string }>(
   });
   useEffect(() => {
     const saved = history.state?.postList;
-    if (saved?.url === url) depth.current = saved.depth;
-    void read(undefined, saved?.url === url ? saved.target : undefined);
+    let target: string | undefined;
+    if (saved?.url === url) {
+      depth.current = saved.depth;
+      target = saved.target;
+      if (expectedUserId && saved.target != null) {
+        target = restoring.current ?? takePrivateTarget(expectedUserId, saved.target);
+        if (target === "unavailable") depth.current = 1;
+      }
+    }
+    void read(undefined, target);
     return () => pending.current?.abort();
-  }, [read, url]);
+  }, [read, url, expectedUserId]);
 
   const focus = useCallback((target: string, element: HTMLElement | null) => {
     if (element && target === focusTarget.current) {
@@ -121,7 +170,6 @@ export function usePostPages<T extends { id: string }>(
     }
   }, []);
 
-  const privateItems = expectedUserId ? page.items : undefined;
   const linkProps = useCallback((postId: string, kind: "post" | "author" | "community" = "post") => {
     // У одного автора может быть несколько карточек. Сохраняем ссылку в конкретной карточке.
     const target = kind === "post" ? postId : `${kind}:${postId}`;
@@ -131,11 +179,10 @@ export function usePostPages<T extends { id: string }>(
         focus(target, link);
       },
       onNavigate() {
-        // Для закрытой очереди оставляем в истории только позицию, без номера жалобы.
-        rememberList(url, depth.current, privateItems ? privateItems.findIndex(item => item.id === postId) : target);
+        rememberList(url, depth.current, expectedUserId ? rememberPrivateTarget(expectedUserId, target) : target);
       },
     };
-  }, [url, focus, privateItems]);
+  }, [url, focus, expectedUserId]);
 
   function restart() {
     depth.current = 1;
@@ -144,7 +191,7 @@ export function usePostPages<T extends { id: string }>(
   }
 
   return {
-    page, state, section, loadingHeight, linkProps, restart, loadMore: () => read(page),
+    page, state, section, loadingHeight, linkProps, restart, targetMissing, loadMore: () => read(page),
     atEnd: state === "ready" && page.items.length > 0 && !page.next,
     endRef: (element: HTMLElement | null) => focus("end", element),
   };

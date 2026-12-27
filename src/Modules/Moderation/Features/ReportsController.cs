@@ -57,6 +57,34 @@ public sealed class ReportsController(IReportService reports, ICurrentUser curre
         return result.Rejection is { } rejection ? Reject(rejection) : Ok(result.Value);
     }
 
+    [HttpGet("reports/{id}/decision", Name = "GetReportDecision")]
+    [EndpointSummary("Прочитать решение по жалобе")]
+    [ProducesResponseType<DecisionDetails>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DecisionAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } userId) return Unauthorized();
+        if (!TryExpectedUser(out var expected)) return BadRequest();
+        var result = await reports.DecisionAsync(userId, expected, id, cancellationToken);
+        return result.Rejection is { } rejection ? Reject(rejection) : Ok(result.Value);
+    }
+
+    [HttpPut("reports/{id}/decision", Name = "MakeReportDecision")]
+    [EndpointSummary("Отклонить жалобу или скрыть материал")]
+    [Consumes("application/json", "application/*+json")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DecideAsync(Guid id, [FromBody] MakeDecisionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } userId) return Unauthorized();
+        if (!TryExpectedUser(out var expected) || !expected.HasValue) return BadRequest();
+        var result = await reports.DecideAsync(userId, expected.Value, id, request.Action, cancellationToken);
+        return result is { } rejection ? Reject(rejection) : NoContent();
+    }
+
     private bool TryExpectedUser(out Guid? expected)
     {
         expected = null;
@@ -69,7 +97,9 @@ public sealed class ReportsController(IReportService reports, ICurrentUser curre
     private IActionResult Reject(ReportRejection reason) => reason switch
     {
         ReportRejection.NotFound => NotFound(),
-        ReportRejection.Forbidden => Problem(statusCode: StatusCodes.Status403Forbidden, title: "Нет доступа к очереди."),
+        ReportRejection.Forbidden => Problem(statusCode: StatusCodes.Status403Forbidden, title: "Нет доступа к модерации."),
+        ReportRejection.DecisionConflict => Problem(statusCode: StatusCodes.Status409Conflict, title: "Уже принято другое решение.",
+            extensions: new Dictionary<string, object?> { ["code"] = "decision_conflict" }),
         ReportRejection.AccountChanged => Problem(statusCode: StatusCodes.Status409Conflict, title: "Аккаунт изменился.",
             extensions: new Dictionary<string, object?> { ["code"] = "account_changed" }),
         _ => BadRequest()

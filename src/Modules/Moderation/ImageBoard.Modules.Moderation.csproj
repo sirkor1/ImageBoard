@@ -10,6 +10,7 @@
     <ProjectReference Include="../../BuildingBlocks/Observability/ImageBoard.Observability.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <ProjectReference Include="../Communities/ImageBoard.Modules.Communities.csproj" />
     <ProjectReference Include="../Comments/ImageBoard.Modules.Comments.csproj" />
     <ProjectReference Include="../Identity/ImageBoard.Modules.Identity.csproj" />
     <ProjectReference Include="../Posts/ImageBoard.Modules.Posts.csproj" />

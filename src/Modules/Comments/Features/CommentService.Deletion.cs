@@ -20,7 +20,8 @@ internal sealed partial class CommentService
         var action = moderated ? CommentOperation.Moderate : CommentOperation.Delete;
         using var operation = observer.Start(action.TelemetryName());
         if (authorId != expectedUserId) return Reject(CommentRejection.AccountChanged);
-        if (!await posts.CanReadAsync(postId, cancellationToken)) return Reject(CommentRejection.PostUnavailable);
+        // Решение по реплике действует и при скрытом посте. Права модератора проверены до вызова контракта.
+        if (!moderated && !await posts.CanReadAsync(postId, cancellationToken)) return Reject(CommentRejection.PostUnavailable);
 
         var target = database.Comments.Where(row => row.PostId == postId && row.Id == commentId);
         if (authorId is { } owner) target = target.Where(row => row.AuthorId == owner);

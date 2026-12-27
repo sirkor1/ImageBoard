@@ -55,7 +55,7 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "posts" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA posts TO imageboard_api;
-			GRANT SELECT, INSERT ON posts.posts TO imageboard_api;`); err != nil {
+			GRANT SELECT, INSERT, UPDATE (is_hidden) ON posts.posts TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в posts: %w", err)
 		}
 	}
@@ -77,7 +77,8 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "moderation" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA moderation TO imageboard_api;
-			GRANT SELECT, INSERT ON moderation.reports TO imageboard_api;`); err != nil {
+			GRANT SELECT, INSERT, UPDATE (status) ON moderation.reports TO imageboard_api;
+			GRANT SELECT, INSERT ON moderation.decisions TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в moderation: %w", err)
 		}
 	}

@@ -11,7 +11,7 @@ const text = "<b>Что читаем?</b>\n" + "Я".repeat(500);
 const post = { id, community, author, text, publishedAt: "2026-12-26T07:35:00Z" };
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/posts/*/comments", route => route.fulfill({ json: [] }));
+  await page.route("**/api/posts/*/comments/page*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route("**/api/identity/session", route => route.fulfill({ json: { ...author, username: "reader" } }));
 });
 

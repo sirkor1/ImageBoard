@@ -19,11 +19,13 @@ const items = [post, {
   preview: "На обороте старой карты обнаружился чей-то список покупок. Молоко, гвозди, белая краска и два билета на паром.",
 }];
 const comment = {
+  status: "Active", depth: 0, canReply: true, hasReplies: true,
   id: uuid(5), author: { userId: uuid(7), displayName: "Марк Тихонов" }, createdAt: "2026-06-14T07:03:00Z",
   text: "У пристани есть зелёная калитка. За ней дорожка к саду.", parentId: null,
 };
 const comments = [comment, {
   ...comment, id: uuid(6), author, parentId: comment.id, createdAt: "2026-06-14T07:12:00Z",
+  depth: 1, hasReplies: false,
   text: "Это та, что рядом с лодочной станцией?",
 }];
 const states = {
@@ -47,10 +49,13 @@ for (const [name, path] of Object.entries(states)) {
       [`/api/posts/${post.id}`, name === "long" ? {
         ...post, community: null, text: post.text + "\n\n" + "Переулок".repeat(34) + "\n\nКонец маршрута.",
       } : post],
-      [`/api/posts/${post.id}/comments`, comments],
     ]);
     await page.route("**/api/**", route => {
-      const url = new URL(route.request().url()).pathname;
+      const { pathname: url, searchParams } = new URL(route.request().url());
+      if (url === `/api/posts/${post.id}/comments/page`) {
+        const items = comments.filter(item => item.parentId === searchParams.get("parentId"));
+        return route.fulfill({ json: { items, nextCursor: null } });
+      }
       if (name === "login" && url === "/api/identity/session") return route.fulfill({ status: 401 });
       if (route.request().method() !== "GET" || !responses.has(url)) throw new Error("Неожиданный запрос " + url);
       return route.fulfill({ json: responses.get(url) });
@@ -92,6 +97,9 @@ for (const [name, path] of Object.entries(states)) {
         await expect(main.getByRole("alert")).toContainText("Проверьте текст поста");
         break;
       default:
+        await main.getByRole("button", { name: "Показать ответы" }).press("Enter");
+        await expect(main.locator("#comment-" + comments[1].id)).toBeFocused();
+        await main.getByRole("heading", { name: "Комментарии" }).click();
         await expect(main.locator(".parent-link")).toBeVisible();
         await expect(main.getByLabel("Ваш комментарий")).toBeVisible();
         if (name === "reply") {

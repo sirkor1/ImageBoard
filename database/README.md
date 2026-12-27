@@ -17,12 +17,22 @@
 3. Выдай мигратору Users `USAGE` и `CREATE` в схеме `users`. Выполни `imageboard-migrator -root <каталог-поставки> -phase users` с её подключением.
 4. Выдай мигратору Communities `USAGE` и `CREATE` в схеме `communities`. Выполни `imageboard-migrator -root <каталог-поставки> -phase communities` с её подключением.
 5. Выдай мигратору Posts `USAGE` и `CREATE` в схеме `posts`. Выполни `imageboard-migrator -root <каталог-поставки> -phase posts` с её подключением.
-6. Выдай мигратору Comments `USAGE` и `CREATE` в схеме `comments`. Выполни `imageboard-migrator -root <каталог-поставки> -phase comments` с её подключением.
-7. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users`, `communities`, `posts` и `comments`. Для `identity.accounts`, `communities.communities`, `communities.memberships`, `posts.posts` и `comments.comments` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Для [выхода из сообщества](../docs/specifications/0011-community-membership.md) выдай `SELECT, DELETE` на представление `communities.removable_memberships`. Прямое удаление из `communities.memberships` должно оставаться запрещённым. Запусти API с `ConnectionStrings__imageboard` для этой роли.
+6. Выдай мигратору Comments `USAGE` и `CREATE` в схеме `comments`. Перед [обновлением существующих обсуждений](#обновление-обсуждений-dvp-19) останови запись комментариев через прежний API. Выполни `imageboard-migrator -root <каталог-поставки> -phase comments` с подключением мигратора.
+7. Выдай `imageboard_api` право `USAGE` в схемах `identity`, `users`, `communities`, `posts` и `comments`. Для `identity.accounts`, `communities.communities`, `communities.memberships`, `posts.posts` и `comments.comments` нужны `SELECT` и `INSERT`, для `identity.sessions` также `DELETE`, для `users.profiles` — `SELECT`, `INSERT` и `UPDATE`. Для [выхода из сообщества](../docs/specifications/0011-community-membership.md) выдай `SELECT, DELETE` на представление `communities.removable_memberships`. Прямое удаление из `communities.memberships` должно оставаться запрещённым. Для удаления текста комментария выполни `GRANT UPDATE (text, status) ON comments.comments TO imageboard_api`. Оставь запрещёнными изменение остальных столбцов и `DELETE` из этой таблицы. Запусти API с `ConnectionStrings__imageboard` для этой роли.
 
 Продолжай выкладку после кода `0` всех фаз. Мигратор отклоняет внешние ключи между схемами модулей. Связь между членством и сообществом находится внутри схемы `communities`. Для отката приложения к версии без сообществ оставь обе таблицы и историю в базе.
 
 Ответ ссылается на родителя внутри схемы `comments` по паре из UUID поста и комментария. При откате к версии без обсуждений сохрани `comments.comments` и `comments.goose_db_version`.
+
+## Обновление обсуждений DVP-19
+
+[Миграция глубины и статуса](../src/Modules/Comments/Persistence/Migrations/20261227164519_add_comment_depth_status.sql) в одной транзакции обновляет все строки и блокирует таблицу на время переноса. Сначала проверь длительность и результат на копии базы. Для каждой ветки глубина начинается с нуля и сохраняется даже за пределами лимита новых ответов. Все прежние реплики получают статус `0` (активна). Сверь число записей, UUID и связи с родителями до и после миграции.
+
+Для старых реплик глубже 32 767 миграция записывает в `depth` верхнюю границу `smallint`, а в `legacy_depth` типа `integer` сохраняет точную глубину. У остальных реплик `legacy_depth` равен `NULL`. Для сверки используй `COALESCE(legacy_depth, depth)`. Чтобы на каждом уровне длинной цепочки искать ответы по индексу `ix_comments_post_parent_created`, миграция отключает соединения по хешу и слиянием только в своей транзакции.
+
+Если у ветки нет пути к корню, PostgreSQL откатит транзакцию. Проверь связи по `post_id` и `parent_id` и историю `comments.goose_db_version`. После устранения причины повтори фазу `comments`.
+
+Столбцы `depth` и `status` обязательны. Ни один из трёх новых столбцов не имеет значения по умолчанию. Возобнови запись только через API версии 1.4.0 или совместимой с ней. Предыдущий веб-клиент может обращаться к новому API. При сбое после выкладки сохраняй схему и исправляй API. Если уже есть удалённые реплики, `Down` отклонит потерю статуса. Исходный текст удалённой реплики восстановить из таблицы нельзя.
 
 ## Переход с EF и восстановление
 

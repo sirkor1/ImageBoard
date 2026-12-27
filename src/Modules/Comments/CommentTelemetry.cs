@@ -3,8 +3,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Comments;
 
-internal enum CommentOperation { Create, List, Get }
-internal enum CommentLogEvent { Created = 7001, Rejected = 7002 }
+internal enum CommentOperation { Create, List, Get, Context, Page, Delete, Moderate }
+internal enum CommentLogEvent { Created = 7001, Rejected = 7002, Deleted = 7003 }
 
 internal static partial class CommentTelemetry
 {
@@ -12,6 +12,10 @@ internal static partial class CommentTelemetry
     {
         CommentOperation.Create => "comments.create",
         CommentOperation.List => "comments.list",
+        CommentOperation.Context => "comments.context",
+        CommentOperation.Page => "comments.page",
+        CommentOperation.Delete => "comments.delete",
+        CommentOperation.Moderate => "comments.moderate",
         CommentOperation.Get => "comments.get",
         _ => "comments.unknown"
     };
@@ -21,6 +25,9 @@ internal static partial class CommentTelemetry
         CommentRejection.AccountChanged => "account_changed",
         CommentRejection.PostUnavailable => "post_unavailable",
         CommentRejection.ParentNotFound => "parent_not_found",
+        CommentRejection.InvalidLimit => "invalid_limit",
+        CommentRejection.InvalidCursor => "invalid_cursor",
+        CommentRejection.DepthLimit => "depth_limit",
         CommentRejection.NotFound => "not_found",
         _ => "unknown"
     };
@@ -28,6 +35,10 @@ internal static partial class CommentTelemetry
     [LoggerMessage(EventId = (int)CommentLogEvent.Created, EventName = "CommentCreated",
         Level = LogLevel.Information, Message = "Комментарий опубликован")]
     internal static partial void CommentCreated(this ILogger logger);
+
+    [LoggerMessage(EventId = (int)CommentLogEvent.Deleted, EventName = "CommentDeleted",
+        Level = LogLevel.Information, Message = "Текст комментария заменён. Причина {Reason}")]
+    internal static partial void CommentDeleted(this ILogger logger, string reason);
 
     [LoggerMessage(EventId = (int)CommentLogEvent.Rejected, EventName = "CommentRejected",
         Level = LogLevel.Information, Message = "Комментарий отклонён. Причина {Reason}")]

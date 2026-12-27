@@ -40,6 +40,7 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "users" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA users TO imageboard_api;
+			GRANT SELECT, INSERT, DELETE ON users.ignored_tags TO imageboard_api;
 			GRANT SELECT, INSERT, UPDATE ON users.profiles TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в users: %w", err)
 		}

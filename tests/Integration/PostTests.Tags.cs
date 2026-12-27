@@ -8,6 +8,50 @@ namespace ImageBoard.IntegrationTests;
 
 public sealed partial class PostTests
 {
+    private const string Ignored = "/api/me/ignored-tags";
+
+    [Fact]
+    public async Task IgnoredTagsBelongOnlyToTheSessionAndAreIdempotent()
+    {
+        using var owner = fixture.CreateClient();
+        using var other = fixture.CreateClient();
+        using var device = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
+        var credentials = new { username = $"User_{Guid.NewGuid():N}"[..24], password = "Sparrows over snow 27" };
+        using var created = await owner.PostAsJsonAsync("/api/identity/accounts", credentials);
+        var user = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("userId").GetGuid();
+        foreach (var client in new[] { owner, device })
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/identity/session", credentials)).StatusCode);
+        var stranger = await SignInAsync(other);
+        var signals = fixture.Telemetry;
+        signals.Clear();
+        foreach (var response in new[] { await guest.GetAsync(Ignored), await guest.PutAsync(Ignored + "/test", null),
+                     await guest.DeleteAsync(Ignored + "/test") })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+        }
+        const string key = "личный-маркер";
+        var path = Ignored + "/" + key;
+        var variant = Ignored + "/" + Uri.EscapeDataString("#Личный_ Маркер");
+        var writes = await Task.WhenAll(owner.PutAsync(path, null), device.PutAsync(variant, null), device.PutAsync(path, null));
+        Assert.All(writes, write => Assert.Equal(HttpStatusCode.NoContent, write.StatusCode));
+        using var read = await device.GetAsync(Ignored);
+        Assert.True(read.Headers.CacheControl?.NoStore);
+        Assert.Equal(key, Assert.Single((await read.Content.ReadFromJsonAsync<string[]>())!));
+        Assert.Empty((await other.GetFromJsonAsync<string[]>(Ignored))!);
+        Assert.DoesNotContain(key, await other.GetStringAsync($"/api/users/{user}/profile"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsync(Ignored + "/broken!", null)).StatusCode);
+        owner.DefaultRequestHeaders.Add("X-Expected-User-Id", stranger.ToString());
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.DeleteAsync(path)).StatusCode);
+        Assert.Single((await device.GetFromJsonAsync<string[]>(Ignored))!);
+        Assert.Equal(HttpStatusCode.NoContent, (await device.DeleteAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await device.DeleteAsync(variant)).StatusCode);
+        Assert.Empty((await device.GetFromJsonAsync<string[]>(Ignored))!);
+        signals.AssertOperations("users.ignored_tags.add", "success", "success", "success", "rejected/invalid_tag");
+        signals.AssertNoLeaks(key, Uri.EscapeDataString(key), "Маркер", user.ToString(), stranger.ToString());
+    }
+
     [Fact]
     public async Task TagPagesBindTopicAndSnapshotAndRecheckVisibility()
     {

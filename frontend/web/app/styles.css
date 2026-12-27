@@ -73,6 +73,17 @@
   overflow-wrap: anywhere;
 }
 .tags > *, .tags bdi { min-width: 0; max-width: 100%; }
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--step);
+  background: var(--soft);
+  padding-inline: calc(2 * var(--step));
+  border-radius: var(--radius);
+}
+.tag a { min-width: 0; padding-block: var(--step); font-weight: 600; }
+.tag .action.text { min-width: calc(9 * var(--step)); padding: 0; }
+.tag .action.text:hover { color: var(--ink); }
 .post-text { margin: calc(6 * var(--step)) 0 0; }
 .post-text + .comment-actions, .author-posts .hint + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
 .post > .error { margin-bottom: calc(4 * var(--step)); }

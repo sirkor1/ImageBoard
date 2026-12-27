@@ -1,0 +1,127 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Message } from "../../components/ui/controls";
+import { accountChanges, invalidateSession } from "../account-changes";
+import { useRefreshOnReturn } from "../posts/use-post-read";
+import { useSession } from "../use-session";
+import { tagKey } from "./tag-key";
+
+const url = "/api/me/ignored-tags";
+const changed = "ignored-tags";
+
+type Preferences = {
+  status: "loading" | "guest" | "failed" | "ready";
+  keys: Set<string>;
+  pending: boolean;
+  error: boolean;
+  retry: () => void;
+  save: (key: string, ignore: boolean) => Promise<boolean>;
+};
+
+const Context = createContext<Preferences | null>(null);
+export const usePreferences = () => useContext(Context);
+
+export function TagPreferences({ children, onSaved }: { children: ReactNode; onSaved?: () => void }) {
+  const { session, signal, refresh } = useSession();
+  const userId = session && typeof session === "object" ? session.userId : null;
+  const [snapshot, setSnapshot] = useState<{ signal: AbortSignal; keys: Set<string> | null }>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const writing = useRef(false);
+  const keys = snapshot?.signal === signal ? snapshot?.keys : undefined;
+  const status = session === null ? "guest" : session === "failed" || keys === null ? "failed"
+    : keys ? "ready" : "loading";
+
+  const reload = useCallback(() => {
+    if (!writing.current) refresh();
+  }, [refresh]);
+  useRefreshOnReturn(reload);
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (event.data === changed) reload();
+    }
+    accountChanges?.addEventListener("message", receive);
+    return () => accountChanges?.removeEventListener("message", receive);
+  }, [reload]);
+
+  useEffect(() => {
+    if (!userId || !signal) return;
+    let active = true;
+    async function read(id: string, token: AbortSignal) {
+      let result: Set<string> | null = null;
+      try {
+        const response = await fetch(url, {
+          cache: "no-store", headers: { "X-Expected-User-Id": id }, signal: token,
+        });
+        if (response.status === 200) {
+          const body: unknown = await response.json();
+          if (Array.isArray(body) && body.every(key => typeof key === "string" && tagKey(key) === key))
+            result = new Set(body);
+        }
+      } catch {
+        // Отказ при чтении личной настройки не блокирует публичные карточки.
+      }
+      if (!token.aborted && active) {
+        setSnapshot({ signal: token, keys: result });
+        setError(false);
+      }
+    }
+    void read(userId, signal);
+    return () => { active = false; };
+  }, [userId, signal]);
+
+  async function save(key: string, ignore: boolean) {
+    if (!keys || !userId || !signal || signal.aborted || writing.current) return false;
+    writing.current = true;
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch(`${url}/${encodeURIComponent(key)}`, {
+        method: ignore ? "PUT" : "DELETE", cache: "no-store", signal,
+        headers: { "X-Expected-User-Id": userId },
+      });
+      if (signal.aborted) return false;
+      if (response.status === 401 || response.status === 409) invalidateSession();
+      if (response.status !== 204) throw new Error();
+      const next = new Set(keys);
+      if (ignore) next.add(key);
+      else next.delete(key);
+      setSnapshot({ signal, keys: next });
+      accountChanges?.postMessage(changed);
+      onSaved?.();
+      return true;
+    } catch {
+      if (!signal.aborted) setError(true);
+      return false;
+    } finally {
+      writing.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <Context.Provider value={{ status, keys: keys ?? new Set(), pending, error, save, retry: refresh }}>
+      {children}
+      {status === "ready" && error && <Message kind="error">Изменение не сохранено. Попробуйте ещё раз.</Message>}
+    </Context.Provider>
+  );
+}
+
+export function IgnoreButton({ tag, compact = false }: { tag: string; compact?: boolean }) {
+  const preferences = usePreferences();
+  if (preferences?.status !== "ready") return null;
+  const ignored = preferences.keys.has(tag);
+  const label = ignored ? "Перестать игнорировать" : "Игнорировать в лентах";
+  return (
+    <Button variant={compact ? "text" : "secondary"} disabled={preferences.pending}
+      aria-label={`${label} #${tag}`} title={label} onClick={() => void preferences.save(tag, !ignored)}>
+      {compact ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M8 12h8" />
+        {ignored && <path d="M12 8v8" />}
+      </svg> : label}
+    </Button>
+  );
+}

@@ -1,8 +1,60 @@
 openapi: 3.0.3
 info:
-  title: Публичный профиль ImageBoard
-  version: 1.0.0
+  title: Профиль и личные настройки ImageBoard
+  version: 1.1.0
 paths:
+  /api/me/ignored-tags:
+    get:
+      operationId: listIgnoredTags
+      summary: Игнорируемые теги текущего пользователя
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ExpectedUser'
+      responses:
+        '200':
+          description: Только собственные ключи. Для всех ответов этого раздела действует no-store.
+          headers:
+            Cache-Control: { schema: { type: string }, example: no-store }
+          content:
+            application/json:
+              schema:
+                type: array
+                uniqueItems: true
+                items: { type: string, minLength: 1, maxLength: 32 }
+              example: [спойлеры]
+        '400': { description: Некорректный ключ или заголовок }
+        '401': { $ref: './identity.yaml#/components/responses/Unauthorized' }
+        '409': { description: Аккаунт изменился }
+        '500': { description: Сбой операции }
+  /api/me/ignored-tags/{key}:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
+      - name: key
+        in: path
+        required: true
+        description: Тег по правилам POST /api/posts. Существование публикаций не проверяется.
+        schema: { type: string }
+        example: спойлеры
+    put:
+      operationId: ignoreTag
+      summary: Исключить тему из общих лент и лент сообществ
+      security: [{ sessionCookie: [] }]
+      responses:
+        '204': { description: Тема в списке, включая повторное добавление }
+        '400': { description: Некорректный ключ или заголовок }
+        '401': { $ref: './identity.yaml#/components/responses/Unauthorized' }
+        '409': { description: Аккаунт изменился }
+        '500': { description: Сбой операции }
+    delete:
+      operationId: unignoreTag
+      summary: Снять игнор темы
+      security: [{ sessionCookie: [] }]
+      responses:
+        '204': { description: Темы в списке нет, включая повторное удаление }
+        '400': { description: Некорректный ключ или заголовок }
+        '401': { $ref: './identity.yaml#/components/responses/Unauthorized' }
+        '409': { description: Аккаунт изменился }
+        '500': { description: Сбой операции }
   /api/users/{userId}/profile:
     parameters:
       - name: userId
@@ -73,6 +125,12 @@ paths:
         '415':
           description: Тело запроса имеет неподдерживаемый тип содержимого
 components:
+  parameters:
+    ExpectedUser:
+      name: X-Expected-User-Id
+      in: header
+      description: Необязательная проверка владельца экрана. Личность всегда определяется по сессии.
+      schema: { type: string, format: uuid }
   securitySchemes:
     sessionCookie:
       type: apiKey

@@ -233,6 +233,9 @@ test("DVP-110 ожидание сессии, смена владельца и п
 });
 
 test("DVP-114 прежний 201 не прерывает работу в заново открытой форме", async ({ page }) => {
+  await page.route(`**/api/users/${id}/profile`, route => route.fulfill({
+    json: { userId: id, username: "reader", displayName: "Читатель", bio: null },
+  }));
   const wait = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const finished = Promise.withResolvers<void>();

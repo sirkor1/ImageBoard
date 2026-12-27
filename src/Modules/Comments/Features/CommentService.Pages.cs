@@ -6,6 +6,40 @@ namespace ImageBoard.Modules.Comments.Features;
 
 internal sealed partial class CommentService
 {
+    public async Task<CommentDetails[]?> ReadContextAsync(Guid postId, Guid commentId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.Context.TelemetryName());
+        if (!await posts.CanReadAsync(postId, cancellationToken))
+        {
+            operation.Rejected(CommentRejection.PostUnavailable.TelemetryName());
+            return null;
+        }
+
+        // Для прямой ссылки читаем только цепочку предков. Ограничение действует внутри рекурсии.
+        var chain = database.Comments.FromSql($"""
+            WITH RECURSIVE path AS (
+                SELECT c.*, 1 AS step FROM comments.comments c
+                WHERE c.post_id = {postId} AND c.id = {commentId}
+                UNION ALL
+                SELECT p.*, path.step + 1 FROM path
+                JOIN comments.comments p ON p.post_id = path.post_id AND p.id = path.parent_id
+                WHERE path.step < 50
+            )
+            SELECT * FROM path
+            """);
+        var rows = await WithReplies(chain.OrderByDescending(row => row.LegacyDepth ?? row.Depth))
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            operation.Rejected(CommentRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        var items = await DescribeAsync(rows, cancellationToken);
+        operation.Success();
+        return items;
+    }
+
     public async Task<CommentPageResult> ReadPageAsync(Guid postId, Guid? parentId, string? limit, string? cursor,
         CancellationToken cancellationToken)
     {

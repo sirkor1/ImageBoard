@@ -103,6 +103,42 @@ public sealed partial class CommentTests
     }
 
     [Fact]
+    public async Task ContextReturnsOnlyTheRequestedChainForAVisiblePost()
+    {
+        using var client = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
+        var author = await SignInAsync(client);
+        var path = PathFor(await CreatePostAsync(client));
+        var other = PathFor(await CreatePostAsync(client));
+        var root = await CreateAsync(client, path, new { text = Text });
+        var reply = await CreateAsync(client, path, new { text = "Ответ", parentId = root });
+        await CreateAsync(client, path, new { text = "Сосед", parentId = root });
+        client.DefaultRequestHeaders.Add("X-Expected-User-Id", author.UserId.ToString());
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{path}/{root}")).StatusCode);
+
+        fixture.Telemetry.Clear();
+        var url = $"{path}/context?commentId={reply}";
+        using var response = await guest.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var chain = Assert.IsType<Entry[]>(await response.Content.ReadFromJsonAsync<Entry[]>());
+        Assert.Equal([reply, root], chain.Select(i => i.Id));
+        Assert.False(chain[0].HasReplies);
+        Assert.True(chain[1].HasReplies);
+        Assert.Equal("DeletedByAuthor", chain[1].Status);
+        Assert.Equal("Комментарий удалён пользователем", chain[1].Text);
+        Assert.DoesNotContain("PrivateCommentMarker", await response.Content.ReadAsStringAsync());
+        foreach (var target in new[] { $"{other}/context?commentId={reply}",
+            $"{PathFor(Guid.NewGuid())}/context?commentId={reply}" })
+            Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(target)).StatusCode);
+        foreach (var query in new[] { "", "?commentId=bad", $"?commentId={root}&commentId={reply}" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await guest.GetAsync(path + "/context" + query)).StatusCode);
+        fixture.Telemetry.AssertOperations("comments.context", "success", "rejected/not_found", "rejected/post_unavailable");
+        fixture.Telemetry.AssertOperations("identity.usernames", "success");
+        fixture.Telemetry.AssertNoLeaks("PrivateCommentMarker", root.ToString(), "db.query.text");
+    }
+
+    [Fact]
     public async Task LegacyDepthBeyondSmallintIsReadableButDoesNotAllowAnotherReply()
     {
         using var client = fixture.CreateClient();

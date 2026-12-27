@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Comments;
 
-internal enum CommentOperation { Create, List, Get, Page, Delete, Moderate }
+internal enum CommentOperation { Create, List, Get, Context, Page, Delete, Moderate }
 internal enum CommentLogEvent { Created = 7001, Rejected = 7002, Deleted = 7003 }
 
 internal static partial class CommentTelemetry
@@ -12,6 +12,7 @@ internal static partial class CommentTelemetry
     {
         CommentOperation.Create => "comments.create",
         CommentOperation.List => "comments.list",
+        CommentOperation.Context => "comments.context",
         CommentOperation.Page => "comments.page",
         CommentOperation.Delete => "comments.delete",
         CommentOperation.Moderate => "comments.moderate",

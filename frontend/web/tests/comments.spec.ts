@@ -25,6 +25,17 @@ function read(route: Route, items: Item[], status = 200) {
   const { pathname, searchParams } = new URL(route.request().url());
   const parents = new Set(items.map(item => item.parentId));
   const present = (item: Item) => ({ ...item, hasReplies: item.hasReplies || parents.has(item.id) });
+  if (pathname === collection + "/context") {
+    const branch: Item[] = [];
+    let id = searchParams.get("commentId");
+    while (id && branch.length < 50) {
+      const item = items.find(value => value.id === id);
+      if (!item) return route.fulfill({ status: 404 });
+      branch.push(item);
+      id = item.parentId;
+    }
+    return route.fulfill({ status, json: branch.map(present) });
+  }
   if (pathname !== collection + "/page") {
     const item = items.find(item => pathname === collection + "/" + item.id);
     return item ? route.fulfill({ json: present(item) }) : route.fulfill({ status: 404 });
@@ -794,23 +805,63 @@ test("запоздалое чтение не раскрывает свёрнут
   expect(requests).toHaveLength(1);
 });
 
-test("на сотом уровне нельзя ответить, но можно вернуться к родителю", async ({ page }) => {
+test("два запроса контекста открывают сотый уровень и сохраняют удалённого родителя", async ({ page }) => {
   const branch = [root as Item];
   for (let depth = 1; depth <= 100; depth++) {
     branch.push({ ...reply, id: `30000000-0000-4000-8000-${String(depth).padStart(12, "0")}`,
       parentId: branch[depth - 1].id, depth, text: "Ответ " + depth, canReply: depth < 100 });
   }
-  await page.route(api, route => read(route, branch));
+  branch[99] = { ...branch[99], author: other, status: "DeletedByModerator" };
+  const reads: string[] = [];
+  await page.route(api, route => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== collection + "/page") reads.push(url.pathname + url.search);
+    return read(route, branch);
+  });
   await page.goto(path + "#comment-" + branch[100].id);
   const last = page.locator("#comment-" + branch[100].id);
   await expect(last).toBeFocused({ timeout: 10000 });
+  await expect(last).toBeInViewport();
+  await expect(page.locator(".comments h2 span")).toHaveText("Загружено 101");
+  expect(reads).toEqual([collection + "/context?commentId=" + branch[100].id,
+    collection + "/context?commentId=" + branch[50].id]);
   await expect(last.getByRole("button", { name: "Ответить" })).toHaveCount(0);
   await last.getByRole("link", { name: /В ответ на комментарий/ }).press("Enter");
   const parent = page.locator("#comment-" + branch[99].id);
   await expect(parent).toBeFocused();
+  await expect(parent.getByRole("link", { name: other.displayName })).toHaveAttribute("href", "/users/" + other.userId);
+  await expect(parent).toContainText("Комментарий удалён модератором");
+  await expect(parent).not.toContainText(branch[99].text);
   await parent.getByRole("button", { name: "Ответить" }).press("Enter");
   await expect(page.getByLabel("Ваш ответ")).toBeFocused();
+  expect(reads).toHaveLength(2);
 });
+
+for (const failure of ["цикл", "обрыв", "неверный родитель", "пустой ответ"]) {
+  test(`контекст отклоняет неполный путь и допускает повтор по ссылке — ${failure}`, async ({ page }) => {
+    const target = { ...reply, id: author.userId, parentId: reply.id, depth: 2, text: "Вложенный ответ" };
+    const branch = [root, reply, target];
+    let attempts = 0;
+    await page.route(api, route => {
+      if (new URL(route.request().url()).pathname === collection + "/context" && ++attempts === 1) {
+        if (failure === "обрыв") return route.fulfill({ body: "[" + JSON.stringify(target) + "," });
+        if (failure === "цикл") return route.fulfill({ json: [target, { ...reply, parentId: target.id }] });
+        return route.fulfill({ json: failure === "пустой ответ" ? [] : [target, root] });
+      }
+      return read(route, branch);
+    });
+    await page.goto(path + "#comment-" + target.id);
+    await expect(page.getByText("Не удалось открыть комментарий по ссылке.")).toBeVisible();
+    await expect(page.getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByText(target.text)).toHaveCount(0);
+    await page.getByLabel("Ваш комментарий").fill("Черновик");
+    await page.getByRole("button", { name: "Повторить переход" }).press("Enter");
+    await expect(page.locator("#comment-" + target.id)).toBeFocused();
+    await expect(page.locator(".comments h2 span")).toHaveText("Загружено 3");
+    await expect(page.getByLabel("Ваш комментарий")).toHaveValue("Черновик");
+    expect(attempts).toBe(2);
+  });
+}
 
 test("после восстановления из истории можно продолжить начатый ответ за первой страницей", async ({ page }) => {
   await page.route(api, route => read(route, [root, reply]));

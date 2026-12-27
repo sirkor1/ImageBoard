@@ -132,6 +132,37 @@ paths:
           description: Неподдерживаемый тип содержимого
         '500':
           $ref: '#/components/responses/Failure'
+  /api/posts/{postId}/comments/context:
+    get:
+      operationId: getCommentContext
+      summary: Восстановить путь для прямой ссылки на комментарий
+      description: От указанной реплики вверх к корню без соседей. Продолжение от parentId последней записи, если оно не равно null.
+      parameters:
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: commentId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: От одной до 50 реплик по убыванию глубины
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 1
+                maxItems: 50
+                items:
+                  $ref: '#/components/schemas/Comment'
+        '400':
+          description: Требуется один UUID комментария
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/Failure'
   /api/posts/{postId}/comments/page:
     get:
       operationId: getCommentPage

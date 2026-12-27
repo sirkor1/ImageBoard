@@ -21,20 +21,26 @@ async function readPage(url: string, parent: Comment | null, cursor: string | un
   }
 }
 
-// Только для ссылки на ещё не загруженную реплику. Не обходим соседние страницы.
+// Только для ссылки на ещё не загруженную реплику. Проверяем весь путь до добавления в дерево.
 async function readPath(url: string, id: string, known: Map<string, Comment>, signal: AbortSignal) {
   const path: Comment[] = [];
   const seen = new Set<string>();
   let current: string | null = id;
   while (current && !known.has(current)) {
-    if (seen.has(current)) return null;
-    seen.add(current);
-    const response = await fetch(url + "/" + current, { cache: "no-store", signal });
+    const response: Response = await fetch(url + "/context?commentId=" + current, { cache: "no-store", signal });
     if (response.status !== 200) return null;
-    const item: unknown = await response.json();
-    if (!isComment(item) || item.id !== current || (path.length && path.at(-1)!.depth !== item.depth + 1)) return null;
-    path.push(item);
-    current = item.parentId;
+    const batch: unknown = await response.json();
+    if (!Array.isArray(batch) || !batch.length || batch.length > 50) return null;
+    for (const item of batch) {
+      const child = path.at(-1);
+      if (!isComment(item) || item.id !== current || (child && child.depth !== item.depth + 1)) return null;
+      const existing = known.get(item.id);
+      if (existing && (existing.parentId !== item.parentId || existing.depth !== item.depth)) return null;
+      path.push(item);
+      seen.add(item.id);
+      current = item.parentId;
+      if (current && seen.has(current)) return null;
+    }
   }
   if (current && path.at(-1)?.depth !== known.get(current)!.depth + 1) return null;
   return path.reverse();

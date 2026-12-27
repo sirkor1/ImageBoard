@@ -22,6 +22,19 @@ public sealed class CommentsController(ICommentService comments, ICurrentUser cu
         return items is null ? NotFound() : Ok(items);
     }
 
+    [HttpGet("context", Name = "GetCommentContext")]
+    [AllowAnonymous]
+    [EndpointSummary("Прочитать путь от указанной реплики к корню")]
+    [ProducesResponseType<CommentDetails[]>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<CommentDetails[]>> ContextAsync(Guid postId, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParseExact(Parameter("commentId"), "D", out var id))
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Укажите один UUID комментария.");
+        var items = await comments.ReadContextAsync(postId, id, cancellationToken);
+        return items is null ? NotFound() : Ok(items);
+    }
+
     [HttpGet("page", Name = "GetCommentPage")]
     [AllowAnonymous]
     [EndpointSummary("Прочитать страницу корней или прямых ответов")]

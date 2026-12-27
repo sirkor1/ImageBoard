@@ -233,6 +233,7 @@ public sealed class OperationObserverTests
             ["CommentOperation.Create"] = "comments.create",
             ["CommentOperation.Get"] = "comments.get",
             ["CommentOperation.List"] = "comments.list",
+            ["CommentOperation.Context"] = "comments.context",
             ["CommentOperation.Page"] = "comments.page",
             ["CommentOperation.Delete"] = "comments.delete",
             ["CommentOperation.Moderate"] = "comments.moderate",

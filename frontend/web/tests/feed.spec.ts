@@ -254,6 +254,7 @@ test("повреждённая карточка, повтор и запрет д
 });
 
 test("пустое начало сохраняет действие, переносы и длинные имена помещаются при увеличении", async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.route(api, route => route.fulfill({ json: {
     items: [{ ...b, preview: " \n\u200b ", author: { ...author, displayName: "я".repeat(64) } },
       { ...a, preview: "Первая  строка\nВторая строка" }],

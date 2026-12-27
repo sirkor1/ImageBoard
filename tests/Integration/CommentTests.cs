@@ -327,6 +327,10 @@ public sealed partial class CommentTests(IdentityPostgresFixture fixture) : ICla
                 using var page = await client.GetAsync(path + "/page");
                 Assert.Equal(HttpStatusCode.InternalServerError, page.StatusCode);
                 signals.AssertOperations("comments.page", "incomplete");
+                signals.Clear();
+                using var context = await client.GetAsync($"{path}/context?commentId={Guid.NewGuid()}");
+                Assert.Equal(HttpStatusCode.InternalServerError, context.StatusCode);
+                signals.AssertOperations("comments.context", "incomplete");
                 signals.AssertNoLeaks("permission denied", "Host=", "db.query.text");
             }
         }

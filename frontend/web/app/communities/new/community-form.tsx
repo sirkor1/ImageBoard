@@ -2,9 +2,9 @@
 
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createdId } from "../../api-values";
+import { useCreatedRedirect } from "../../use-created-redirect";
 import { useSession } from "../../use-session";
 import { useRefreshOnReturn } from "../../posts/use-post-read";
 import { validFields } from "../community";
@@ -32,7 +32,7 @@ export function CommunityForm() {
 function CommunityEditor({ owner, signal, refresh }: {
   owner: string; signal?: AbortSignal; refresh: () => void;
 }) {
-  const router = useRouter();
+  const openCreated = useCreatedRedirect(!!signal);
   const [name, setName] = useState("");
   const [rules, setRules] = useState("");
   const submission = useRef<AbortController | null>(null);
@@ -66,20 +66,28 @@ function CommunityEditor({ owner, signal, refresh }: {
         case 201: {
           const id = await createdId(response, "communities");
           if (request.signal.aborted) return;
-          if (id && !signal.aborted) {
-            router.replace(`/communities/${id}`);
+          if (id) {
+            openCreated(`/communities/${id}`);
             return;
           }
           setError("missingId");
           break;
         }
         case 400: setError("invalid"); break;
-        case 401: setError("session"); break;
+        case 401:
+          if (request.signal.aborted) return;
+          setError("session");
+          refresh();
+          break;
         case 409: {
           const reason = (await response.json().catch(() => null))?.code;
           if (request.signal.aborted) return;
-          if (reason === "account_changed") refresh();
-          else setError(reason === undefined || reason === "name_taken" ? "taken" : "failed");
+          if (reason === "name_taken") setError("taken");
+          else {
+            // Даже оборванное тело 409 может означать смену аккаунта.
+            if (reason !== "account_changed") setError("failed");
+            refresh();
+          }
           break;
         }
         default: setError("failed");
@@ -105,7 +113,7 @@ function CommunityEditor({ owner, signal, refresh }: {
       {error && (
         <p id="community-error" className="error" role="alert">
           {error === "invalid" && "Проверьте название и правила. Оба поля обязательны. Укажите название в одну строку."}
-          {error === "session" && <>Чтобы создать сообщество, <Link href="/login">войдите в аккаунт</Link>.</>}
+          {error === "session" && <>При отправке сессия была недействительна. Проверьте данные и отправьте форму снова.</>}
           {error === "taken" && "Это название уже занято. Выберите другое."}
           {error === "failed" && "Не удалось создать сообщество. Попробуйте ещё раз."}
           {createdWithoutLink && "Сообщество создано, но получить ссылку на него не удалось."}

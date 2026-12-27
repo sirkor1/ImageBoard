@@ -443,3 +443,28 @@ test("DVP-118 чтение сессии и постов не ждёт подтв
   await expect(page.getByText(newer.preview)).toBeVisible();
   await expect(page.getByLabel("О себе")).toBeVisible();
 });
+
+test("DVP-106 после перепроверки того же автора успешный PUT обновляет профиль", async ({ page }) => {
+  const hold = Promise.withResolvers<void>();
+  let writes = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: profile });
+    writes++;
+    await hold.promise;
+    await route.fulfill({ json: { ...profile, displayName: "Сохранённое имя" } });
+  });
+  await page.goto(profilePath);
+  await page.getByLabel("Отображаемое имя").fill("Сохранённое имя");
+  const post = page.waitForRequest(req => req.method() === "PUT");
+  await page.getByRole("button", { name: "Сохранить профиль" }).click();
+  await post;
+  const session = page.waitForResponse(sessionApi);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await session;
+  await expect(page.getByLabel("О себе")).toHaveValue(profile.bio);
+  hold.resolve();
+  await expect(page.getByRole("heading", { name: "Сохранённое имя" })).toBeVisible();
+  await expect(page.getByText("Профиль сохранён.")).toBeVisible();
+  expect(writes).toBe(1);
+});

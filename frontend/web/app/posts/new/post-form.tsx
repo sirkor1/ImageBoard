@@ -2,11 +2,12 @@
 
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { accountChanges } from "../../account-changes";
 import { createdId, hasContent, isUuid } from "../../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
+import { useCreatedRedirect } from "../../use-created-redirect";
+import { readSession } from "../../use-session";
 import { useRefreshOnReturn } from "../use-post-read";
 
 type Choices = CommunitySummary[] | "loading" | "pending" | "guest" | "failed" | "sessionFailed";
@@ -17,9 +18,11 @@ export function PostForm({ initialId }: { initialId: string }) {
   const [author, setAuthor] = useState<{ userId?: string; initialId: string }>({ initialId });
   const [choices, setChoices] = useState<Choices>("loading");
   const [attempt, setAttempt] = useState(0);
+  const active = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const request = new AbortController();
+    active.current = request;
     const options = { cache: "no-store", signal: request.signal } as const;
     function signedOut() {
       setAuthor({ initialId: "" });
@@ -27,23 +30,17 @@ export function PostForm({ initialId }: { initialId: string }) {
     }
 
     async function readChoices() {
-      try {
-        const session = await fetch("/api/identity/session", options);
-        const user = session.status === 200 ? await session.json() : null;
-        if (request.signal.aborted) return;
-        if (session.status === 401) return signedOut();
-        if (!isUuid(user?.userId)) return setChoices("sessionFailed");
-        const userId = user.userId.toLowerCase();
-        // Предвыбор из ссылки принадлежит только первому подтверждённому автору.
-        setAuthor(previous => ({
-          userId,
-          initialId: previous.userId && previous.userId !== userId ? "" : previous.initialId,
-        }));
-        setChoices("pending");
-      } catch {
-        if (!request.signal.aborted) setChoices("sessionFailed");
-        return;
-      }
+      const user = await readSession(request.signal);
+      if (request.signal.aborted) return;
+      if (user === null) return signedOut();
+      if (user === "failed") return setChoices("sessionFailed");
+      const { userId } = user;
+      // Предвыбор из ссылки принадлежит только первому подтверждённому автору.
+      setAuthor(previous => ({
+        userId,
+        initialId: previous.userId && previous.userId !== userId ? "" : previous.initialId,
+      }));
+      setChoices("pending");
 
       try {
         const response = await fetch("/api/communities/publishable", options);
@@ -61,6 +58,7 @@ export function PostForm({ initialId }: { initialId: string }) {
   }, [attempt]);
 
   const refresh = useCallback(() => {
+    active.current?.abort();
     setChoices("loading");
     setAttempt(value => value + 1);
   }, []);
@@ -76,7 +74,8 @@ export function PostForm({ initialId }: { initialId: string }) {
 }
 
 function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; initialId: string; choices: Choices; refresh: () => void }) {
-  const router = useRouter();
+  const confirmed = choices !== "loading" && choices !== "sessionFailed" && choices !== "guest";
+  const openCreated = useCreatedRedirect(confirmed);
   const [destination, setDestination] = useState(isUuid(initialId) ? initialId.toLowerCase() : "");
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
@@ -85,13 +84,13 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
   const submission = useRef<AbortController | null>(null);
 
   useEffect(() => () => submission.current?.abort(), []);
-  if (choices === "loading" && (error === "session" || error === "denied")) setError(undefined);
+  if (choices === "loading" && error === "denied") setError(undefined);
 
   const selected = Array.isArray(choices) ? choices.find(choice => choice.id === destination) : undefined;
   const withoutCommunity = destination === "none";
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!userId || locked || (!withoutCommunity && !selected) || error === "denied" || error === "session") return;
+    if (!userId || !confirmed || locked || (!withoutCommunity && !selected) || error === "denied") return;
     if (!hasContent(text) || text.length > limit) return setError("invalid");
     const request = new AbortController();
     submission.current = request;
@@ -109,21 +108,20 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
           const id = await createdId(response, "posts");
           if (request.signal.aborted) return;
           if (id) {
-            router.replace(`/posts/${id}`);
+            openCreated(`/posts/${id}`);
             return;
           }
           setError("missingId");
           break;
         }
-        case 409: {
-          const conflict = await response.json().catch(() => null);
+        case 401:
+        case 409:
+          // Для поста единственный конфликт — смена аккаунта. Тело могло оборваться.
           if (request.signal.aborted) return;
-          if (conflict?.code === "account_changed") refresh();
-          else setError("failed");
+          if (response.status === 401) setError("session");
+          refresh();
           break;
-        }
         case 400: setError("invalid"); break;
-        case 401: setError("session"); break;
         case 403: setError(withoutCommunity ? "failed" : "denied"); break;
         default: setError("failed");
       }
@@ -173,7 +171,7 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
       <Field as="textarea" label="Текст поста" id="text" rows={9} required maxLength={limit} value={text}
         readOnly={locked} dir="auto" aria-invalid={error === "invalid"}
         aria-describedby={error === "invalid" ? "post-error" : undefined}
-        onChange={event => { setText(event.target.value); if (error === "invalid") setError(undefined); }}
+        onChange={event => { setText(event.target.value); if (error === "invalid" || error === "session") setError(undefined); }}
         hint={<div className="field-footer">
           <span>Пост смогут прочитать все, у кого есть ссылка.</span>
           <span>{text.length} / {limit}</span>
@@ -181,13 +179,13 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
       {error && (
         <p id="post-error" className="error" role="alert">
           {error === "invalid" && "Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно."}
-          {error === "session" && <>Сессия завершена. <Link href="/login" target="_blank">Войдите снова</Link>.</>}
+          {error === "session" && <>При отправке сессия была недействительна. Проверьте текст и отправьте пост снова.</>}
           {error === "denied" && "Вы больше не можете публиковать в этом сообществе. Проверьте участие или выберите другое место."}
           {error === "failed" && "Не удалось подтвердить публикацию. Повторная отправка может создать копию."}
           {error === "missingId" && "Пост опубликован, но получить ссылку на него не удалось."}
         </p>
       )}
-      {error === "denied" || error === "session"
+      {error === "denied"
         ? <Button variant="secondary" onClick={refresh}>Обновить список сообществ</Button>
         : error !== "missingId" && (
           <Button type="submit" pending={pending}>{pending ? "Публикуем…" : "Опубликовать"}</Button>

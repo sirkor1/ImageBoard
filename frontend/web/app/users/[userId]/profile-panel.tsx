@@ -2,7 +2,7 @@
 
 import { ActionLink, Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
 import { AuthorPosts } from "../../posts/author-posts";
@@ -54,6 +54,10 @@ export function ProfilePanel({ userId }: { userId: string }) {
     return () => request.abort();
   }, [profileUrl, loadAttempt, userId]);
 
+  const onSaved = useCallback((profile: PublicProfile) => {
+    setState({ status: "ready", profile });
+  }, []);
+
   const posts = isUuid(userId) && (state.status === "loading" || state.status === "ready")
     ? <AuthorPosts key={userId} authorId={userId.toLowerCase()} confirmed={state.status === "ready"} />
     : null;
@@ -95,7 +99,7 @@ export function ProfilePanel({ userId }: { userId: string }) {
       {posts}
       {ownsDraft && (
         <ProfileEditor profile={profile} profileUrl={profileUrl} sessionSignal={canEdit ? signal : undefined}
-          refresh={refresh} onSaved={saved => setState({ status: "ready", profile: saved })} />
+          refresh={refresh} onSaved={onSaved} />
       )}
     </section>
   );
@@ -113,6 +117,13 @@ function ProfileEditor({ profile, profileUrl, sessionSignal, refresh, onSaved }:
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<"saved" | "session" | "forbidden" | "invalid" | "failed">();
 
+  // Запись принадлежит редактору, а проверка сессии может смениться во время PUT.
+  // Обновляем публичные поля только после подтверждения того же владельца.
+  const [savedProfile, setSavedProfile] = useState<PublicProfile>();
+  useEffect(() => {
+    if (savedProfile && savedProfile !== profile && sessionSignal && !sessionSignal.aborted) onSaved(savedProfile);
+  }, [savedProfile, profile, sessionSignal, onSaved]);
+
   // Пока проверяем прежнего владельца, поля остаются в памяти компонента, но отсутствуют в DOM.
   if (!sessionSignal) return null;
 
@@ -127,15 +138,13 @@ function ProfileEditor({ profile, profileUrl, sessionSignal, refresh, onSaved }:
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ displayName, bio }),
       });
-      if (sessionSignal.aborted) return;
 
       switch (response.status) {
         case 200: {
           const saved = await readPublicProfile(response, profile.userId);
-          if (sessionSignal.aborted) return;
           setDisplayName(saved.displayName);
           setBio(saved.bio ?? "");
-          onSaved(saved);
+          setSavedProfile(saved);
           setNotice("saved");
           break;
         }
@@ -145,13 +154,13 @@ function ProfileEditor({ profile, profileUrl, sessionSignal, refresh, onSaved }:
         case 401:
         case 403:
           setNotice(response.status === 401 ? "session" : "forbidden");
-          refresh();
+          if (!sessionSignal.aborted) refresh();
           break;
         default:
           setNotice("failed");
       }
     } catch {
-      if (!sessionSignal.aborted) setNotice("failed");
+      setNotice("failed");
     } finally {
       setPending(false);
     }

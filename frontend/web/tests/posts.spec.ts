@@ -151,7 +151,7 @@ test("при сбое проверки сессии черновик досту�
   let failed = false;
   await page.route("**/api/identity/session", route => failed
     ? route.fulfill({ status: 500 })
-    : route.fulfill({ json: author }));
+    : route.fulfill({ json: { ...author, username: "reader" } }));
   await page.route(choices, route => route.fulfill({ json: [community] }));
   await page.goto("/posts/new");
   await fillPost(page);
@@ -190,7 +190,7 @@ test("смена аккаунта не передаёт новому автор�
 
 test("возврат к форме после выхода в другой вкладке скрывает черновик", async ({ page }) => {
   let signedIn = true;
-  for (const [url, body] of [["**/api/identity/session", author], [choices, [community]]] as const) {
+  for (const [url, body] of [["**/api/identity/session", { ...author, username: "reader" }], [choices, [community]]] as const) {
     await page.route(url, route => signedIn ? route.fulfill({ json: body }) : route.fulfill({ status: 401 }));
   }
   await page.goto("/posts/new");
@@ -217,7 +217,7 @@ test("устаревшая ссылка не подставляет другое
 
 for (const [status, message] of [
   [400, "Проверьте текст поста"],
-  [401, "Сессия завершена"],
+  [401, "При отправке сессия была недействительна"],
   [403, "Вы больше не можете публиковать"],
   [500, "Не удалось подтвердить публикацию"],
   [201, "Пост опубликован, но получить ссылку"],
@@ -378,3 +378,64 @@ for (const status of [200, 500]) {
     await expect(page.getByRole("combobox")).toHaveValue("none");
   });
 }
+
+for (const status of [401, 409]) {
+  test(`DVP-108 после ${status} без тела нельзя показать черновик новому пользователю`, async ({ page }) => {
+    let sent = 0;
+    await page.route("**/api/identity/session", route =>
+      route.fulfill(sent ? { status: 401 } : { json: { ...author, username: "reader" } }));
+    await page.route(choices, route => route.fulfill({ json: [community] }));
+    await page.route(posts, route => {
+      sent++;
+      return route.fulfill({ status, body: "{" });
+    });
+    await page.goto("/posts/new");
+    await fillPost(page);
+    await page.getByRole("button", { name: "Опубликовать" }).press("Enter");
+    await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+    await expect(page.getByLabel("Текст поста")).toHaveCount(0);
+    expect(sent).toBe(1);
+  });
+}
+
+test("DVP-108 поздний 201 не открывает пост во время проверки нового владельца", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  const check = Promise.withResolvers<void>();
+  let sent = 0;
+  await page.route("**/api/identity/session", async route => {
+    if (sent) await check.promise;
+    await route.fulfill({ json: { userId: sent ? id : author.userId, username: "reader" } });
+  });
+  await page.route(choices, route => route.fulfill({ json: [community] }));
+  await page.route(posts, async route => {
+    sent++;
+    await wait.promise;
+    await route.fulfill({ status: 201, json: { id } });
+  });
+  await page.goto("/posts/new");
+  await fillPost(page);
+  const post = page.waitForRequest(posts);
+  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await post;
+  const session = page.waitForRequest("**/api/identity/session");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await session;
+  const response = page.waitForResponse(posts);
+  wait.resolve();
+  await (await response).finished();
+  check.resolve();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByLabel("Текст поста")).toHaveValue("");
+  await expect(page).toHaveURL("/posts/new");
+  expect(sent).toBe(1);
+});
+
+test("DVP-108 неполная сессия не открывает редактор и список сообществ", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { userId: author.userId } }));
+  await page.route(choices, route => { reads++; return route.fulfill({ json: [community] }); });
+  await page.goto("/posts/new");
+  await expect(page.getByText("Не удалось проверить сессию.")).toBeVisible();
+  await expect(page.getByLabel("Текст поста")).toHaveCount(0);
+  expect(reads).toBe(0);
+});

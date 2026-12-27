@@ -49,7 +49,7 @@ test("после входа двойное нажатие создаёт одн�
 
 for (const [status, message] of [
   [400, "Проверьте название и правила"],
-  [401, "войдите в аккаунт"],
+  [401, "При отправке сессия была недействительна"],
   [409, "Это название уже занято"],
   [500, "Не удалось создать сообщество"],
 ] as const) {
@@ -69,7 +69,6 @@ for (const [status, message] of [
       await expect(page.getByLabel("Название")).toHaveAccessibleDescription(/Это название уже занято/);
       await expect(page.getByLabel("Название")).toHaveAttribute("aria-invalid", "true");
     }
-    if (status === 401) await expect(alert.getByRole("link")).toHaveAttribute("href", "/login");
     await expect(page.getByLabel("Название")).toHaveValue(fields.name);
     await expect(page.getByLabel("Правила сообщества")).toHaveValue(fields.rules);
     await expect(submit).toBeEnabled();
@@ -318,4 +317,46 @@ test("DVP-114 задержанное тело ответа не прерывае
   await page.waitForLoadState("networkidle");
   await expect(page).toHaveURL("/feed/fresh");
   await expect(fresh).toBeFocused();
+});
+
+for (const status of [401, 409]) {
+  test(`DVP-110 после ${status} без тела нельзя показать черновик новому пользователю`, async ({ page }) => {
+    let sent = 0;
+    await page.route("**/api/identity/session", route =>
+      route.fulfill(sent ? { status: 401 } : { json: { userId: id, username: "reader" } }));
+    await page.route(api, route => {
+      sent++;
+      return route.fulfill({ status, body: "{" });
+    });
+    await page.goto("/communities/new");
+    await fillForm(page);
+    await page.getByRole("button", { name: "Создать сообщество" }).press("Enter");
+    await expect(page.getByLabel("Название")).toHaveCount(0);
+    await expect(page.getByLabel("Правила сообщества")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+    expect(sent).toBe(1);
+  });
+}
+
+test("DVP-114 после перепроверки того же автора успешный 201 открывает сообщество", async ({ page }) => {
+  const wait = Promise.withResolvers<void>();
+  let sent = 0;
+  await page.route(api, async route => {
+    sent++;
+    await wait.promise;
+    await route.fulfill({ status: 201, json: { id } });
+  });
+  await page.route(api + "/" + id, route => route.fulfill({ json: { id, ...fields } }));
+  await page.goto("/communities/new");
+  await fillForm(page);
+  const post = page.waitForRequest(api);
+  await page.getByRole("button", { name: "Создать сообщество" }).click();
+  await post;
+  const session = page.waitForResponse("**/api/identity/session");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await session;
+  await expect(page.getByLabel("Название")).toHaveValue(fields.name);
+  wait.resolve();
+  await expect(page).toHaveURL(path);
+  expect(sent).toBe(1);
 });

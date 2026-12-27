@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mockRatings } from "./mock-ratings";
+
+test.beforeEach(mockRatings);
 
 const path = "/feed/fresh";
 const api = "**/api/feed/fresh*";

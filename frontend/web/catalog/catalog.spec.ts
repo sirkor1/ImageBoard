@@ -5,6 +5,14 @@ test("каталог без API, клавиатура и повтор без п�
   page.on("request", r => { if (r.url().includes("/api/")) calls.push(r.url()); });
   await page.goto("/");
   await expect(page).toHaveURL("/");
+  const rating = page.getByRole("group", { name: "Оценка поста" });
+  const up = rating.getByRole("button", { name: "За" });
+  await up.press("Enter");
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+  await expect(rating).toHaveText("13");
+  await up.press("Space");
+  await expect(rating).toHaveText("12");
+  await expect(page.getByRole("group", { name: "Оценка комментария" }).getByRole("button").first()).toBeDisabled();
   const field = page.getByLabel("Твой ответ");
   await expect(field).toHaveAccessibleDescription(/Введи текст/);
   await field.fill("Около моста");

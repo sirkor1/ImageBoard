@@ -1,0 +1,26 @@
+using System.Threading.Channels;
+using ImageBoard.Modules.Voting.Domain;
+using ImageBoard.Modules.Voting.Features;
+using ImageBoard.Modules.Voting.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ImageBoard.Modules.Voting;
+
+public static class VotingModule
+{
+    public static void AddVotingModule(this IServiceCollection services,
+        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
+    {
+        services.AddDbContext<VotingDbContext>(configureDatabase);
+        services.AddScoped<VotingService>();
+        services.AddScoped<IVotingService>(provider => provider.GetRequiredService<VotingService>());
+        services.AddSingleton(Channel.CreateBounded<VoteInput>(new BoundedChannelOptions(1024)
+        {
+            SingleReader = true,
+            FullMode = BoundedChannelFullMode.Wait
+        }));
+        services.AddSingleton<IVoteQueue, VoteQueue>();
+        services.AddHostedService<VoteWorker>();
+    }
+}

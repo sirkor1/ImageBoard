@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ActionLink, Button, Field, Message } from "../../components/ui/controls";
+import { Rating } from "../../components/ui/rating";
 import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
 
 const author = "Анастасия Константинова-Ветрова";
@@ -9,6 +10,7 @@ const rules = "https://github.com/sirkor1/ImageBoard/blob/feat/DVP-85-reading-de
 
 export default function Catalog() {
   const [state, setState] = useState<"empty" | "ready" | "pending" | "failed" | "saved">("empty");
+  const [choice, setChoice] = useState<-1 | 0 | 1>(0);
   const pending = state === "pending";
   return (
     <main>
@@ -45,7 +47,13 @@ export default function Catalog() {
             <Initial name={author} />{author}<PostTime value="2026-06-14T06:42:00Z" />
           </div>
           <PreviewLink href="#discussion" preview="Куда исчезает трамвай за старой мельницей? Сегодня я наконец прошла весь путь вдоль рельсов до самой реки." />
+          <Rating label="Оценка поста" score={12 + choice} choice={choice} onVote={setChoice} />
         </article>
+        <p>Rating показывает гостю сумму. После входа повторное нажатие отменяет выбор. При отправке фокус остаётся на кнопке.</p>
+        <div className="row">
+          <Rating label="Оценка поста" score={12} choice={0} />
+          <Rating label="Оценка комментария" score={-1} choice={-1} pending onVote={setChoice} />
+        </div>
       </section>
       <section id="discussion">
         <h2>Ответ и повтор</h2>

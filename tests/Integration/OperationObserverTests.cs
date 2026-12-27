@@ -8,6 +8,7 @@ using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
+using ImageBoard.Modules.Voting;
 using ImageBoard.Observability;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -194,7 +195,7 @@ public sealed class OperationObserverTests
     public void EveryDeclaredTelemetryValueHasAStableExternalName()
     {
         var modules = new[] { typeof(IdentityModule), typeof(UsersModule), typeof(CommunitiesModule),
-            typeof(PostsModule), typeof(FeedModule), typeof(CommentsModule) };
+            typeof(PostsModule), typeof(FeedModule), typeof(CommentsModule), typeof(VotingModule) };
         var names = modules.SelectMany(module => module.Assembly.GetTypes())
             .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
             .Where(method => method.Name == "TelemetryName")
@@ -207,6 +208,14 @@ public sealed class OperationObserverTests
             ["ProfileOperation.Exists"] = "users.profile.exists",
             ["CommunityOperation.Exists"] = "communities.exists",
             ["PostOperation.CanRead"] = "posts.can_read",
+            ["PostOperation.FilterReadable"] = "posts.filter_readable",
+            ["CommentOperation.FilterActive"] = "comments.filter_active",
+            ["VoteOperation.Enqueue"] = "voting.enqueue",
+            ["VoteOperation.Batch"] = "voting.batch",
+            ["VoteRejection.QueueFull"] = "queue_full",
+            ["VoteOperation.Summary"] = "voting.summary",
+            ["VoteRejection.NotFound"] = "not_found",
+            ["VoteRejection.AccountChanged"] = "account_changed",
             ["IdentityOperation.Register"] = "identity.register",
             ["IdentityOperation.SignIn"] = "identity.signin",
             ["IdentityOperation.SignOut"] = "identity.signout",

@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mockRatings } from "./mock-ratings";
+
+test.beforeEach(mockRatings);
 
 const userId = "052360a7-2e6a-4a2e-8e17-dacfbce1b594";
 const profilePath = `/users/${userId}`;

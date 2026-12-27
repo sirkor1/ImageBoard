@@ -1,5 +1,6 @@
 "use client";
 
+import { Vote, VoteProvider } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { PostTime, PreviewLink } from "../../components/ui/reading";
 import { memo } from "react";
@@ -33,11 +34,14 @@ const AuthorRow = memo(function AuthorRow({ post, linkProps }: {
           {...linkProps(post.id, "community")}>{post.community.name}</Link> · </>}
         <PostTime value={post.publishedAt} />
       </p>
+      <Vote id={post.id} />
     </li>
   );
 });
 
-export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirmed: boolean }) {
+export function AuthorPosts({ authorId, confirmed, viewerId }: {
+  authorId: string; confirmed: boolean; viewerId?: string | null;
+}) {
   const url = `/api/posts/author/${encodeURIComponent(authorId)}`;
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parseAuthorPage);
@@ -55,13 +59,15 @@ export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirm
           <Button variant="secondary" onClick={restart}>Обновить посты</Button>
         </>
       )}
-      {showPosts && (page.items.length === 0
-        ? <Message kind="empty">Здесь пока нет постов.</Message>
-        : (
-          <ol className="entries">
-            {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
-          </ol>
-        ))}
+      <VoteProvider viewerId={viewerId}>
+        {showPosts && (page.items.length === 0
+          ? <Message kind="empty">Здесь пока нет постов.</Message>
+          : (
+            <ol className="entries">
+              {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
+            </ol>
+          ))}
+      </VoteProvider>
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && <Button variant="secondary" onClick={restart}>Обновить посты</Button>}
       {page.next && showPosts && state !== "invalidCursor" && (

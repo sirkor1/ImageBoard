@@ -18,11 +18,10 @@ namespace ImageBoard.Modules.Identity;
 
 public static class IdentityModule
 {
-    public static void AddIdentityModule(this IServiceCollection services, string? connectionString)
+    public static void AddIdentityModule(this IServiceCollection services,
+        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
     {
-        services.AddDbContext<IdentityDbContext>(options => options.UseNpgsql(connectionString,
-            string.IsNullOrWhiteSpace(connectionString) ? null :
-                postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
+        services.AddDbContext<IdentityDbContext>(configureDatabase);
         services.Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000);
         services.AddScoped<IPasswordHasher<Account>, PasswordHasher<Account>>();
         services.AddSingleton(provider => new UnknownAccount(

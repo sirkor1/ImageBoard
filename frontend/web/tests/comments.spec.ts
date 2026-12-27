@@ -1,4 +1,7 @@
 import { expect, test, type Route } from "@playwright/test";
+import { mockRatings } from "./mock-ratings";
+
+test.beforeEach(mockRatings);
 
 const postId = "17f0ac13-e458-44bc-9702-0ae200011630";
 const path = `/posts/${postId}`;

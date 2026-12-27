@@ -18,7 +18,7 @@ internal sealed partial class CommentService(
     TimeProvider clock,
     IDataProtectionProvider protection,
     OperationObserver observer,
-    ILogger<CommentService> logger) : ICommentService, ICommentModeration
+    ILogger<CommentService> logger) : ICommentService, ICommentModeration, IPublicComments
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.Comments.Page.v1");
 
@@ -84,6 +84,17 @@ internal sealed partial class CommentService(
             TelemetryGuard.Write((logger, reason), static entry => entry.logger.CommentRejected(entry.reason));
             return new(null, rejection);
         }
+    }
+
+    public async Task<IReadOnlySet<Guid>> FilterActiveAsync(Guid[] ids, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommentOperation.FilterActive.TelemetryName());
+        var rows = await database.Comments.Where(row => ids.Contains(row.Id) && row.Status == CommentStatus.Active)
+            .Select(row => new { row.Id, row.PostId }).ToArrayAsync(cancellationToken);
+        var visible = await posts.FilterReadableAsync(rows.Select(row => row.PostId).Distinct().ToArray(), cancellationToken);
+        var result = rows.Where(row => visible.Contains(row.PostId)).Select(row => row.Id).ToHashSet();
+        operation.Success();
+        return result;
     }
 
     public async Task<CommentDetails?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken)

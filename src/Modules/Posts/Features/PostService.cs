@@ -70,6 +70,22 @@ internal sealed class PostService(
         return true;
     }
 
+    public async Task<IReadOnlySet<Guid>> FilterReadableAsync(Guid[] ids, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.FilterReadable.TelemetryName());
+        var rows = await VisiblePosts.Where(row => ids.Contains(row.Id))
+            .Select(row => new { row.Id, row.AuthorId, row.CommunityId }).ToArrayAsync(cancellationToken);
+        var authors = await profiles.GetDisplayNamesAsync(
+            rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken);
+        var communityIds = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
+        var summaries = communityIds.Length == 0 ? null : await communities.GetSummariesAsync(communityIds, cancellationToken);
+        var result = rows.Where(row => authors.ContainsKey(row.AuthorId) &&
+                (row.CommunityId is not { } id || summaries?.ContainsKey(id) == true))
+            .Select(row => row.Id).ToHashSet();
+        operation.Success();
+        return result;
+    }
+
     public async Task<PostDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());

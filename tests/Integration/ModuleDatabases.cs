@@ -1,14 +1,16 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace ImageBoard.IntegrationTests;
 
 internal static class ModuleDatabases
 {
-    internal static readonly string[] Schemas = ["identity", "users", "communities", "posts", "comments"];
+    internal static readonly string[] Schemas = ["identity", "users", "communities", "posts", "comments", "voting"];
 
     // Только внутри одноразового контейнера. Права на таблицы и проверки REVOKE остаются общими.
     internal static async Task RestrictAsync(string connectionString)
@@ -35,15 +37,24 @@ internal static class ModuleDatabases
             var schema = Schemas.SingleOrDefault(s => string.Equals(context.Assembly.GetName().Name,
                 $"ImageBoard.Modules.{s}", StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"Не указан владелец {context.Name}.");
-            var connection = new NpgsqlConnectionStringBuilder(connectionString) { Username = $"test_{schema}" };
+            // Шесть отдельных пулов по ролям должны помещаться в 100 соединений тестового PostgreSQL.
+            var connection = new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                Username = $"test_{schema}",
+                MaxPoolSize = 12
+            };
             typeof(ModuleDatabases).GetMethod(nameof(ConfigureContext), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(context).Invoke(null, [services, connection.ConnectionString, interceptors]);
             services.AddKeyedSingleton<Type>(schema, context);
         }
     }
 
-    private static void ConfigureContext<T>(IServiceCollection services, string connectionString, IInterceptor[] interceptors) where T : DbContext =>
+    private static void ConfigureContext<T>(IServiceCollection services, string connectionString, IInterceptor[] interceptors) where T : DbContext
+    {
+        // Только в тестах границ данных контекст работает под ролью своей схемы.
+        services.RemoveAll<IDbContextOptionsConfiguration<T>>();
         services.ConfigureDbContext<T>(options => options.UseNpgsql(connectionString).AddInterceptors(interceptors));
+    }
 
     internal static DbContext Resolve(IServiceProvider services, string schema) =>
         (DbContext)services.GetRequiredService(services.GetRequiredKeyedService<Type>(schema));

@@ -1,3 +1,4 @@
+import { Vote } from "../../voting/votes";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Message } from "../../../components/ui/controls";
@@ -43,6 +44,7 @@ const CommentRow = memo(function CommentRow({
       </a>}
       <p className={item.status === "Active" ? "reading-text" : "hint"} dir="auto">{item.text}</p>
       <div className="comment-actions">
+        {item.status === "Active" && <Vote kind="comment" id={item.id} />}
         {userId && item.canReply && <Button variant="text" onClick={() => choose(item.id)}>Ответить</Button>}
         {(item.hasReplies || level) && (
           <Button variant="text" aria-expanded={expanded} onClick={event => {

@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -19,6 +21,40 @@ public sealed class PostgresReadinessTests(WebApplicationFactory<Program> factor
 
         await AssertHealthAsync(client, "/health/ready", HttpStatusCode.ServiceUnavailable, "Unhealthy");
         await AssertHealthAsync(client, "/health/live", HttpStatusCode.OK, "Healthy");
+    }
+
+    [Fact]
+    [Trait("Category", "Docker")]
+    public async Task AllModuleContextsReuseTheApiDataSourceConnection()
+    {
+        await using var postgres = CreatePostgres();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await postgres.StartAsync(timeout.Token);
+        var settings = new NpgsqlConnectionStringBuilder(postgres.GetConnectionString())
+        {
+            MaxPoolSize = 1,
+            CommandTimeout = 17
+        };
+        using var api = CreateApi(settings.ConnectionString);
+        var source = api.Services.GetRequiredService<NpgsqlDataSource>();
+        await using var scope = api.Services.CreateAsyncScope();
+        await using var connection = await source.OpenConnectionAsync(timeout.Token);
+        var backend = connection.ProcessID;
+        await connection.CloseAsync();
+
+        var contexts = Directory.GetFiles(AppContext.BaseDirectory, "ImageBoard.Modules.*.dll")
+            .Select(System.Reflection.Assembly.LoadFrom).SelectMany(a => a.GetTypes())
+            .Where(type => !type.IsAbstract && type.IsSubclassOf(typeof(DbContext))).ToArray();
+        Assert.Equal(ModuleDatabases.Schemas.Length, contexts.Length);
+        foreach (var type in contexts)
+        {
+            var database = (DbContext)scope.ServiceProvider.GetRequiredService(type);
+            await database.Database.OpenConnectionAsync(timeout.Token);
+            var current = Assert.IsType<NpgsqlConnection>(database.Database.GetDbConnection());
+            Assert.Equal(backend, current.ProcessID);
+            Assert.Equal(17, current.CommandTimeout);
+            await database.Database.CloseConnectionAsync();
+        }
     }
 
     [Fact]

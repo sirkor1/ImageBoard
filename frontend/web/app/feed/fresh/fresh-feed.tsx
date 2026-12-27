@@ -1,5 +1,6 @@
 "use client";
 
+import { Vote, VoteProvider } from "../../voting/votes";
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../../components/ui/reading";
 import { memo } from "react";
@@ -44,6 +45,7 @@ const FeedRow = memo(function FeedRow({ post, linkProps }: {
         </header>
         <PreviewLink href={`/posts/${post.id}`} {...linkProps(post.id)}
           preview={hasContent(post.preview) ? post.preview.trim() : ""} />
+        <Vote id={post.id} />
       </article>
     </li>
   );
@@ -64,13 +66,15 @@ export function FreshFeed() {
           <Button variant="secondary" onClick={restart}>Попробовать ещё раз</Button>
         </>
       )}
-      {showPosts && (page.items.length === 0
-        ? <Message kind="empty">Здесь пока нет постов.</Message>
-        : (
-          <ol className="entries">
-            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
-          </ol>
-        ))}
+      <VoteProvider>
+        {showPosts && (page.items.length === 0
+          ? <Message kind="empty">Здесь пока нет постов.</Message>
+          : (
+            <ol className="entries">
+              {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
+            </ol>
+          ))}
+      </VoteProvider>
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>

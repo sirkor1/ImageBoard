@@ -95,7 +95,7 @@ Gatling запускается вручную через [workflow](../.github/w
 
 ### Миграции PostgreSQL
 
-[`IdentityMigrationTests`](../tests/Integration/IdentityMigrationTests.cs) проверяет миграции на PostgreSQL 18. Сценарии охватывают одновременный запуск, повторный запуск, сохранение данных после перехода с EF, отказ при расхождении схемы, границы внешних ключей и права локального API. [`AccountRegistrationTests`](../tests/Integration/AccountRegistrationTests.cs) сравнивает отображение EF для Identity, Communities, Posts и Comments с каталогом PostgreSQL и проверяет регистрацию после миграций. Для этих тестов нужен Go в `PATH`.
+[`IdentityMigrationTests`](../tests/Integration/IdentityMigrationTests.cs) проверяет миграции на PostgreSQL 18. Сценарии охватывают одновременный запуск, повторный запуск, сохранение данных после перехода с EF, отказ при расхождении схемы, границы внешних ключей и права локального API. [`AccountRegistrationTests`](../tests/Integration/AccountRegistrationTests.cs) проверяет регистрацию после миграций. [ModuleSchemaTests](../tests/Integration/ModuleSchemaTests.cs) сверяет все контексты Identity, Users, Communities, Posts и Comments с PostgreSQL по столбцам, генерации, ключам, связям и индексам. Контрольный пример меняет направление сортировки в транзакции с откатом. При добавлении контекста зарегистрируй его владельца в ModuleDatabases. Для этих тестов нужен Go в `PATH`.
 
 `./scripts/check-migrations.ps1` проверяет имена и SQL через goose. В CI параметр `-BaseRef` включает проверку порядка новых версий и неизменности опубликованных файлов. Инструкции по запуску и восстановлению описаны в разделе [Миграции PostgreSQL](../database/README.md).
 

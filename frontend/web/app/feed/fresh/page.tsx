@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Свежее" };
 export default function FreshPage() {
   return (
     <>
-      <SiteHeader />
+      <SiteHeader fresh />
       <main className="feed">
         <div className="feed-heading">
           <h1>Свежее</h1>

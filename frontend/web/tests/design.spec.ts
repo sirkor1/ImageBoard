@@ -30,3 +30,32 @@ test("базовая шкала соответствует DESIGN.md, дейст
   await expect(page.locator(".field").first()).toHaveCSS("gap", "10px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("шапка сохраняет ссылки и порядок фокуса на всех маршрутах", async ({ page }) => {
+  const id = "30000000-0000-4000-8000-000000000001";
+  await page.route("**/api/**", route => route.fulfill({ status: 404 }));
+  for (const path of ["/feed/fresh", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
+    "/communities/new", "/communities/" + id]) {
+    await page.goto(path);
+    const header = page.getByRole("banner");
+    await expect(header).toHaveCount(1);
+    const nav = header.getByRole("navigation", { name: "Основная навигация" });
+    const feed = nav.getByRole("link", { name: "Свежее" });
+    await expect(feed).toHaveAttribute("href", "/feed/fresh");
+    if (path === "/feed/fresh") await expect(feed).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("Tab");
+    await expect(feed).toBeFocused();
+    const account = nav.getByRole("link", { name: "Мой аккаунт" });
+    if (path === "/register" || path === "/login" || path.startsWith("/users/")) {
+      await expect(account).toHaveCount(0);
+    } else {
+      await page.keyboard.press("Tab");
+      await expect(account).toBeFocused();
+      await expect(account).toHaveAttribute("href", "/login");
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator("html").evaluate(root => { root.style.fontSize = "150%"; });
+    expect(await header.evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
+    expect((await feed.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+});

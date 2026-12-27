@@ -1,9 +1,36 @@
+.site-header, .site-header nav, .brand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--step) calc(4 * var(--step));
+}
 .site-header {
-  padding: 1.15rem clamp(1.25rem, 5vw, 4rem);
-  background: var(--surface);
+  justify-content: space-between;
+  padding: calc(3 * var(--step)) max(var(--gutter), (100% - 66rem) / 2);
   border-bottom: 1px solid var(--line);
-  font-size: 1.125rem;
-  font-weight: 750;
+}
+.brand { font: bold 1.5rem/1.1 var(--font-reading); gap: calc(2 * var(--step)); letter-spacing: -0.035em; }
+.brand svg { color: var(--action); }
+.site-header nav { gap: var(--step) clamp(0.875rem, 3vw, 2rem); }
+.site-header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+}
+.site-header a:is([aria-current], :hover) {
+  color: var(--action);
+  text-decoration: underline 2px;
+  text-underline-offset: 0.45em;
+}
+@media (max-width: 42rem) {
+  .site-header { padding-block: calc(2 * var(--step)); }
+  .brand { font-size: 1.25rem; }
+  .brand svg { width: 1.625rem; }
+  .site-header a { font-size: var(--text-small); }
 }
 
 .registration {
@@ -59,15 +86,6 @@
 .comments .reply-target { background: var(--soft); padding: 0 0.75rem; border-left: 3px solid var(--action); }
 .comments .error + button { margin-top: 0.75rem; }
 .comments .field-footer { align-items: center; }
-.community-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.community-header a { color: var(--action); font-size: 0.95rem; font-weight: 600; }
-.site-header nav { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; }
 .feed {
   max-width: 44rem;
   margin: clamp(1.75rem, 5vw, 3.25rem) auto;

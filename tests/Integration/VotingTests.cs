@@ -22,6 +22,25 @@ public sealed class VotingTests(IdentityPostgresFixture fixture) : IClassFixture
     [Theory]
     [InlineData("post")]
     [InlineData("comment")]
+    public async Task GuestCannotChangeScoreInEitherDirection(string kind)
+    {
+        using var owner = fixture.CreateClient();
+        await SignInAsync(owner);
+        var id = await TargetAsync(owner, kind);
+        using var guest = fixture.CreateClient();
+        fixture.Telemetry.Clear();
+        foreach (var value in new[] { -1, 1 })
+        {
+            using var response = await guest.PutAsJsonAsync($"/api/votes/{kind}/{id}", new { value });
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(new Item(id, 0, 0), Assert.Single((await ReadAsync(guest, kind, id)).Items));
+        }
+        fixture.Telemetry.AssertOperations("voting.enqueue");
+    }
+
+    [Theory]
+    [InlineData("post")]
+    [InlineData("comment")]
     public async Task AuthorCanVoteOnceChangeAndCancelWhileEveryoneSeesTheScore(string kind)
     {
         using var owner = fixture.CreateClient();

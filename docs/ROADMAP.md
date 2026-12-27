@@ -19,6 +19,8 @@
 
 Задачи этапа собраны в [эпике DVP-2](https://sirkor.atlassian.net/browse/DVP-2). Первый сценарий — [регистрация учётной записи](specifications/0005-account-registration.md).
 
+В [DVP-84](https://sirkor.atlassian.net/browse/DVP-84) реализовано [гостевое чтение](specifications/0021-guest-reading.md). Главная открывает «Горячее», в сообществе видны его публичные посты. При попытке записи гость выбирает вход или регистрацию.
+
 [Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts, Feed и Comments реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
 
 По [DVP-85](https://sirkor.atlassian.net/browse/DVP-85) восемь областей веб-клиента перенесены на [«Чтение»](specifications/0016-reading-interface.md). [Приёмка и известные ограничения](audits/dvp-103/README.md) отделены от задач по изменению сессий и серверных контрактов.

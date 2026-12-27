@@ -30,7 +30,7 @@ const comments = [comment, {
 }];
 const states = {
   register: "/register", login: "/login", account: "/login",
-  feed: "/feed/fresh", hot: "/feed/hot", empty: "/feed/fresh", profile: `/users/${author.userId}`,
+  feed: "/feed/fresh", hot: "/feed/hot", guest: "/", empty: "/feed/fresh", profile: `/users/${author.userId}`,
   create: "/communities/new", community: `/communities/${community.id}`,
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
   post: `/posts/${post.id}`, long: `/posts/${post.id}`, reply: `/posts/${post.id}`,
@@ -50,6 +50,7 @@ for (const [name, path] of Object.entries(states)) {
       ] }],
       [`/api/users/${author.userId}/profile`, author],
       [`/api/communities/${community.id}`, community],
+      [`/api/posts/community/${community.id}`, { items: [post], hasMore: false }],
       [`/api/communities/${community.id}/membership`, { role: "member", canPublish: true }],
       ["/api/communities/publishable", [community]],
       ["/api/feed/fresh", { items: name === "empty" ? [] : items, nextCursor: null }],
@@ -64,6 +65,7 @@ for (const [name, path] of Object.entries(states)) {
       if (url.startsWith("/api/votes/") && url.endsWith("/summary")) {
         const ids: string[] = route.request().postDataJSON().ids;
         const items = ids.map(id => id === post.id ? { id, score: 12, choice: 1 } : { id, score: 3, choice: 0 });
+        if (name === "guest") return route.fulfill({ json: { viewerId: null, items: items.map(item => ({ ...item, choice: 0 })) } });
         return route.fulfill({ json: { viewerId: author.userId, items } });
       }
       if (url === `/api/posts/${post.id}/comments/page`) {
@@ -97,6 +99,10 @@ for (const [name, path] of Object.entries(states)) {
       case "hot":
         await expect(main.getByText("Конец ленты")).toBeVisible();
         break;
+      case "guest":
+        await main.getByRole("button", { name: "За", exact: true }).first().press("Enter");
+        await expect(page.getByRole("dialog").getByRole("link", { name: "Войти" })).toBeFocused();
+        break;
       case "empty":
         await expect(main.getByText("Здесь пока нет постов.")).toBeVisible();
         break;
@@ -109,6 +115,7 @@ for (const [name, path] of Object.entries(states)) {
         break;
       case "community":
         await expect(main.getByText("Вы участник сообщества")).toBeVisible();
+        await expect(main.getByRole("group", { name: "Оценка поста" })).toHaveText("12");
         break;
       case "compose":
         await expect(main.getByRole("combobox")).toHaveValue(community.id);
@@ -143,6 +150,6 @@ for (const [name, path] of Object.entries(states)) {
     }
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: name !== "report" && name !== "hide" });
+    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: !["report", "hide", "guest"].includes(name) });
   });
 }

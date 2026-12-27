@@ -11,7 +11,8 @@ const none = { role: "none", canPublish: false };
 const member = { role: "member", canPublish: true };
 const owner = { role: "owner", canPublish: true };
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, context }) => {
+  await context.route("**/api/posts/community/*", route => route.fulfill({ json: { items: [], hasMore: false } }));
   await page.route(`**/api${path}`, (route) => route.fulfill({ json: community }));
 });
 

@@ -34,7 +34,7 @@ test("базовая шкала соответствует DESIGN.md, дейст
 test("шапка сохраняет ссылки и порядок фокуса на всех маршрутах", async ({ page }) => {
   const id = "30000000-0000-4000-8000-000000000001";
   await page.route("**/api/**", route => route.fulfill({ status: 404 }));
-  for (const path of ["/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
+  for (const path of ["/", "/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
     "/communities/new", "/communities/" + id, "/moderation"]) {
     await page.goto(path);
     const header = page.getByRole("banner");
@@ -46,11 +46,11 @@ test("шапка сохраняет ссылки и порядок фокуса 
     await page.keyboard.press("Tab");
     await expect(feed).toBeFocused();
     const hot = nav.getByRole("link", { name: "Горячее" });
-    if (path.startsWith("/feed/")) {
+    if (path === "/" || path.startsWith("/feed/")) {
       await page.keyboard.press("Tab");
       await expect(hot).toBeFocused();
       await expect(hot).toHaveAttribute("href", "/feed/hot");
-      if (path === "/feed/hot") await expect(hot).toHaveAttribute("aria-current", "page");
+      if (path === "/" || path === "/feed/hot") await expect(hot).toHaveAttribute("aria-current", "page");
     } else {
       await expect(hot).toHaveCount(0);
     }
@@ -73,14 +73,13 @@ test("формы при 320 px и 200% сохраняют подписи и до
   await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.setViewportSize({ width: 320, height: 680 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  for (const path of ["/", "/login", "/communities/new"]) {
+  for (const path of ["/register", "/login", "/communities/new"]) {
     if (path === "/communities/new") {
       await page.route("**/api/identity/session", route => route.fulfill({
         json: { userId: "30000000-0000-4000-8000-000000000001", username: "owner" },
       }));
     }
     await page.goto(path);
-    if (path === "/") await expect(page).toHaveURL("/register");
     await page.addStyleTag({ content: ":root { font-size: 200% }" });
     const form = page.locator("form");
     await expect(form.getByRole("button")).toBeEnabled();

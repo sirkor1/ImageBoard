@@ -6,19 +6,10 @@ import { PostTime, PreviewLink } from "../../components/ui/reading";
 import { memo } from "react";
 import Link from "next/link";
 import { hasContent } from "../api-values";
-import { isPreview, usePostPages, type PostPage, type Preview } from "./use-post-pages";
+import { isPreview, parsePostPage, usePostPages, type Preview } from "./use-post-pages";
 
-function parseAuthorPage(value: unknown): PostPage<Preview> | null {
-  if (typeof value !== "object" || !value ||
-    !("hasMore" in value) || typeof value.hasMore !== "boolean" ||
-    !("items" in value) || !Array.isArray(value.items) || !value.items.every(isPreview)) return null;
-
-  if (!value.hasMore) return { items: value.items, next: null };
-  const last = value.items.at(-1);
-  if (!last) return null;
-  // Преобразование в Date округлило бы время до миллисекунд.
-  const query = new URLSearchParams({ beforePublishedAt: last.publishedAt, beforeId: last.id });
-  return { items: value.items, next: `?${query}` };
+function parseAuthorPage(value: unknown) {
+  return parsePostPage(value, isPreview);
 }
 
 const AuthorRow = memo(function AuthorRow({ post, linkProps }: {

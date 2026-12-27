@@ -238,6 +238,7 @@ public sealed class OperationObserverTests
             ["PostOperation.Create"] = "posts.create",
             ["PostOperation.Get"] = "posts.get",
             ["PostOperation.ListAuthor"] = "posts.author",
+            ["PostOperation.ListCommunity"] = "posts.community",
             ["PostOperation.Latest"] = "posts.latest",
             ["FeedOperation.Fresh"] = "feed.fresh",
             ["FeedOperation.Hot"] = "feed.hot",

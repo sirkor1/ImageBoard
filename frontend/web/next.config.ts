@@ -5,9 +5,6 @@ const apiOrigin = new URL(process.env.IMAGEBOARD_API_URL ?? "http://localhost:52
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false },
-  async redirects() {
-    return [{ source: "/", destination: "/register", permanent: false }];
-  },
   async rewrites() {
     return [
       { source: "/api/moderation/access", destination: `${apiOrigin}/api/moderation/access` },
@@ -21,6 +18,7 @@ const config: NextConfig = {
       { source: "/api/users/:userId/profile", destination: `${apiOrigin}/api/users/:userId/profile` },
       { source: "/api/posts", destination: `${apiOrigin}/api/posts` },
       { source: "/api/posts/author/:authorId", destination: `${apiOrigin}/api/posts/author/:authorId` },
+      { source: "/api/posts/community/:communityId", destination: `${apiOrigin}/api/posts/community/:communityId` },
       { source: "/api/posts/:id", destination: `${apiOrigin}/api/posts/:id` },
       { source: "/api/posts/:id/comments", destination: `${apiOrigin}/api/posts/:id/comments` },
       { source: "/api/posts/:id/comments/:commentId", destination: `${apiOrigin}/api/posts/:id/comments/:commentId` },

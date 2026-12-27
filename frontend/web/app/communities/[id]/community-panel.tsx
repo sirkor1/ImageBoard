@@ -4,6 +4,8 @@ import { Button, Message } from "../../../components/ui/controls";
 import { useEffect, useState } from "react";
 import { isCommunity, type Community } from "../community";
 import { MembershipPanel } from "./membership-panel";
+import { FeedList } from "../../feed/feed-list";
+import { VoteProvider } from "../../voting/votes";
 
 export function CommunityPanel({ id }: { id: string }) {
   const [result, setResult] = useState<Community | "loading" | "missing" | "failed">("loading");
@@ -56,6 +58,9 @@ export function CommunityPanel({ id }: { id: string }) {
         </>
       )}
       <MembershipPanel id={id} confirmed={result !== "loading"} />
+      <VoteProvider>
+        <FeedList url={`/api/posts/community/${id}`} communityId={id} confirmed={result !== "loading"} />
+      </VoteProvider>
     </>
   );
 }

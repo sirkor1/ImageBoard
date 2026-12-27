@@ -9,5 +9,7 @@ public static class FeedModule
     {
         services.AddDataProtection();
         services.AddScoped<IFreshFeed, FreshFeed>();
+        services.AddSingleton<HotSnapshots>();
+        services.AddScoped<IHotFeed, HotFeed>();
     }
 }

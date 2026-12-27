@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using ImageBoard.Modules.Voting.Contracts;
 using ImageBoard.Modules.Voting.Domain;
 using ImageBoard.Modules.Voting.Features;
 using ImageBoard.Modules.Voting.Persistence;
@@ -15,6 +16,7 @@ public static class VotingModule
         services.AddDbContext<VotingDbContext>(configureDatabase);
         services.AddScoped<VotingService>();
         services.AddScoped<IVotingService>(provider => provider.GetRequiredService<VotingService>());
+        services.AddScoped<IPostScores, PostScores>();
         services.AddSingleton(Channel.CreateBounded<VoteInput>(new BoundedChannelOptions(1024)
         {
             SingleReader = true,

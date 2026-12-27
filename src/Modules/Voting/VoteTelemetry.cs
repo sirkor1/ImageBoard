@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Voting;
 
-internal enum VoteOperation { Enqueue, Summary, Batch }
+internal enum VoteOperation { Enqueue, Summary, Batch, PostScores }
 internal enum VoteLogEvent { Changed = 8001, Rejected = 8002, Completed = 8003, Failed = 8004 }
 
 internal static partial class VoteTelemetry
@@ -13,6 +13,7 @@ internal static partial class VoteTelemetry
         VoteOperation.Enqueue => "voting.enqueue",
         VoteOperation.Batch => "voting.batch",
         VoteOperation.Summary => "voting.summary",
+        VoteOperation.PostScores => "voting.post_scores",
         _ => "voting.unknown"
     };
 

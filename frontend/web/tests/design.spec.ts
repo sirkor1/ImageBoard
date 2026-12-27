@@ -34,7 +34,7 @@ test("базовая шкала соответствует DESIGN.md, дейст
 test("шапка сохраняет ссылки и порядок фокуса на всех маршрутах", async ({ page }) => {
   const id = "30000000-0000-4000-8000-000000000001";
   await page.route("**/api/**", route => route.fulfill({ status: 404 }));
-  for (const path of ["/feed/fresh", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
+  for (const path of ["/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
     "/communities/new", "/communities/" + id]) {
     await page.goto(path);
     const header = page.getByRole("banner");
@@ -45,6 +45,15 @@ test("шапка сохраняет ссылки и порядок фокуса 
     if (path === "/feed/fresh") await expect(feed).toHaveAttribute("aria-current", "page");
     await page.keyboard.press("Tab");
     await expect(feed).toBeFocused();
+    const hot = nav.getByRole("link", { name: "Горячее" });
+    if (path.startsWith("/feed/")) {
+      await page.keyboard.press("Tab");
+      await expect(hot).toBeFocused();
+      await expect(hot).toHaveAttribute("href", "/feed/hot");
+      if (path === "/feed/hot") await expect(hot).toHaveAttribute("aria-current", "page");
+    } else {
+      await expect(hot).toHaveCount(0);
+    }
     const account = nav.getByRole("link", { name: "Мой аккаунт" });
     if (path === "/register" || path === "/login" || path.startsWith("/users/")) {
       await expect(account).toHaveCount(0);

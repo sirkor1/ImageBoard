@@ -31,7 +31,7 @@
 
 ## Лента «Свежее»
 
-Источники — [0014](../../specifications/0014-fresh-feed.md), [FreshFeed](../../../frontend/web/app/feed/fresh/fresh-feed.tsx), [usePostPages](../../../frontend/web/app/posts/use-post-pages.ts) и [тесты](../../../frontend/web/tests/feed.spec.ts).
+Источники — [0014](../../specifications/0014-fresh-feed.md), [FeedList](../../../frontend/web/app/feed/feed-list.tsx), [usePostPages](../../../frontend/web/app/posts/use-post-pages.ts) и [тесты](../../../frontend/web/tests/feed.spec.ts).
 
 | Код | Роль и действие | Ожидаемый результат и состояния | Проверка |
 | --- | --- | --- | --- |

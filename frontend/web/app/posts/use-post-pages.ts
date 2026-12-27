@@ -38,33 +38,42 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     const target = previous ? depth.current + 1 : depth.current;
     let loaded = previous ? depth.current : 0;
     let query: string | null = previous?.next ?? "";
+
+    // При восстановлении сохраняем только заново проверенные страницы и их границу.
+    function showLoaded(result: "ready" | "appendFailed" | "invalidCursor") {
+      if (!loaded) return setState("failed");
+      depth.current = loaded;
+      focusTarget.current = previous && result === "ready"
+        ? items[previous.items.length]?.id ?? "end"
+        : restoreTarget ?? null;
+      setPage({ items, next: result === "invalidCursor" ? null : query });
+      setState(result);
+    }
+
     try {
       // При возврате читаем заново и границы, и содержимое уже открытых страниц.
       while (query !== null && loaded < target) {
         const response: Response = await fetch(url + query, { cache: "no-store", signal: request.signal });
         if (request.signal.aborted) return;
-        if (response.status === 400 && previous) return setState("invalidCursor");
+        if (query && (response.status === 400 || response.status === 410)) return showLoaded("invalidCursor");
         if (response.status === 401 || response.status === 403 || response.status === 404) return setState("missing");
         const next: PostPage<T> | null = response.status === 200 ? parse(await response.json()) : null;
         if (request.signal.aborted) return;
         if (!next || next.next === query || (next.next && !next.items.length)) {
-          return setState(previous ? "appendFailed" : "failed");
+          return showLoaded("appendFailed");
         }
         for (const item of next.items) {
           const key = item.id.toLowerCase();
-          if (ids.has(key)) return setState(previous ? "appendFailed" : "failed");
+          if (ids.has(key)) return showLoaded("appendFailed");
           ids.add(key);
         }
         items.push(...next.items);
         query = next.next;
         loaded++;
       }
-      depth.current = loaded;
-      focusTarget.current = previous ? items[previous.items.length]?.id ?? "end" : restoreTarget ?? null;
-      setPage({ items, next: query });
-      setState("ready");
+      showLoaded("ready");
     } catch {
-      if (!request.signal.aborted) setState(previous ? "appendFailed" : "failed");
+      if (!request.signal.aborted) showLoaded("appendFailed");
     } finally {
       if (pending.current === request) pending.current = null;
     }
@@ -78,7 +87,8 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
 
   useLayoutEffect(() => {
     // Если целевая ссылка исчезла, оставляем клавиатуру у начала списка.
-    if (state !== "ready" || !section.current || !focusTarget.current) return;
+    if (state !== "ready" && state !== "appendFailed" && state !== "invalidCursor") return;
+    if (!section.current || !focusTarget.current) return;
     focusTarget.current = null;
     if (document.activeElement === document.body) section.current?.focus();
   });

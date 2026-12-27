@@ -127,18 +127,65 @@ internal sealed class PostService(
         int count, PublicationBoundary? before, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Latest.TelemetryName());
-        // Фиксируем только состав публикаций. Скрытие и доступность ссылок проверяем сейчас.
-        var snapshot = before?.Snapshot ?? await database.Database
-            .SqlQueryRaw<string>("SELECT pg_current_snapshot()::text AS \"Value\"")
-            .SingleAsync(cancellationToken);
+        var snapshot = await SnapshotAsync(before, cancellationToken);
         var query = database.Posts.FromSql($"""
             SELECT * FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
             """);
-        var items = await ReadPageAsync(Visible(query), null,
-            before is null ? null : new(before.PublishedAt, before.Id), count, cancellationToken);
+        var items = await ReadPageAsync(Visible(query), null, Cursor(before), count, cancellationToken);
         operation.Success();
         return new(snapshot, items);
     }
+
+    public async Task<RankingBatch> ReadCandidatesAsync(
+        int count, PublicationBoundary? before, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.Candidates.TelemetryName());
+        var snapshot = await SnapshotAsync(before, cancellationToken);
+        var query = database.Posts.FromSql($"""
+            SELECT id, published_at, is_hidden FROM posts.posts
+            WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
+            """);
+        var items = await Ordered(Visible(query), Cursor(before)).Take(count)
+            .Select(row => new RankingCandidate(row.Id, row.PublishedAt))
+            .ToArrayAsync(cancellationToken);
+        operation.Success();
+        return new(snapshot, items);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, PostPreview>> ReadPreviewsAsync(
+        Guid[] ids, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.Previews.TelemetryName());
+        var rows = await PreviewRows(VisiblePosts.Where(row => ids.Contains(row.Id))).ToArrayAsync(cancellationToken);
+        var items = new List<PostPreview>(rows.Length);
+        await AppendPreviewsAsync(rows, null, items, rows.Length, cancellationToken);
+        var result = items.ToDictionary(item => item.Id);
+        operation.Success();
+        return result;
+    }
+
+    // Фиксируем только состав публикаций. Скрытие и доступность ссылок проверяем сейчас.
+    private async Task<string> SnapshotAsync(PublicationBoundary? before, CancellationToken cancellationToken) =>
+        before?.Snapshot ?? await database.Database
+            .SqlQueryRaw<string>("SELECT pg_current_snapshot()::text AS \"Value\"")
+            .SingleAsync(cancellationToken);
+
+    private static PostCursor? Cursor(PublicationBoundary? before) =>
+        before is null ? null : new(before.PublishedAt, before.Id);
+
+    private static IQueryable<Post> Ordered(IQueryable<Post> query, PostCursor? before)
+    {
+        if (before is not null)
+        {
+            query = query.Where(row => EF.Functions.LessThan(
+                ValueTuple.Create(row.PublishedAt, row.Id), ValueTuple.Create(before.PublishedAt, before.Id)));
+        }
+
+        return query.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id);
+    }
+
+    private static IQueryable<PreviewRow> PreviewRows(IQueryable<Post> query) =>
+        query.Select(row => new PreviewRow(row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, row.Text.Substring(0, 160)));
 
     private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
         PostCursor? before, int count, CancellationToken cancellationToken)
@@ -149,39 +196,8 @@ internal sealed class PostService(
         while (items.Count < count)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var remaining = query;
-            if (before is not null)
-            {
-                remaining = query.Where(row => EF.Functions.LessThan(
-                    ValueTuple.Create(row.PublishedAt, row.Id), ValueTuple.Create(before.PublishedAt, before.Id)));
-            }
-
-            var rows = await remaining.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
-                .Take(batchSize)
-                .Select(row => new { row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
-                .ToArrayAsync(cancellationToken);
-            if (rows.Length == 0) break;
-
-            var authors = author is null
-                ? await profiles.GetDisplayNamesAsync(rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken)
-                : null;
-            var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
-            var summaries = ids.Length == 0 ? null : await communities.GetSummariesAsync(ids, cancellationToken);
-            foreach (var row in rows)
-            {
-                CommunitySummary? community = null;
-                if (row.CommunityId is { } id && (summaries is null || !summaries.TryGetValue(id, out community)))
-                {
-                    continue;
-                }
-
-                var name = author?.DisplayName ?? authors?.GetValueOrDefault(row.AuthorId);
-                if (name is null) continue;
-
-                items.Add(new(row.Id, row.Preview, row.PublishedAt, new(row.AuthorId, name),
-                    community is null ? null : new(community.Id, community.Name)));
-                if (items.Count == count) break;
-            }
+            var rows = await PreviewRows(Ordered(query, before).Take(batchSize)).ToArrayAsync(cancellationToken);
+            await AppendPreviewsAsync(rows, author, items, count, cancellationToken);
 
             if (rows.Length < batchSize) break;
             batchSize = scanSize;
@@ -190,6 +206,32 @@ internal sealed class PostService(
         }
 
         return items;
+    }
+
+    private async Task AppendPreviewsAsync(PreviewRow[] rows, PublicProfile? author,
+        List<PostPreview> items, int count, CancellationToken cancellationToken)
+    {
+        if (rows.Length == 0) return;
+        var authors = author is null
+            ? await profiles.GetDisplayNamesAsync(rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken)
+            : null;
+        var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
+        var summaries = ids.Length == 0 ? null : await communities.GetSummariesAsync(ids, cancellationToken);
+        foreach (var row in rows)
+        {
+            CommunitySummary? community = null;
+            if (row.CommunityId is { } id && (summaries is null || !summaries.TryGetValue(id, out community)))
+            {
+                continue;
+            }
+
+            var name = author?.DisplayName ?? authors?.GetValueOrDefault(row.AuthorId);
+            if (name is null) continue;
+
+            items.Add(new(row.Id, row.Preview, row.PublishedAt, new(row.AuthorId, name),
+                community is null ? null : new(community.Id, community.Name)));
+            if (items.Count == count) break;
+        }
     }
 
     // В MVP скрытый пост недоступен всем, включая автора.

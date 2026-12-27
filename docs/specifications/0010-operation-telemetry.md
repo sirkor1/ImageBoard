@@ -38,6 +38,8 @@
 | `posts.author` | `not_found` | — |
 | `posts.latest` | — | — |
 | `feed.fresh` | `invalid_cursor`, `invalid_limit` | 6001 FreshFeedRejected |
+| `feed.hot` | `invalid_cursor`, `invalid_limit`, `snapshot_expired` | 6002 HotFeedRejected |
+| `posts.candidates`, `posts.previews`, `voting.post_scores` | — | — |
 | `comments.create` | `account_changed`, `post_unavailable`, `parent_not_found`, `depth_limit` | 7001 CommentCreated, 7002 CommentRejected |
 | `comments.context` | `post_unavailable`, `not_found` | — |
 | `comments.page` | `invalid_limit`, `invalid_cursor`, `post_unavailable`, `parent_not_found` | 7002 CommentRejected |

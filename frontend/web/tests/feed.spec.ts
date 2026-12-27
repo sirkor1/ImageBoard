@@ -5,6 +5,8 @@ test.beforeEach(mockRatings);
 
 const path = "/feed/fresh";
 const api = "**/api/feed/fresh*";
+const hotPath = "/feed/hot";
+const hotApi = "**/api/feed/hot*";
 const cursor = "first_1-page";
 const author = { userId: "052360a7-2e6a-4a2e-8e17-dacfbce1b594", displayName: "Автор" };
 const community = { id: "44bd7c17-028e-430f-ad03-3741750bafbf", name: "Книжный клуб" };
@@ -21,6 +23,47 @@ const d = {
   ...c, id: "00000000-0000-4000-8000-000000000004", preview: "Новый пост",
   publishedAt: "2026-01-02T10:00:00Z",
 };
+
+test("переключение лент с клавиатуры сохраняет порядок сервера и разделяет продолжения", async ({ page }) => {
+  await page.route(api, route => route.fulfill({ json: { items: [c, b], nextCursor: "fresh" } }));
+  await page.route(hotApi, route => {
+    const query = new URL(route.request().url()).search;
+    if (query) expect(query).toBe("?cursor=hot");
+    return route.fulfill({ json: query ? { items: [c], nextCursor: null } : { items: [a, b], nextCursor: "hot" } });
+  });
+  await page.route(`**/api/posts/${c.id}`, route => route.fulfill({ json: { ...c, text: c.preview } }));
+  await page.route("**/api/posts/*/comments/page*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+
+  await page.goto(path);
+  const links = page.locator('article a[href^="/posts/"]');
+  const fresh = page.getByRole("link", { name: "Свежее" });
+  const hot = page.getByRole("link", { name: "Горячее" });
+  await expect(links).toHaveText([/Третья запись/, /Вторая запись/]);
+  await expect(fresh).toHaveAttribute("aria-current", "page");
+  await fresh.press("Tab");
+  await expect(hot).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(hotPath);
+  await expect(page.getByRole("heading", { name: "Горячее", level: 1 })).toBeVisible();
+  await expect(hot).toHaveAttribute("aria-current", "page");
+  await expect(fresh).not.toHaveAttribute("aria-current", "page");
+  await expect(links).toHaveText([/Первая запись/, /Вторая запись/]);
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(links).toHaveText([/Первая запись/, /Вторая запись/, /Третья запись/]);
+  await expect(links.last()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/posts/${c.id}`);
+  await page.goBack();
+  await expect(page).toHaveURL(hotPath);
+  await expect(links).toHaveCount(3);
+  await expect(links.last()).toBeFocused();
+  await fresh.press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Свежее", level: 1 })).toBeVisible();
+  await expect(hot).not.toHaveAttribute("aria-current", "page");
+  await expect(links).toHaveText([/Третья запись/, /Вторая запись/]);
+});
 
 for (const reverse of [false, true]) {
   const posts = [c, b, a].map(post => reverse ? { ...post, community: post.community ? null : community } : post);
@@ -197,22 +240,95 @@ test("ошибки и повторы при догрузке сохраняют 
   await expect(page.getByText(community.name)).toHaveCount(0);
 });
 
-test("неверный курсор позволяет начать с первой страницы и увидеть пустую ленту", async ({ page }) => {
-  let expired = false;
-  await page.route(api, route => {
-    if (new URL(route.request().url()).search) {
-      expired = true;
-      return route.fulfill({ status: 400 });
-    }
-    return route.fulfill({ json: expired ? { items: [], nextCursor: null } : { items: [b], nextCursor: cursor } });
+for (const [url, endpoint, status] of [[path, api, 400], [hotPath, hotApi, 400], [hotPath, hotApi, 410]] as const) {
+  test(`${url} после ${status} сохраняет карточки и позволяет начать с первой страницы`, async ({ page }) => {
+    let expired = false;
+    await page.route(endpoint, route => {
+      if (new URL(route.request().url()).search) {
+        expired = true;
+        return route.fulfill({ status });
+      }
+      return route.fulfill({ json: expired ? { items: [], nextCursor: null } : { items: [b], nextCursor: cursor } });
+    });
+    await page.goto(url);
+    await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+    await expect(page.getByText(/Продолжение ленты недоступно/)).toBeVisible();
+    await expect(page.getByText(b.preview)).toBeVisible();
+    await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+    await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(0);
   });
-  await page.goto(path);
-  await page.getByRole("button", { name: "Показать ещё" }).click();
-  await expect(page.getByText(/Продолжение ленты недоступно/)).toBeVisible();
-  await page.getByRole("button", { name: "Обновить ленту" }).click();
-  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+}
+
+test("«Горячее» показывает ожидание, повторяет сбой и убирает посты при запрете доступа", async ({ page }) => {
+  const first = Promise.withResolvers<void>();
+  let retry = false;
+  await page.route(hotApi, async route => {
+    if (new URL(route.request().url()).search) return route.fulfill({ status: 403 });
+    await first.promise;
+    return route.fulfill(retry ? { json: { items: [a], nextCursor: cursor } } : { status: 500 });
+  });
+  await page.goto(hotPath);
+  await expect(page.getByText("Загружаем ленту…")).toBeVisible();
+  first.resolve();
+  await expect(page.getByText("Не удалось загрузить ленту.")).toBeVisible();
+  retry = true;
+  await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
+  await expect(page.getByText(a.preview)).toBeVisible();
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(page.getByText("Лента недоступна.")).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(0);
 });
+
+for (const failure of [400, 410, 500, "обрыв", 401, 403, 404] as const) {
+  test(`повторное чтение «Горячего» при ошибке второй страницы — ${failure}`, async ({ page }) => {
+    let updated = false;
+    let retry = false;
+    const queries: string[] = [];
+    await page.route(hotApi, route => {
+      const query = new URL(route.request().url()).search;
+      if (!updated) return route.fulfill({ json: query
+        ? { items: [a], nextCursor: null } : { items: [b], nextCursor: cursor } });
+      queries.push(query);
+      if (!query) return route.fulfill({ json: { items: [d, a], nextCursor: "updated" } });
+      if (retry) return route.fulfill({ json: { items: [c], nextCursor: "more" } });
+      return failure === "обрыв" ? route.abort() : route.fulfill({ status: failure });
+    });
+    await page.goto(hotPath);
+    const more = page.getByRole("button", { name: "Показать ещё" });
+    const link = page.getByRole("link", { name: a.preview });
+    await more.press("Enter");
+    await expect(link).toBeFocused();
+    updated = true;
+    const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await refresh();
+    if (failure === 401 || failure === 403 || failure === 404) {
+      await expect(page.getByText("Лента недоступна.")).toBeVisible();
+      await expect(page.getByRole("article")).toHaveCount(0);
+      return;
+    }
+
+    await expect(page.getByRole("alert")).toBeVisible();
+    const links = page.locator('article a[href^="/posts/"]');
+    await expect(links).toHaveText([/Новый пост/, /Первая запись/]);
+    await expect(link).toBeFocused();
+    if (failure === 400 || failure === 410) {
+      await page.getByRole("button", { name: "Обновить ленту" }).press("Enter");
+      await expect(more).toBeVisible();
+      expect(queries).toEqual(["", "?cursor=updated", ""]);
+      return;
+    }
+
+    retry = true;
+    await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
+    await expect(links).toHaveText([/Новый пост/, /Первая запись/, /Третья запись/]);
+    await expect(links.last()).toBeFocused();
+    expect(queries).toEqual(["", "?cursor=updated", "?cursor=updated"]);
+    await refresh();
+    await expect(more).toBeVisible();
+    expect(queries.slice(3)).toEqual(["", "?cursor=updated"]);
+  });
+}
 
 test("пока загружается продолжение, повторное нажатие не отправляет второй запрос", async ({ page }) => {
   const finish = Promise.withResolvers<void>();

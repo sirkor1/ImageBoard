@@ -63,9 +63,15 @@ function useCommentSession() {
 
 type CommentsProps = { postId: string; hidden: boolean; refreshPost: () => void };
 
+function commentIdFromHash() {
+  const { hash } = window.location;
+  const id = hash.slice("#comment-".length);
+  return hash.startsWith("#comment-") && isUuid(id) ? id : undefined;
+}
+
 export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
   const url = `/api/posts/${postId}/comments`;
-  const { result, levels, byId, load, refresh, saved, markDeleted, focusId, focus, onFocused, failedTarget } = useCommentPages(url);
+  const { result, levels, byId, load, refresh, saved, markDeleted, target, focus, onHandled, failedTarget } = useCommentPages(url);
   const session = useCommentSession();
   const [accountChanged, setAccountChanged] = useState(false);
 
@@ -130,8 +136,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
 
   useEffect(() => {
     function followHash() {
-      const id = window.location.hash.slice("#comment-".length);
-      focus(window.location.hash.startsWith("#comment-") && isUuid(id) ? id : undefined);
+      focus(commentIdFromHash());
     }
     followHash();
     window.addEventListener("hashchange", followHash);
@@ -164,7 +169,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
       {levels && byId && (
         <fieldset className="comment-list" disabled={pending || deleting}>
           <CommentList levels={levels} byId={byId} userId={userId} choose={choose} load={load} remove={remove}
-            focusId={hidden ? undefined : focusId} onFocused={onFocused} />
+            target={hidden ? undefined : target} onHandled={onHandled} />
         </fieldset>
       )}
       {failedTarget && byId && (
@@ -206,10 +211,14 @@ function CommentForm({ ref, url, byId, session, focus, onAccountChanged, refresh
   const input = useRef<HTMLTextAreaElement>(null);
   const submission = useRef<AbortController | null>(null);
   const signedIn = session.state === "signedIn";
+  const hasDraft = text.length > 0;
 
   useRefreshOnRestore(useCallback(() => {
-    if (parentId && !pending) focus(parentId);
-  }, [focus, parentId, pending]));
+    if (pending) return;
+    // При возврате из кеша истории неизменный якорь не вызывает hashchange.
+    const target = parentId ?? (hasDraft ? undefined : commentIdFromHash());
+    if (target) focus(target);
+  }, [focus, parentId, hasDraft, pending]));
 
   useEffect(() => () => {
     submission.current?.abort();

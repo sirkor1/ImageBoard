@@ -3,6 +3,7 @@ import { useRefreshOnRestore } from "../use-post-read";
 import { insertComments, isComment, mergeItems, parsePage, type Comment, type Level, type Levels } from "./comment-data";
 
 type State = { result: Levels | "loading" | "failed" | "missing"; attempt: number };
+export type CommentTarget = { id: string; action: "focus" | "expand" };
 function reload({ attempt }: State): State {
   return { result: "loading", attempt: attempt + 1 };
 }
@@ -49,8 +50,9 @@ async function readPath(url: string, id: string, known: Map<string, Comment>, si
 export function useCommentPages(url: string) {
   const [{ result, attempt }, setRead] = useState<State>({ result: "loading", attempt: 0 });
   const refresh = useCallback(() => setRead(reload), []);
-  const [focusId, setFocusId] = useState<string>();
-  const onFocused = useCallback(() => setFocusId(undefined), []);
+  const [target, setTarget] = useState<CommentTarget>();
+  const focusId = target?.id;
+  const onHandled = useCallback(() => setTarget(undefined), []);
   const [failedTarget, setFailedTarget] = useState<string>();
   const pending = useRef(new Map<string | null, AbortController>());
   const levels = result instanceof Map ? result : undefined;
@@ -87,7 +89,7 @@ export function useCommentPages(url: string) {
       if (request.signal.aborted) return;
       if (!path) {
         setFailedTarget(focusId);
-        setFocusId(undefined);
+        setTarget(undefined);
         return;
       }
       setRead(current => current.result instanceof Map && current.attempt === attempt
@@ -98,7 +100,7 @@ export function useCommentPages(url: string) {
 
   const focus = useCallback((id?: string) => {
     setFailedTarget(undefined);
-    setFocusId(id);
+    setTarget(id ? { id, action: "focus" } : undefined);
   }, []);
 
   const load = useCallback(async (parent: Comment | null, previous?: Level, trigger?: HTMLButtonElement) => {
@@ -142,8 +144,12 @@ export function useCommentPages(url: string) {
       if (parent && !current.result.get(parent.parentId)?.items.some(item => item.id === parent.id)) return current;
       return { ...current, result: insertComments(current.result, [value], parent ?? undefined) };
     });
-    if (!value && !id && parent) void load(parent);
-    focus(id);
+    if (!value && !id && parent) {
+      // Без ID нельзя отличить новую реплику от уже существующих. Раскрываем ветку без смены фокуса.
+      setFailedTarget(undefined);
+      setTarget({ id: parent.id, action: "expand" });
+      void load(parent);
+    } else focus(id);
   }, [focus, load, refresh]);
 
   const markDeleted = useCallback((item: Comment) => {
@@ -155,5 +161,5 @@ export function useCommentPages(url: string) {
     });
   }, []);
 
-  return { result, levels, byId, load, refresh, saved, markDeleted, focusId, focus, onFocused, failedTarget };
+  return { result, levels, byId, load, refresh, saved, markDeleted, target, focus, onHandled, failedTarget };
 }

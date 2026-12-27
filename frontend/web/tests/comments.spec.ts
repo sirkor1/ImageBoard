@@ -316,8 +316,13 @@ test("исчезновение родителя оставляет видимы�
 
 test("ошибки записи сохраняют ответ, неполное тело 201 вызывает только повтор чтения", async ({ page }) => {
   let writes = 0;
+  const reads: string[] = [];
+  const older = { ...reply, id: other.userId, author: other, text: "Уже опубликованный ответ", createdAt: root.createdAt };
   await page.route(api, route => {
-    if (route.request().method() === "GET") return read(route, writes === 3 ? [root, reply] : [root]);
+    if (route.request().method() === "GET") {
+      if (writes === 3) reads.push(new URL(route.request().url()).search);
+      return read(route, writes === 3 ? [root, older, reply] : [root]);
+    }
     return route.fulfill({ status: [500, 404, 201][writes++], body: "{" });
   });
   await page.goto(path);
@@ -334,10 +339,43 @@ test("ошибки записи сохраняют ответ, неполное 
   await expect(page.getByText(/исходный комментарий больше недоступен/)).toBeVisible();
   await expect(page.getByLabel("Ваш ответ")).toHaveValue(reply.text);
   await submit.click();
-  await expect(page.getByText(reply.text)).toBeVisible();
   await expect(page.getByText("Ответ сохранён.", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
+  const row = page.locator(".comments li#comment-" + reply.id);
+  await expect(row.getByText(reply.text)).toBeVisible();
+  await expect(row).not.toBeFocused();
+  await expect(page.locator(".comments li#comment-" + older.id)).not.toBeFocused();
+  await expect(page.getByRole("button", { name: "Свернуть ответы" })).toHaveAttribute("aria-expanded", "true");
+  expect(reads).toEqual(["?parentId=" + root.id]);
   expect(writes).toBe(3);
+});
+
+test("без ID и Location после ошибки чтения повторяется только загрузка ответов", async ({ page }) => {
+  const older = { ...reply, text: "Уже опубликованный ответ", author: other };
+  let writes = 0;
+  let reads = 0;
+  await page.route(api, route => {
+    if (route.request().method() === "POST") {
+      writes++;
+      return route.fulfill({ status: 201, body: "{" });
+    }
+    if (new URL(route.request().url()).searchParams.has("parentId") && ++reads === 1) {
+      return route.fulfill({ status: 500 });
+    }
+    return read(route, [root, older]);
+  });
+  await page.goto(path);
+  await page.getByRole("button", { name: "Ответить" }).press("Enter");
+  await page.getByLabel("Ваш ответ").fill("Только что отправлено");
+  await page.getByRole("button", { name: "Отправить ответ" }).press("Enter");
+  await expect(page.getByText("Ответ сохранён.", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
+  await expect(page.getByText("Не удалось загрузить ответы.")).toBeVisible();
+  await expect(page.getByText(older.text)).toHaveCount(0);
+  await page.getByRole("button", { name: "Повторить загрузку" }).press("Enter");
+  await expect(page.locator(".comments li#comment-" + older.id)).toContainText(older.text);
+  expect(reads).toBe(2);
+  expect(writes).toBe(1);
 });
 
 test("локальная вставка использует точное время сервера, сохраняет строки и исключает дубли", async ({ page }) => {
@@ -863,9 +901,34 @@ for (const failure of ["цикл", "обрыв", "неверный родите�
   });
 }
 
+test("возврат гостя из кеша истории повторно открывает вложенный ответ по неизменному якорю", async ({ page }) => {
+  const url = path + "#comment-" + reply.id;
+  const target = page.locator("#comment-" + reply.id);
+  const reads: string[] = [];
+  await page.route(session, route => route.fulfill({ status: 401 }));
+  await page.route(api, route => {
+    const request = new URL(route.request().url());
+    reads.push(request.pathname + request.search);
+    return read(route, [root, reply]);
+  });
+  await page.goto(url);
+  await expect(target).toBeFocused();
+  await expect(page.getByRole("link", { name: "Войдите" })).toBeVisible();
+  reads.length = 0;
+  const restored = page.waitForResponse(response => response.url().endsWith(collection + "/page"));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await restored;
+  await expect(page).toHaveURL(url);
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Свернуть ответы" })).toHaveAttribute("aria-expanded", "true");
+  expect(reads).toEqual([collection + "/page", collection + "/context?commentId=" + reply.id]);
+});
+
 test("после восстановления из истории можно продолжить начатый ответ за первой страницей", async ({ page }) => {
   await page.route(api, route => read(route, [root, reply]));
-  await page.goto(path);
+  await page.goto(path + "#comment-" + root.id);
+  await expect(page.locator("#comment-" + root.id)).toBeFocused();
   await page.getByRole("button", { name: "Показать ответы" }).press("Enter");
   await page.locator("#comment-" + reply.id).getByRole("button", { name: "Ответить" }).press("Enter");
   await page.getByLabel("Ваш ответ").fill("Сохранить текст и адресата");
@@ -875,6 +938,33 @@ test("после восстановления из истории можно п�
   await expect(page.getByLabel("Ваш ответ")).toHaveValue("Сохранить текст и адресата");
   await expect(page.getByRole("link", { name: /Ответ ·/ })).toHaveAttribute("href", "#comment-" + reply.id);
   await expect(page.getByRole("button", { name: "Отправить ответ" })).toBeEnabled();
+  await expect(page.locator("#comment-" + reply.id)).toBeFocused();
+});
+
+test("незавершённая отправка при восстановлении имеет приоритет над прежним якорем", async ({ page }) => {
+  const saved = Promise.withResolvers<void>();
+  const created = { ...root, id: other.userId, text: "Новый комментарий" };
+  const requests: string[] = [];
+  await page.route(api, async route => {
+    const request = route.request();
+    requests.push(request.method() + " " + new URL(request.url()).pathname);
+    if (request.method() === "GET") return read(route, [root, reply]);
+    await saved.promise;
+    return route.fulfill({ status: 201, json: created });
+  });
+  await page.goto(path + "#comment-" + reply.id);
+  await expect(page.locator("#comment-" + reply.id)).toBeFocused();
+  requests.length = 0;
+  await page.getByLabel("Ваш комментарий").fill(created.text);
+  await page.getByRole("button", { name: "Отправить комментарий" }).press("Enter");
+  await expect.poll(() => requests).toEqual(["POST " + collection]);
+  const restored = page.waitForResponse(response => response.url().endsWith(collection + "/page"));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await restored;
+  await expect(page.getByRole("button", { name: "Отправляем…" })).toBeDisabled();
+  saved.resolve();
+  await expect(page.locator("#comment-" + created.id)).toBeFocused();
+  expect(requests).toEqual(["POST " + collection, "GET " + collection + "/page"]);
 });
 
 for (const status of [200, 500, 404]) {

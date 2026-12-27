@@ -3,6 +3,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "r
 import { Button, Message } from "../../../components/ui/controls";
 import { AuthorLink, authorLabel } from "../../author-link";
 import type { Comment, Level, Levels } from "./comment-data";
+import type { CommentTarget } from "./use-comment-pages";
 
 const dates = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
 const virtualThreshold = 100;
@@ -16,8 +17,8 @@ type Actions = {
 type ListProps = Actions & {
   levels: Levels;
   byId: Map<string, Comment>;
-  focusId?: string;
-  onFocused: () => void;
+  target?: CommentTarget;
+  onHandled: () => void;
 };
 
 type RowProps = Actions & {
@@ -85,7 +86,7 @@ function visibleRows(levels: Levels, expanded: Set<string>) {
 }
 
 export const CommentList = memo(function CommentList({
-  levels, byId, userId, choose, remove, load, focusId, onFocused,
+  levels, byId, userId, choose, remove, load, target, onHandled,
 }: ListProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(() => new Set<string>());
@@ -126,16 +127,17 @@ export const CommentList = memo(function CommentList({
   }, [windowRows]);
 
   useLayoutEffect(() => {
-    if (!focusId || !byId.has(focusId)) return;
-    const index = rows.findIndex(item => item.id === focusId);
+    if (!target || !byId.has(target.id)) return;
+    const { id, action } = target;
+    const index = action === "focus" ? rows.findIndex(item => item.id === id) : -1;
     if (index >= 0) {
       let cancelled = false;
       function focus() {
         if (cancelled) return;
-        const element = document.getElementById(`comment-${focusId}`);
+        const element = document.getElementById(`comment-${id}`);
         element?.focus({ preventScroll: true });
         element?.scrollIntoView({ block: "nearest" });
-        onFocused();
+        onHandled();
       }
       // На узком экране высоты соседних строк уточняются после первого кадра.
       if (virtualized) virtual.scrollToIndex(index, { align: "start", onSettled: focus });
@@ -144,14 +146,14 @@ export const CommentList = memo(function CommentList({
     }
     // Ссылка или только что отправленный ответ могут вести в свёрнутую ветку.
     const next = new Set(expanded);
-    let parent = byId.get(focusId)?.parentId;
+    let parent = action === "expand" ? id : byId.get(id)?.parentId;
     while (parent) {
       next.add(parent);
       parent = byId.get(parent)?.parentId;
     }
-    if (next.size === expanded.size) onFocused();
-    else setExpanded(next);
-  }, [byId, expanded, focusId, virtualized, onFocused, rows, virtual]);
+    if (next.size !== expanded.size) setExpanded(next);
+    if (action === "expand" || next.size === expanded.size) onHandled();
+  }, [byId, expanded, target, virtualized, onHandled, rows, virtual]);
 
   function content(row: Row) {
     if ("level" in row) {

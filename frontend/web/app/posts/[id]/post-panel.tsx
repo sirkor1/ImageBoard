@@ -1,7 +1,6 @@
 "use client";
 
 import { Vote, VoteProvider } from "../../voting/votes";
-
 import { Button, Message } from "../../../components/ui/controls";
 import { Initial, PostTime } from "../../../components/ui/reading";
 import Link from "next/link";
@@ -36,7 +35,7 @@ export function PostPanel({ id }: { id: string }) {
   if (result === "missing") return <h1>Пост недоступен</h1>;
 
   return (
-    <>
+    <VoteProvider key={id}>
       {result === "loading" ? <Message>Загружаем пост…</Message> : result === "failed" ? (
         <>
           <Message kind="error">Не удалось загрузить пост.</Message>
@@ -45,7 +44,7 @@ export function PostPanel({ id }: { id: string }) {
       ) : <PostContent result={result} />}
       {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
       <Comments postId={id} hidden={typeof result === "string"} refreshPost={refresh} />
-    </>
+    </VoteProvider>
   );
 }
 
@@ -65,7 +64,7 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
-      <VoteProvider kind="post"><Vote id={result.id} /></VoteProvider>
+      <Vote id={result.id} />
     </>
   );
 }

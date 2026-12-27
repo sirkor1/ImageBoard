@@ -1,7 +1,6 @@
 "use client";
 
 import { Vote, VoteProvider } from "../voting/votes";
-
 import { Button, Message } from "../../components/ui/controls";
 import { PostTime, PreviewLink } from "../../components/ui/reading";
 import { memo } from "react";
@@ -58,15 +57,15 @@ export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirm
           <Button variant="secondary" onClick={restart}>Обновить посты</Button>
         </>
       )}
-      {showPosts && (page.items.length === 0
-        ? <Message kind="empty">Здесь пока нет постов.</Message>
-        : (
-          <VoteProvider kind="post">
+      <VoteProvider>
+        {showPosts && (page.items.length === 0
+          ? <Message kind="empty">Здесь пока нет постов.</Message>
+          : (
             <ol className="entries">
               {page.items.map(post => <AuthorRow key={post.id} post={post} linkProps={linkProps} />)}
             </ol>
-          </VoteProvider>
-        ))}
+          ))}
+      </VoteProvider>
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && <Button variant="secondary" onClick={restart}>Обновить посты</Button>}
       {page.next && showPosts && state !== "invalidCursor" && (

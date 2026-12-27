@@ -1,7 +1,5 @@
 "use client";
 
-import { VoteProvider } from "../../voting/votes";
-
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
@@ -170,10 +168,8 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
       )}
       {levels && byId && (
         <fieldset className="comment-list" disabled={pending || deleting}>
-          <VoteProvider kind="comment">
-            <CommentList levels={levels} byId={byId} userId={userId} choose={choose} load={load} remove={remove}
-              target={hidden ? undefined : target} onHandled={onHandled} />
-          </VoteProvider>
+          <CommentList levels={levels} byId={byId} userId={userId} choose={choose} load={load} remove={remove}
+            target={hidden ? undefined : target} onHandled={onHandled} />
         </fieldset>
       )}
       {failedTarget && byId && (

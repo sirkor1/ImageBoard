@@ -15,15 +15,43 @@ function isSummary(item: unknown): item is Summary {
     "choice" in item && (item.choice === 0 || item.choice === 1 || item.choice === -1);
 }
 
-// Один экземпляр на список. Сохраняет локальный выбор при сворачивании и виртуализации веток.
-export class VoteStore {
+// Пост и комментарии на одной странице принадлежат одной сессии.
+// При её смене отбрасываем и незавершённые ответы прежнего пользователя.
+export class VotePage {
+  readonly post = new VoteStore("post", this);
+  readonly comment = new VoteStore("comment", this);
+  private viewer: string | null | undefined;
+
+  confirmViewer(viewer: string | null) {
+    if (this.viewer !== undefined && this.viewer !== viewer) {
+      this.refresh();
+      return false;
+    }
+    this.viewer = viewer;
+    return true;
+  }
+
+  dispose() {
+    this.viewer = undefined;
+    this.post.dispose();
+    this.comment.dispose();
+  }
+
+  refresh = () => {
+    this.dispose();
+    this.post.reload();
+    this.comment.reload();
+  };
+}
+
+// Храним выбор до ухода со страницы, в том числе при обновлении списка и виртуализации веток.
+class VoteStore {
   private states = new Map<string, State>();
   private listeners = new Map<string, () => void>();
   private queued = new Set<string>();
   private requests = new AbortController();
-  private viewer: string | null | undefined;
 
-  constructor(readonly kind: Kind) {}
+  constructor(readonly kind: Kind, private page: VotePage) {}
 
   subscribe(id: string, notify: () => void) {
     this.listeners.set(id, notify);
@@ -45,13 +73,11 @@ export class VoteStore {
     this.queued.clear();
     this.states.clear();
     this.requests = new AbortController();
-    this.viewer = undefined;
   }
 
-  refresh = () => {
-    this.dispose();
+  reload() {
     for (const id of this.listeners.keys()) this.schedule(id);
-  };
+  }
 
   retry() {
     for (const id of this.listeners.keys()) {
@@ -89,8 +115,7 @@ export class VoteStore {
         if (!ids.includes(id) || items.has(id) || (!body.viewerId && item.choice !== 0)) throw new Error();
         items.set(id, item);
       }
-      if (this.viewer !== undefined && this.viewer !== body.viewerId) return this.refresh();
-      this.viewer = body.viewerId;
+      if (!this.page.confirmViewer(body.viewerId)) return;
       for (const id of ids) {
         const item = items.get(id);
         this.update(id, item ? { ...item, viewerId: body.viewerId } : "missing");
@@ -113,8 +138,7 @@ export class VoteStore {
       });
       if (signal.aborted) return;
       if (response.status === 202) return this.update(id, next);
-      if (response.status === 401 || response.status === 409) return this.refresh();
-      if (response.status === 404) return this.update(id, "missing");
+      if (response.status === 401 || response.status === 409) return this.page.refresh();
       this.update(id, { ...current, error: "Голос не принят. Попробуйте ещё раз." });
     } catch {
       if (!signal.aborted) this.update(id, { ...current, error: "Не удалось подтвердить голос. Обновите страницу." });

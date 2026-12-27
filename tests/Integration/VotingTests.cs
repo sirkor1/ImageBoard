@@ -64,7 +64,7 @@ public sealed class VotingTests(IdentityPostgresFixture fixture) : IClassFixture
         await WaitForVotesAsync(24);
 
         var batches = fixture.Telemetry.Spans.Count(span => span.DisplayName == "voting.batch");
-        Assert.InRange(batches, 1, 23);
+        Assert.InRange(batches, 1, 24);
         fixture.Telemetry.AssertOperations("voting.batch", Enumerable.Repeat("success", batches).ToArray());
         fixture.Telemetry.AssertOperations("voting.enqueue", Enumerable.Repeat("success", 24).ToArray());
 
@@ -213,6 +213,9 @@ public sealed class VotingTests(IdentityPostgresFixture fixture) : IClassFixture
         Assert.DoesNotContain(fixture.Telemetry.Logs, log => log.Id.Name == "VoteChanged");
         await transaction.RollbackAsync();
         await WaitForVotesAsync(5);
+        // Пока первая запись ждала блокировку, остальные команды уже попали в очередь.
+        // В отличие от гонки HTTP-запросов здесь объединение не зависит от планировщика.
+        Assert.InRange(fixture.Telemetry.Spans.Count(span => span.DisplayName == "voting.batch"), 1, 2);
         Assert.Equal(new Item(id, 1, 1), Assert.Single((await ReadAsync(client, "post", id)).Items));
     }
 

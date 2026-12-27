@@ -13,13 +13,15 @@ export function isPreview(post: unknown): post is Preview {
     "community" in post && (post.community === null || isCommunitySummary(post.community));
 }
 
-type ListState = "loading" | "ready" | "missing" | "failed" | "appending" | "appendFailed" | "invalidCursor";
+type ListState = "loading" | "ready" | "missing" | "failed" | "appending" | "appendFailed" | "invalidCursor" | "sessionChanged";
 
-function rememberList(url: string, depth: number, target?: string) {
+function rememberList(url: string, depth: number, target?: string | number) {
   history.replaceState({ ...history.state, postList: { url, depth, target } }, "");
 }
 
-export function usePostPages<T extends Preview>(url: string, parse: (body: unknown) => PostPage<T> | null) {
+export function usePostPages<T extends { id: string }>(
+  url: string, parse: (body: unknown) => PostPage<T> | null, expectedUserId?: string,
+) {
   const [page, setPage] = useState<PostPage<T>>({ items: [], next: null });
   const [state, setState] = useState<ListState>("loading");
   const section = useRef<HTMLElement>(null);
@@ -29,7 +31,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
   const targets = useRef(new WeakMap<Element, string>());
   const focusTarget = useRef<string | null>(null);
 
-  const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string) => {
+  const read = useCallback(async (previous?: PostPage<T>, restoreTarget?: string | number) => {
     if (previous && pending.current) return;
     pending.current?.abort();
     const request = new AbortController();
@@ -50,7 +52,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
       // Для возврата сохраняем глубину, а курсоры при каждом чтении получаем заново.
       if (loaded !== depth.current) rememberList(url, loaded);
       depth.current = loaded;
-      focusTarget.current = restoreTarget ?? null;
+      focusTarget.current = typeof restoreTarget === "number" ? items[restoreTarget]?.id ?? "end" : restoreTarget ?? null;
       if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
       if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
       setPage({ items, next: result === "invalidCursor" ? null : query });
@@ -60,8 +62,12 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     try {
       // При возврате читаем заново и границы, и содержимое уже открытых страниц.
       while (query !== null && loaded < target) {
-        const response: Response = await fetch(url + query, { cache: "no-store", signal: request.signal });
+        const response: Response = await fetch(url + query, {
+          cache: "no-store", signal: request.signal,
+          headers: expectedUserId ? { "X-Expected-User-Id": expectedUserId } : undefined,
+        });
         if (request.signal.aborted) return;
+        if (expectedUserId && (response.status === 401 || response.status === 409)) return setState("sessionChanged");
         if (query && (response.status === 400 || response.status === 410)) return showLoaded("invalidCursor");
         if (response.status === 401 || response.status === 403 || response.status === 404) return setState("missing");
         const next: PostPage<T> | null = response.status === 200 ? parse(await response.json()) : null;
@@ -84,7 +90,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     } finally {
       if (pending.current === request) pending.current = null;
     }
-  }, [url, parse]);
+  }, [url, parse, expectedUserId]);
 
   const refresh = useCallback(() => {
     const active = document.activeElement;
@@ -115,6 +121,7 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
     }
   }, []);
 
+  const privateItems = expectedUserId ? page.items : undefined;
   const linkProps = useCallback((postId: string, kind: "post" | "author" | "community" = "post") => {
     // У одного автора может быть несколько карточек. Сохраняем ссылку в конкретной карточке.
     const target = kind === "post" ? postId : `${kind}:${postId}`;
@@ -124,10 +131,11 @@ export function usePostPages<T extends Preview>(url: string, parse: (body: unkno
         focus(target, link);
       },
       onNavigate() {
-        rememberList(url, depth.current, target);
+        // Для закрытой очереди оставляем в истории только позицию, без номера жалобы.
+        rememberList(url, depth.current, privateItems ? privateItems.findIndex(item => item.id === postId) : target);
       },
     };
-  }, [url, focus]);
+  }, [url, focus, privateItems]);
 
   function restart() {
     depth.current = 1;

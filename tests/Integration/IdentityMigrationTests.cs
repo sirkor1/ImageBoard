@@ -72,6 +72,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM comments.goose_db_version WHERE version_id = 20261227164519 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM voting.goose_db_version WHERE version_id = 20261227174822 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM moderation.goose_db_version WHERE version_id = 20261227201200 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -148,7 +150,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     {
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, PriorIdentity);
-        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts", "comments", "voting" })
+        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts", "comments", "voting", "moderation" })
         {
             var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: phase);
             Assert.True(code == 0, log);
@@ -512,7 +514,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
                      "UPDATE comments.comments SET author_id = gen_random_uuid()",
                      "UPDATE comments.comments SET depth = 0", "DELETE FROM comments.goose_db_version",
                      "UPDATE voting.votes SET user_id = gen_random_uuid()", "DELETE FROM voting.scores",
-                     "DELETE FROM voting.goose_db_version" })
+                     "DELETE FROM voting.goose_db_version", "DELETE FROM moderation.goose_db_version",
+                     "UPDATE moderation.reports SET status = 'pending'", "DELETE FROM moderation.reports" })
         {
             var denied = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);

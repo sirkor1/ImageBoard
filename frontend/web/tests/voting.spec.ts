@@ -101,6 +101,10 @@ for (const status of [401, 409]) {
   test("смена сессии без уведомления сбрасывает пост и обсуждение — " + status, async ({ page }) => {
     await content(page);
     let expired = false;
+    await page.route("**/api/identity/session", route => {
+      if (!expired) return route.fulfill({ json: author });
+      return status === 401 ? route.fulfill({ status }) : route.fulfill({ json: { userId: uuid(8), username: "other" } });
+    });
     await page.route(summary, route => {
       const ids: string[] = route.request().postDataJSON().ids;
       const viewerId = expired ? status === 401 ? null : uuid(8) : author.userId;
@@ -116,6 +120,9 @@ for (const status of [401, 409]) {
       return route.fulfill({ status });
     });
     await page.goto(path);
+    const draft = page.getByLabel("Ваш комментарий");
+    await draft.fill("Личный черновик");
+    await expect(page.getByRole("button", { name: "Удалить" })).toHaveCount(2);
     const comments = page.getByRole("group", { name: "Оценка комментария" });
     await comments.first().getByRole("button", { name: "Против" }).click();
     await expect(comments.first()).toHaveText("0");
@@ -123,6 +130,9 @@ for (const status of [401, 409]) {
     if (status === 401) await expect(page.getByText("Рейтинг 2").first()).toBeVisible();
     else await expect(page.getByRole("group", { name: "Оценка поста" })).toHaveText("2");
     delayed.resolve();
+    await expect(page.getByRole("button", { name: "Удалить" })).toHaveCount(0);
+    if (status === 401) await expect(draft).toHaveCount(0);
+    else await expect(draft).toHaveValue("");
     if (status === 401) await expect(page.getByText("Рейтинг 2")).toHaveCount(3);
     else {
       await expect(comments).toHaveText(["2", "2"]);
@@ -130,6 +140,86 @@ for (const status of [401, 409]) {
     }
   });
 }
+
+for (const action of ["POST", "DELETE"]) {
+  test("отказ в обсуждении сбрасывает личный выбор без уведомления — " + action, async ({ page }) => {
+    await content(page);
+    let expired = false;
+    await page.route("**/api/identity/session", route =>
+      expired ? route.fulfill({ status: 401 }) : route.fulfill({ json: author }));
+    await page.route(summary, route => {
+      const ids: string[] = route.request().postDataJSON().ids;
+      return route.fulfill({ json: { viewerId: expired ? null : author.userId,
+        items: ids.map(id => ({ id, score: 2, choice: expired ? 0 : 1 })) } });
+    });
+    const target = "**/api" + path + "/comments" + (action === "POST" ? "" : "/" + uuid(3));
+    await page.route(target, route => {
+      expect(route.request().method()).toBe(action);
+      expired = true;
+      return route.fulfill({ status: 401 });
+    });
+    await page.goto(path);
+    await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(3);
+    if (action === "POST") {
+      await page.getByLabel("Ваш комментарий").fill("Текст");
+      await page.getByRole("button", { name: "Отправить комментарий" }).click();
+    } else {
+      page.once("dialog", dialog => dialog.accept());
+      await page.getByRole("button", { name: "Удалить" }).first().click();
+    }
+    await expect(page.getByRole("link", { name: "Войдите", exact: true })).toBeVisible();
+    await expect(page.getByText("Рейтинг 2")).toHaveCount(3);
+    await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(0);
+  });
+}
+
+test("при возврате в профиль подтверждённый выход очищает выбор без уведомления", async ({ page }) => {
+  let guest = false;
+  await page.route("**/api/identity/session", route => guest ? route.fulfill({ status: 401 }) : route.fulfill({ json: author }));
+  await page.route("**/api/users/*/profile", route => route.fulfill({ json: { ...author, bio: null } }));
+  await page.route("**/api/posts/author/*", route => route.fulfill({ json: { items: [post], hasMore: false } }));
+  await page.route(summary, route => route.fulfill({ json: { viewerId: guest ? null : author.userId,
+    items: [{ id: post.id, score: 8, choice: guest ? 0 : 1 }] } }));
+  await page.goto("/users/" + author.userId);
+  await expect(page.getByLabel("О себе")).toBeVisible();
+  await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(1);
+  guest = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByLabel("О себе")).toHaveCount(0);
+  await expect(page.getByText("Рейтинг 8")).toBeVisible();
+  await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(0);
+});
+
+test("виртуализация читает рейтинг порциями и не запрашивает его при прокрутке", async ({ page }) => {
+  await content(page);
+  const items = Array.from({ length: 120 }, (_, i) => ({ ...comments[0], id: uuid(100 + i), text: "Ответ " + i }));
+  await page.route("**/api" + path + "/comments/page*", route => {
+    const start = Number(new URL(route.request().url()).searchParams.get("cursor"));
+    return route.fulfill({ json: { items: items.slice(start, start + 20),
+      nextCursor: start + 20 < items.length ? String(start + 20) : null } });
+  });
+  const batches: string[][] = [];
+  await page.route(summary, route => {
+    const ids: string[] = route.request().postDataJSON().ids;
+    if (route.request().url().includes("/comment/")) batches.push(ids);
+    return route.fulfill({ json: { viewerId: author.userId, items: ids.map(id => ({ id, score: 7, choice: 0 })) } });
+  });
+  await page.goto(path);
+  const ratings = page.getByRole("group", { name: "Оценка комментария" });
+  for (let n = 1; n <= 5; n++) {
+    await expect(ratings).toHaveCount(n * 20);
+    await page.getByRole("button", { name: "Показать ещё комментарии" }).click();
+  }
+  const viewport = page.getByRole("group", { name: "Ветки комментариев" });
+  await expect(viewport).toBeVisible();
+  await expect.poll(() => batches.length).toBeGreaterThanOrEqual(6);
+  await viewport.evaluate(el => el.scrollTo(0, el.scrollHeight));
+  await expect(page.locator("#comment-" + uuid(219)).getByRole("group")).toHaveText("7");
+  await viewport.evaluate(el => el.scrollTo(0, 0));
+  await expect(page.locator("#comment-" + uuid(100)).getByRole("group")).toHaveText("7");
+  expect(batches.map(ids => ids.length)).toEqual([20, 20, 20, 20, 20, 20]);
+  expect(batches.flat().sort()).toEqual(items.map(item => item.id).sort());
+});
 
 test("ошибка маршрута при записи не скрывает уже прочитанный рейтинг", async ({ page }) => {
   await content(page);

@@ -39,7 +39,9 @@ const AuthorRow = memo(function AuthorRow({ post, linkProps }: {
   );
 });
 
-export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirmed: boolean }) {
+export function AuthorPosts({ authorId, confirmed, viewerId }: {
+  authorId: string; confirmed: boolean; viewerId?: string | null;
+}) {
   const url = `/api/posts/author/${encodeURIComponent(authorId)}`;
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parseAuthorPage);
@@ -57,7 +59,7 @@ export function AuthorPosts({ authorId, confirmed }: { authorId: string; confirm
           <Button variant="secondary" onClick={restart}>Обновить посты</Button>
         </>
       )}
-      <VoteProvider>
+      <VoteProvider viewerId={viewerId}>
         {showPosts && (page.items.length === 0
           ? <Message kind="empty">Здесь пока нет постов.</Message>
           : (

@@ -3,32 +3,37 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../../components/ui/controls";
 import { Rating } from "../../components/ui/rating";
-import { accountChanges } from "../account-changes";
+import { onSessionChange } from "../account-changes";
 import { useRefreshOnRestore } from "../posts/use-post-read";
 import { VotePage, type Kind } from "./vote-store";
 
 const Votes = createContext<VotePage | null>(null);
 
-export function VoteProvider({ children }: { children: ReactNode }) {
+export function VoteProvider({ children, viewerId }: { children: ReactNode; viewerId?: string | null }) {
   const [store] = useState(() => new VotePage());
   useRefreshOnRestore(store.refresh);
 
   useEffect(() => {
-    function changed(event: MessageEvent) {
-      if (event.data === "session") store.refresh();
-    }
-    accountChanges?.addEventListener("message", changed);
+    const unsubscribe = onSessionChange(store.refresh);
     return () => {
-      accountChanges?.removeEventListener("message", changed);
+      unsubscribe();
       store.dispose();
     };
   }, [store]);
 
+  useEffect(() => {
+    if (viewerId !== undefined) store.syncSession(viewerId);
+  }, [store, viewerId]);
+
   return <Votes.Provider value={store}>{children}</Votes.Provider>;
 }
 
+export function useVoteStore(kind: Kind) {
+  return useContext(Votes)![kind];
+}
+
 export function Vote({ id, kind = "post" }: { id: string; kind?: Kind }) {
-  const store = useContext(Votes)![kind];
+  const store = useVoteStore(kind);
   const key = id.toLowerCase();
   const subscribe = useCallback((notify: () => void) => store.subscribe(key, notify), [store, key]);
   const state = useSyncExternalStore(subscribe, () => store.get(key), () => "loading" as const);

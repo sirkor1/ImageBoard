@@ -3,9 +3,10 @@
 import { Button, Field, Message } from "../../../components/ui/controls";
 import Link from "next/link";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
-import { accountChanges } from "../../account-changes";
+import { invalidateSession, onSessionChange } from "../../account-changes";
 import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
+import { useVoteStore } from "../../voting/votes";
 import { useRefreshOnRestore } from "../use-post-read";
 import { createdCommentId, isComment, type Comment } from "./comment-data";
 import { useCommentPages } from "./use-comment-pages";
@@ -28,13 +29,7 @@ function useCommentSession() {
   }, []);
 
   useRefreshOnRestore(refresh);
-  useEffect(() => {
-    function changed(event: MessageEvent) {
-      if (event.data === "session") refresh();
-    }
-    accountChanges?.addEventListener("message", changed);
-    return () => accountChanges?.removeEventListener("message", changed);
-  }, [refresh]);
+  useEffect(() => onSessionChange(refresh), [refresh]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -72,6 +67,15 @@ function commentIdFromHash() {
 export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
   const url = `/api/posts/${postId}/comments`;
   const { result, levels, byId, load, refresh, saved, markDeleted, target, focus, onHandled, failedTarget } = useCommentPages(url);
+  const ratings = useVoteStore("comment");
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const item of byId?.values() ?? []) {
+      if (item.status === "Active") ids.add(item.id.toLowerCase());
+    }
+    ratings.setLoadedComments(ids);
+  }, [byId, ratings]);
+
   const session = useCommentSession();
   const [accountChanged, setAccountChanged] = useState(false);
 
@@ -87,7 +91,6 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
   const [deleteError, setDeleteError] = useState("");
   const removal = useRef<AbortController | null>(null);
   const userId = session.state === "signedIn" ? session.userId : undefined;
-  const refreshSession = session.refresh;
 
   useEffect(() => () => removal.current?.abort(), []);
   const remove = useCallback(async (item: Comment) => {
@@ -119,7 +122,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
       } else if (response.status === 401 || response.status === 409) {
         setDeleteError(response.status === 409 ? "Аккаунт изменился. Комментарий не удалён."
           : "Сессия завершена. Войди снова, чтобы удалить комментарий.");
-        refreshSession();
+        invalidateSession();
       } else if (response.status === 403 || response.status === 404) {
         setDeleteError("Пост или комментарий недоступен.");
         refresh();
@@ -132,7 +135,7 @@ export function Comments({ postId, hidden, refreshPost }: CommentsProps) {
       removal.current = null;
       if (!request.signal.aborted) setDeleting(false);
     }
-  }, [url, userId, refresh, refreshSession, markDeleted, focus]);
+  }, [url, userId, refresh, markDeleted, focus]);
 
   useEffect(() => {
     function followHash() {
@@ -267,10 +270,10 @@ function CommentForm({ ref, url, byId, session, focus, onAccountChanged, refresh
         saved(valid ? body : undefined, target ?? null, id);
       } else if (response.status === 409) {
         onAccountChanged();
-        session.refresh();
+        invalidateSession();
       } else if (response.status === 401) {
         setError("Сессия завершена. Войдите снова, чтобы отправить комментарий.");
-        session.refresh();
+        invalidateSession();
       } else if (response.status === 403 || response.status === 404) {
         setError("Пост или исходный комментарий больше недоступен.");
         refresh();

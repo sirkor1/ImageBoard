@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageBoard.Modules.Comments.Contracts;
+using ImageBoard.Modules.Posts.Contracts;
 using ImageBoard.Modules.Voting;
 using ImageBoard.Modules.Voting.Features;
 using ImageBoard.Observability;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -84,6 +87,91 @@ public sealed class VotingTests(IdentityPostgresFixture fixture) : IClassFixture
         Assert.Equal(rows.GetInt64(2), rows.GetInt64(3));
         Assert.Equal(rows.GetInt64(3), Assert.Single((await ReadAsync(author, kind, id)).Items).Score);
         Assert.False(await rows.ReadAsync());
+    }
+
+    [Fact]
+    public async Task OverlappingWorkersKeepIndependentVotesWhenChangesAndCancellationsCross()
+    {
+        using var owner = fixture.CreateClient();
+        await SignInAsync(owner);
+        var post = await TargetAsync(owner, "post");
+        var users = Enumerable.Range(1, 4).Select(n => Guid.Parse($"10000000-0000-4000-8000-{n:D12}")).ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        await using var db = new NpgsqlConnection(fixture.ConnectionString);
+        await db.OpenAsync(token);
+        await using var sql = new NpgsqlCommand("""
+            INSERT INTO voting.scores VALUES ('post', @post, -4);
+            INSERT INTO voting.votes SELECT 'post', @post, u, -1 FROM unnest(@users) u;
+            """, db);
+        sql.Parameters.AddWithValue("post", post);
+        sql.Parameters.AddWithValue("users", users);
+        await sql.ExecuteNonQueryAsync(token);
+
+        // Первая реплика меняет A и C, отменяет B. Вторая меняет B и D, отменяет A.
+        // Удерживаем C и D, пока обе реплики не дошли до записи. Без общей блокировки
+        // каждая уже захватила свою строку A или B и затем попытается удалить чужую.
+        await using var gate = await db.BeginTransactionAsync(token);
+        sql.CommandText = "SELECT 1 FROM voting.votes WHERE target_id = @post AND user_id >= @third FOR UPDATE";
+        sql.Parameters.AddWithValue("third", users[2]);
+        await sql.ExecuteNonQueryAsync(token);
+        const string app = "overlapping-vote-workers";
+        var first = RunWorkerAsync(0);
+        var second = RunWorkerAsync(1);
+        try
+        {
+            await using var monitor = new NpgsqlConnection(fixture.ConnectionString);
+            await monitor.OpenAsync(token);
+            await using var waiting = new NpgsqlCommand("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE application_name = @app AND wait_event_type = 'Lock'
+                """, monitor);
+            waiting.Parameters.AddWithValue("app", app);
+            while ((long)(await waiting.ExecuteScalarAsync(token))! != 2)
+                await Task.Delay(10, token);
+        }
+        finally
+        {
+            await gate.RollbackAsync(CancellationToken.None);
+            await Task.WhenAll(first, second);
+        }
+
+        sql.CommandText = """
+            SELECT count(*) FILTER (WHERE user_id >= @third AND value = 1), sum(value), score
+            FROM voting.votes JOIN voting.scores USING (kind, target_id)
+            WHERE target_id = @post GROUP BY score
+            """;
+        await using var rows = await sql.ExecuteReaderAsync(token);
+        Assert.True(await rows.ReadAsync(token));
+        Assert.Equal(2L, rows.GetInt64(0));
+        Assert.Equal(3L, rows.GetInt64(1));
+        Assert.Equal(rows.GetInt64(1), rows.GetInt64(2));
+
+        async Task RunWorkerAsync(int index)
+        {
+            await using var scope = fixture.Services.CreateAsyncScope();
+            var source = scope.ServiceProvider;
+            var settings = new NpgsqlConnectionStringBuilder(
+                ModuleDatabases.Resolve(source, "voting").Database.GetConnectionString())
+            {
+                ApplicationName = app
+            };
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddMetrics();
+            services.AddSingleton<OperationObserver>();
+            services.AddSingleton(source.GetRequiredService<IPublicPosts>());
+            services.AddSingleton(source.GetRequiredService<IPublicComments>());
+            services.AddVotingModule((_, options) => options.UseNpgsql(settings.ConnectionString));
+            await using var provider = services.BuildServiceProvider();
+            var queue = provider.GetRequiredService<IVoteQueue>();
+            Assert.Null(queue.Enqueue("post", post, users[index], null, 1));
+            Assert.Null(queue.Enqueue("post", post, users[1 - index], null, 0));
+            Assert.Null(queue.Enqueue("post", post, users[index + 2], null, 1));
+            var worker = provider.GetRequiredService<IHostedService>();
+            await worker.StartAsync(token);
+            await worker.StopAsync(token);
+        }
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { accountChanges } from "./account-changes";
+import { onSessionChange } from "./account-changes";
 import { hasContent, isUuid } from "./api-values";
 
 export const sessionUrl = "/api/identity/session";
@@ -56,13 +56,7 @@ export function useSession() {
     return () => request.abort();
   }, [attempt, update]);
 
-  useEffect(() => {
-    function onChange(event: MessageEvent) {
-      if (event.data === "session") void refresh();
-    }
-    accountChanges?.addEventListener("message", onChange);
-    return () => accountChanges?.removeEventListener("message", onChange);
-  }, [refresh]);
+  useEffect(() => onSessionChange(refresh), [refresh]);
 
   return { ...state, refresh, update };
 }

@@ -1,3 +1,4 @@
+import { invalidateSession } from "../account-changes";
 import { isUuid } from "../api-values";
 
 export type Kind = "post" | "comment";
@@ -22,9 +23,16 @@ export class VotePage {
   readonly comment = new VoteStore("comment", this);
   private viewer: string | null | undefined;
 
+  // Профиль проверяет сессию при возврате во вкладку. Для того же пользователя
+  // оставляем локальный результат 202, включая время, пока список загружается.
+  syncSession(viewer: string | null) {
+    if (this.viewer !== undefined && this.viewer !== viewer) this.refresh();
+    this.viewer = viewer;
+  }
+
   confirmViewer(viewer: string | null) {
     if (this.viewer !== undefined && this.viewer !== viewer) {
-      this.refresh();
+      invalidateSession();
       return false;
     }
     this.viewer = viewer;
@@ -48,6 +56,7 @@ export class VotePage {
 class VoteStore {
   private states = new Map<string, State>();
   private listeners = new Map<string, () => void>();
+  private loadedComments = new Set<string>();
   private queued = new Set<string>();
   private requests = new AbortController();
 
@@ -55,7 +64,7 @@ class VoteStore {
 
   subscribe(id: string, notify: () => void) {
     this.listeners.set(id, notify);
-    if (!this.states.has(id)) this.schedule(id);
+    if (this.kind === "post" && !this.states.has(id)) this.schedule(id);
     return () => { this.listeners.delete(id); };
   }
 
@@ -75,12 +84,23 @@ class VoteStore {
     this.requests = new AbortController();
   }
 
+  // Виртуализация монтирует по одной строке. Запрашиваем всю загруженную
+  // страницу комментариев и сохраняем её состав для смены сессии.
+  setLoadedComments(ids: Set<string>) {
+    this.loadedComments = ids;
+    this.reload();
+  }
+
+  private ids() {
+    return this.kind === "comment" ? this.loadedComments : this.listeners.keys();
+  }
+
   reload() {
-    for (const id of this.listeners.keys()) this.schedule(id);
+    for (const id of this.ids()) if (!this.states.has(id)) this.schedule(id);
   }
 
   retry() {
-    for (const id of this.listeners.keys()) {
+    for (const id of this.ids()) {
       if (this.get(id) === "failed") this.schedule(id);
     }
   }
@@ -89,7 +109,7 @@ class VoteStore {
     this.update(id, "loading");
     this.queued.add(id);
     if (this.queued.size !== 1) return;
-    // Все строки, смонтированные в одном проходе React, запрашиваются вместе.
+    // Объединяем новые ID за один проход React.
     queueMicrotask(() => {
       const ids = [...this.queued];
       this.queued.clear();
@@ -138,7 +158,7 @@ class VoteStore {
       });
       if (signal.aborted) return;
       if (response.status === 202) return this.update(id, next);
-      if (response.status === 401 || response.status === 409) return this.page.refresh();
+      if (response.status === 401 || response.status === 409) return invalidateSession();
       this.update(id, { ...current, error: "Голос не принят. Попробуйте ещё раз." });
     } catch {
       if (!signal.aborted) this.update(id, { ...current, error: "Не удалось подтвердить голос. Обновите страницу." });

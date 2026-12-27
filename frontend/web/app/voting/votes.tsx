@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import { Button } from "../../components/ui/controls";
 import { Rating } from "../../components/ui/rating";
 import { onSessionChange } from "../account-changes";
+import { GuestAccess, useGuestPrompt } from "../guest-access";
 import { useRefreshOnRestore } from "../posts/use-post-read";
 import { VotePage, type Kind } from "./vote-store";
 
@@ -25,7 +26,7 @@ export function VoteProvider({ children, viewerId }: { children: ReactNode; view
     if (viewerId !== undefined) store.syncSession(viewerId);
   }, [store, viewerId]);
 
-  return <Votes.Provider value={store}>{children}</Votes.Provider>;
+  return <Votes.Provider value={store}><GuestAccess>{children}</GuestAccess></Votes.Provider>;
 }
 
 export function useVoteStore(kind: Kind) {
@@ -34,6 +35,7 @@ export function useVoteStore(kind: Kind) {
 
 export function Vote({ id, kind = "post" }: { id: string; kind?: Kind }) {
   const store = useVoteStore(kind);
+  const prompt = useGuestPrompt();
   const key = id.toLowerCase();
   const subscribe = useCallback((notify: () => void) => store.subscribe(key, notify), [store, key]);
   const state = useSyncExternalStore(subscribe, () => store.get(key), () => "loading" as const);
@@ -44,6 +46,7 @@ export function Vote({ id, kind = "post" }: { id: string; kind?: Kind }) {
   return (
     <Rating label={store.kind === "post" ? "Оценка поста" : "Оценка комментария"}
       score={state.score} choice={state.choice} pending={state.pending} error={state.error}
-      onVote={state.viewerId ? value => void store.vote(key, value) : undefined} />
+      onVote={state.viewerId ? value => void store.vote(key, value) : undefined}
+      onGuestVote={state.viewerId ? undefined : () => prompt("проголосовать")} />
   );
 }

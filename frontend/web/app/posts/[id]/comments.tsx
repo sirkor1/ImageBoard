@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Field, Message } from "../../../components/ui/controls";
-import Link from "next/link";
+import { AccountLinks, useGuestPrompt } from "../../guest-access";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { invalidateSession, onSessionChange } from "../../account-changes";
 import { hasContent, isUuid } from "../../api-values";
@@ -89,7 +89,12 @@ export function Comments({ postId, hidden, refreshPost, session }: CommentsProps
   }, [result, refreshPost]);
 
   const form = useRef<FormHandle>(null);
-  const choose = useCallback((id: string) => form.current?.choose(id), []);
+  const prompt = useGuestPrompt();
+  const guest = session.state === "guest";
+  const choose = useCallback((id: string) => {
+    if (guest) prompt("ответить");
+    else form.current?.choose(id);
+  }, [guest, prompt]);
   const [pending, setPending] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -175,7 +180,7 @@ export function Comments({ postId, hidden, refreshPost, session }: CommentsProps
       )}
       {levels && byId && (
         <fieldset className="comment-list" disabled={pending || deleting}>
-          <CommentList levels={levels} byId={byId} userId={userId} choose={choose} load={load} remove={remove}
+          <CommentList levels={levels} byId={byId} userId={userId} guest={guest} choose={choose} load={load} remove={remove}
             target={hidden ? undefined : target} onHandled={onHandled} />
         </fieldset>
       )}
@@ -298,7 +303,12 @@ function CommentForm({ ref, url, byId, session, focus, onAccountChanged, refresh
   return (
     <>
       {session.state === "loading" && <Message>Проверяем сессию…</Message>}
-      {session.state === "guest" && <p><Link href="/login">Войдите</Link>, чтобы оставить комментарий.</p>}
+      {session.state === "guest" && (
+        <>
+          <p>Чтобы оставить комментарий, нужен аккаунт.</p>
+          <AccountLinks />
+        </>
+      )}
       {session.state === "failed" && (
         <>
           <Message kind="error">Не удалось проверить сессию.</Message>

@@ -8,7 +8,8 @@ const id = "44bd7c17-028e-430f-ad03-3741750bafbf";
 const path = `/communities/${id}`;
 const fields = { name: "Книжный клуб", rules: "Обсуждайте книги.\nПредупреждайте о спойлерах." };
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, context }) => {
+  await context.route("**/api/posts/community/*", route => route.fulfill({ json: { items: [], hasMore: false } }));
   await page.route("**/api/identity/session", route => route.fulfill({ json: { userId: id, username: "reader" } }));
   await page.route(`${api}/${id}/membership`, (route) => route.fulfill({ status: 401 }));
 });

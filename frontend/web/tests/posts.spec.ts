@@ -16,6 +16,7 @@ const text = "<b>Что читаем?</b>\n" + "Я".repeat(500);
 const post = { id, community, author, text, publishedAt: "2026-12-26T07:35:00Z" };
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/posts/community/*", route => route.fulfill({ json: { items: [], hasMore: false } }));
   await page.route("**/api/posts/*/comments/page*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route("**/api/identity/session", route => route.fulfill({ json: { ...author, username: "reader" } }));
 });
@@ -82,7 +83,7 @@ test("гостю нужен вход, при сбое загрузки сооб�
   let status = 401;
   await page.route(choices, route => route.fulfill({ status, json: [] }));
   await page.goto("/posts/new");
-  await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toHaveAttribute("href", "/login");
+  await expect(page.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
   status = 500;
   await page.reload();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Не удалось загрузить сообщества");
@@ -202,7 +203,7 @@ test("возврат к форме после выхода в другой вк�
   await fillPost(page);
   signedIn = false;
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-  await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
   await expect(page.getByLabel("Текст поста")).toHaveCount(0);
 });
 
@@ -397,7 +398,7 @@ for (const status of [401, 409]) {
     await page.goto("/posts/new");
     await fillPost(page);
     await page.getByRole("button", { name: "Опубликовать" }).press("Enter");
-    await expect(page.getByRole("link", { name: "войдите в аккаунт" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
     await expect(page.getByLabel("Текст поста")).toHaveCount(0);
     expect(sent).toBe(1);
   });

@@ -408,7 +408,8 @@ test("пока загружается продолжение, повторное
     await route.fulfill({ json: { items: [a], nextCursor: null } });
   });
   await page.goto(path);
-  const button = page.getByRole("region", { name: "Публикации" }).getByRole("button");
+  const button = page.getByRole("region", { name: "Публикации" })
+    .getByRole("button", { name: /Показать ещё|Загружаем…/ });
   await button.press("Enter");
   await expect(button).toBeDisabled();
   await page.keyboard.press("Enter");

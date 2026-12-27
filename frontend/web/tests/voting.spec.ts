@@ -94,7 +94,8 @@ test("комментарий получает независимый голос,
   });
   await expect(page.getByText("Рейтинг 2", { exact: true })).toHaveCount(3);
   delayed.resolve();
-  await expect(page.getByRole("button", { name: "Против" })).toHaveCount(0);
+  await expect(groups.first().getByRole("button", { name: "Против" })).toHaveAttribute("aria-haspopup", "dialog");
+  await expect(page.locator(".rating [aria-pressed]")).toHaveCount(0);
 });
 
 for (const status of [401, 409]) {
@@ -167,7 +168,7 @@ for (const action of ["POST", "DELETE"]) {
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", { name: "Удалить" }).first().click();
     }
-    await expect(page.getByRole("link", { name: "Войдите", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
     await expect(page.getByText("Рейтинг 2")).toHaveCount(3);
     await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(0);
   });
@@ -342,7 +343,8 @@ for (const [label, url, list] of [
     await page.goto(url);
     await page.getByRole("button", { name: "Загрузить рейтинг" }).first().press("Enter");
     await expect(page.getByText("Рейтинг 12")).toHaveCount(2);
-    await expect(page.getByRole("button", { name: "За", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "За", exact: true })).toHaveCount(2);
+    await expect(page.locator(".rating [aria-pressed]")).toHaveCount(0);
     expect(reads).toBe(2);
   });
 }

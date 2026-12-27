@@ -93,7 +93,12 @@ export function MembershipPanel({ id, confirmed }: { id: string; confirmed: bool
   return (
     <section className="membership" aria-label="Участие в сообществе" aria-live="polite">
       {state === "loading" && <p className="hint">Проверяем участие…</p>}
-      {state === "guest" && <p><Link href="/login">Войдите</Link>, чтобы вступить в сообщество.</p>}
+      {state === "guest" && (
+        <>
+          <p><Link href="/login">Войдите</Link>, чтобы вступить в сообщество.</p>
+          <ActionLink href={`/posts/new?communityId=${id}`}>Написать пост</ActionLink>
+        </>
+      )}
       {state === "missing" && <Message kind="error">Сообщество больше недоступно.</Message>}
       {(state === "failed" || state === "unconfirmed") && (
         <>

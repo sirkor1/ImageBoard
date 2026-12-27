@@ -127,7 +127,7 @@ for (const status of [401, 409]) {
     if (status === 409) {
       await expect((await openForm(page)).reason).toHaveValue("");
     } else {
-      await expect(page.getByRole("link", { name: "Войдите" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
       await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     }
     expect(writes).toBe(1);
@@ -203,7 +203,7 @@ for (const submitted of [false, true]) {
     }
     await account.goto("/login");
     await account.getByRole("button", { name: "Выйти" }).click();
-    await expect(page.getByRole("link", { name: "Войдите" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     await expect(page.getByText(report.id, { exact: false })).toHaveCount(0);

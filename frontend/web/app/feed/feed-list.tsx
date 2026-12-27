@@ -3,11 +3,11 @@
 import { Vote, useVoteStore } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
-import { memo } from "react";
+import { memo, useCallback } from "react";
 import Link from "next/link";
 import { hasContent, isUuid } from "../api-values";
 import { AuthorLink, authorLabel } from "../author-link";
-import { isPreview, usePostPages, type PostPage, type Preview } from "../posts/use-post-pages";
+import { isPreview, parsePostPage, usePostPages, type PostPage, type Preview } from "../posts/use-post-pages";
 
 type FeedItem = Preview & { author: { userId: string; displayName: string } };
 
@@ -27,8 +27,9 @@ function parseFeed(value: unknown): PostPage<FeedItem> | null {
   return { items: value.items, next: `?cursor=${cursor}` };
 }
 
-const FeedRow = memo(function FeedRow({ post, linkProps }: {
+const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
   post: FeedItem;
+  inCommunity: boolean;
   linkProps: ReturnType<typeof usePostPages<FeedItem>>["linkProps"];
 }) {
   return (
@@ -38,7 +39,7 @@ const FeedRow = memo(function FeedRow({ post, linkProps }: {
           <Initial name={authorLabel(post.author.displayName)} />
           <div>
             <AuthorLink {...post.author} {...linkProps(post.id, "author")} />
-            {post.community && <> · <Link href={`/communities/${post.community.id}`}
+            {!inCommunity && post.community && <> · <Link href={`/communities/${post.community.id}`}
               {...linkProps(post.id, "community")}>{post.community.name}</Link></>}
             <PostTime value={post.publishedAt} />
           </div>
@@ -51,10 +52,18 @@ const FeedRow = memo(function FeedRow({ post, linkProps }: {
   );
 });
 
-export function FeedList({ url }: { url: string }) {
+export function FeedList({ url, communityId, confirmed = true }: {
+  url: string; communityId?: string; confirmed?: boolean;
+}) {
   const votes = useVoteStore("post");
+  const parse = useCallback((value: unknown) => {
+    if (!communityId) return parseFeed(value);
+    return parsePostPage(value, (item): item is FeedItem =>
+      isFeedItem(item) && item.community?.id.toLowerCase() === communityId.toLowerCase());
+  }, [communityId]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
-    usePostPages(url, parseFeed);
+    usePostPages(url, parse);
+  if (!confirmed) return null;
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
 
   function restartFeed() {
@@ -63,8 +72,9 @@ export function FeedList({ url }: { url: string }) {
   }
 
   return (
-    <section ref={section} tabIndex={-1} aria-label="Публикации"
+    <section ref={section} tabIndex={-1} aria-label={communityId ? "Посты сообщества" : "Публикации"}
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
+      {communityId && <h2>Посты сообщества</h2>}
       {state === "loading" && <Message>Загружаем ленту…</Message>}
       {(state === "failed" || state === "missing") && (
         <>
@@ -76,7 +86,7 @@ export function FeedList({ url }: { url: string }) {
         ? <Message kind="empty">Здесь пока нет постов.</Message>
         : (
           <ol className="entries">
-            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} />)}
+            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} inCommunity={!!communityId} />)}
           </ol>
         ))}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}

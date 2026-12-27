@@ -12,6 +12,7 @@ const virtualThreshold = 100;
 
 type Actions = {
   userId?: string;
+  guest: boolean;
   choose: (id: string) => void;
   remove: (item: Comment) => void;
   load: (parent: Comment | null, level?: Level, trigger?: HTMLButtonElement) => void;
@@ -32,7 +33,7 @@ type RowProps = Actions & {
 };
 
 const CommentRow = memo(function CommentRow({
-  item, parent, userId, choose, remove, level, expanded, toggle, load,
+  item, parent, userId, guest, choose, remove, level, expanded, toggle, load,
 }: RowProps) {
   return (
     <>
@@ -46,7 +47,9 @@ const CommentRow = memo(function CommentRow({
       <p className={item.status === "Active" ? "reading-text" : "hint"} dir="auto">{item.text}</p>
       <div className="comment-actions">
         {item.status === "Active" && <Vote kind="comment" id={item.id} />}
-        {userId && item.canReply && <Button variant="text" onClick={() => choose(item.id)}>Ответить</Button>}
+        {(userId || guest) && item.canReply && (
+          <Button variant="text" aria-haspopup={guest ? "dialog" : undefined} onClick={() => choose(item.id)}>Ответить</Button>
+        )}
         {(item.hasReplies || level) && (
           <Button variant="text" aria-expanded={expanded} onClick={event => {
             if (!expanded && !level) load(item, undefined, event.currentTarget);
@@ -90,7 +93,7 @@ function visibleRows(levels: Levels, expanded: Set<string>) {
 }
 
 export const CommentList = memo(function CommentList({
-  levels, byId, userId, choose, remove, load, target, onHandled,
+  levels, byId, userId, guest, choose, remove, load, target, onHandled,
 }: ListProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(() => new Set<string>());
@@ -176,7 +179,7 @@ export const CommentList = memo(function CommentList({
       );
     }
     return <CommentRow item={row} parent={row.parentId ? byId.get(row.parentId) : undefined}
-      userId={userId} choose={choose} remove={remove} load={load} level={levels.get(row.id)}
+      userId={userId} guest={guest} choose={choose} remove={remove} load={load} level={levels.get(row.id)}
       expanded={expanded.has(row.id)} toggle={toggle} />;
   }
 

@@ -12,6 +12,10 @@ test("каталог без API, клавиатура и повтор без п�
   await expect(rating).toHaveText("13");
   await up.press("Space");
   await expect(rating).toHaveText("12");
+  const guest = page.getByRole("group", { name: "Оценка гостя" });
+  await guest.getByRole("button", { name: "Против" }).press("Enter");
+  await expect(page.getByText("Для голосования нужен аккаунт.")).toBeVisible();
+  await expect(guest).toHaveText("Рейтинг 12");
   await expect(page.getByRole("group", { name: "Оценка комментария" }).getByRole("button").first()).toBeDisabled();
   const field = page.getByLabel("Твой ответ");
   await expect(field).toHaveAccessibleDescription(/Введи текст/);

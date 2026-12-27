@@ -11,6 +11,7 @@ const rules = "https://github.com/sirkor1/ImageBoard/blob/feat/DVP-85-reading-de
 export default function Catalog() {
   const [state, setState] = useState<"empty" | "ready" | "pending" | "failed" | "saved">("empty");
   const [choice, setChoice] = useState<-1 | 0 | 1>(0);
+  const [guestPrompt, setGuestPrompt] = useState(false);
   const pending = state === "pending";
   return (
     <main>
@@ -49,9 +50,10 @@ export default function Catalog() {
           <PreviewLink href="#discussion" preview="Куда исчезает трамвай за старой мельницей? Сегодня я наконец прошла весь путь вдоль рельсов до самой реки." />
           <Rating label="Оценка поста" score={12 + choice} choice={choice} onVote={setChoice} />
         </article>
-        <p>Rating показывает гостю сумму. После входа повторное нажатие отменяет выбор. При отправке фокус остаётся на кнопке.</p>
+        <p>Для гостя стрелки предлагают войти. После входа повторное нажатие отменяет выбор. При отправке фокус остаётся на кнопке.</p>
         <div className="row">
-          <Rating label="Оценка поста" score={12} choice={0} />
+          <Rating label="Оценка гостя" score={12} choice={0} onGuestVote={() => setGuestPrompt(true)} />
+          {guestPrompt && <Message>Для голосования нужен аккаунт.</Message>}
           <Rating label="Оценка комментария" score={-1} choice={-1} pending onVote={setChoice} />
         </div>
       </section>

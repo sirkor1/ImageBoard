@@ -1,5 +1,15 @@
 import { expect, test } from "@playwright/test";
 
+test("главная отдаёт HTML Горячего без перехода на регистрацию", async ({ page }) => {
+  await page.route("**/api/feed/hot", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  const response = await page.goto("/");
+  expect(response?.status()).toBe(200);
+  expect(response?.request().redirectedFrom()).toBeNull();
+  expect(await response!.text()).toContain("<h1>Горячее</h1>");
+  await expect(page).toHaveTitle("Горячее · ImageBoard");
+  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+});
+
 test("неверный UUID возвращает 404 и noindex в исходном HTML", async ({ page }) => {
   const calls: string[] = [];
   await page.route("**/api/**", route => {

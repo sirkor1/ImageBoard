@@ -66,7 +66,7 @@
 .post-text + .comment-actions, .author-posts .hint + :is(.rating, .rating-row) { margin-top: calc(3 * var(--step)); }
 .post > .error { margin-bottom: calc(4 * var(--step)); }
 
-.report-dialog {
+.report-dialog, .account-dialog {
   width: min(var(--form-width), 100% - 2 * var(--gutter));
   padding: var(--gutter);
   color: var(--ink);
@@ -74,7 +74,9 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.report-dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+.report-dialog::backdrop, .account-dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+.account-dialog > button { margin-top: calc(3 * var(--step)); }
+.account-links { display: flex; flex-wrap: wrap; gap: calc(3 * var(--step)); }
 .report-dialog .field-footer { align-items: center; }
 .report-dialog p + button { margin-top: calc(4 * var(--step)); }
 .report-meta {
@@ -154,7 +156,7 @@
 .byline a { font-weight: 600; }
 .byline time { display: block; margin-top: var(--step); }
 .entries .feed-preview { margin-top: calc(4 * var(--step)); }
-.feed section > p, .author-posts > p { padding-block: calc(4 * var(--step)); }
+.feed section > p, .community section:not(.membership) > p, .author-posts > p { padding-block: calc(4 * var(--step)); }
 .entries ~ button { width: 100%; }
 @media (max-width: 42rem) {
   .entries li { padding-block: calc(5 * var(--step)) calc(3 * var(--step)); }

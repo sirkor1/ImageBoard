@@ -8,6 +8,7 @@ import { createdId, hasContent, isUuid } from "../../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
 import { useCreatedRedirect } from "../../use-created-redirect";
 import { readSession } from "../../use-session";
+import { AccountLinks } from "../../guest-access";
 import { useRefreshOnReturn } from "../use-post-read";
 
 type Choices = CommunitySummary[] | "loading" | "pending" | "guest" | "failed" | "sessionFailed";
@@ -133,7 +134,12 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
   }
 
   if (choices === "loading") return <Message>Загружаем сообщества…</Message>;
-  if (choices === "guest") return <p>Чтобы опубликовать пост, <Link href="/login">войдите в аккаунт</Link>.</p>;
+  if (choices === "guest") return (
+    <>
+      <p>Чтобы опубликовать пост, нужен аккаунт.</p>
+      <AccountLinks />
+    </>
+  );
   if (choices === "sessionFailed") return (
     <>
       <Message kind="error">Не удалось проверить сессию.</Message>

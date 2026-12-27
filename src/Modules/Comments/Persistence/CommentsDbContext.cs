@@ -22,6 +22,8 @@ internal sealed class CommentsDbContext(DbContextOptions<CommentsDbContext> opti
             .HasForeignKey(row => new { row.PostId, row.ParentId })
             .HasPrincipalKey(row => new { row.PostId, row.Id })
             .OnDelete(DeleteBehavior.NoAction).HasConstraintName("fk_comments_parent");
+        comment.HasIndex(row => new { row.PostId, row.ParentId, row.CreatedAt, row.Id })
+            .HasDatabaseName("ix_comments_post_parent_created");
         comment.HasIndex(row => new { row.PostId, row.CreatedAt, row.Id }).HasDatabaseName("ix_comments_post_created");
     }
 }

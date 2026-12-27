@@ -239,6 +239,43 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ParentIndexUpgradePreservesReplies()
+    {
+        await using var connection = await OpenAsync();
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-comments-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Comments", "Persistence", "Migrations");
+            const string initial = "20261226191300_create_comments.sql";
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, initial),
+                Path.Combine(previous.FullName, path, initial));
+            var (exit, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "comments", sqlRoot: previous.FullName);
+            Assert.True(exit == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+
+        await ExecuteAsync(connection, """
+            INSERT INTO comments.comments (id, post_id, author_id, text, created_at)
+            VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Корень', now());
+            INSERT INTO comments.comments (id, post_id, parent_id, author_id, text, created_at)
+            SELECT gen_random_uuid(), post_id, id, gen_random_uuid(), 'Ответ', now() FROM comments.comments;
+            """);
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.True(await ScalarAsync<bool>(connection,
+            "SELECT to_regclass('comments.ix_comments_post_parent_created') IS NOT NULL"));
+        Assert.Equal("Ответ", await ScalarAsync<string>(connection, """
+            SELECT c.text FROM comments.comments p JOIN comments.comments c
+              ON c.post_id = p.post_id AND c.parent_id = p.id WHERE p.text = 'Корень'
+            """));
+    }
+
+    [Fact]
     public async Task CommentsMigrationPreservesPostsAndRejectsCrossPostForeignKeys()
     {
         await using var connection = await OpenAsync();

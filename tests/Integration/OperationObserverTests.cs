@@ -203,6 +203,10 @@ public sealed class OperationObserverTests
             .ToDictionary(pair => pair.Key, pair => Assert.IsType<string>(pair.Name));
         var expected = new Dictionary<string, string>
         {
+            ["IdentityOperation.Exists"] = "identity.exists",
+            ["ProfileOperation.Exists"] = "users.profile.exists",
+            ["CommunityOperation.Exists"] = "communities.exists",
+            ["PostOperation.CanRead"] = "posts.can_read",
             ["IdentityOperation.Register"] = "identity.register",
             ["IdentityOperation.SignIn"] = "identity.signin",
             ["IdentityOperation.SignOut"] = "identity.signout",

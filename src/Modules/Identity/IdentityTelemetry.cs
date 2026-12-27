@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Identity;
 
-internal enum IdentityOperation { Register, SignIn, SignOut, Usernames }
+internal enum IdentityOperation { Exists, Register, SignIn, SignOut, Usernames }
 internal enum IdentityRejection { UsernameTaken, InvalidCredentials, RateLimited }
 internal enum IdentityLogEvent
 {
@@ -29,6 +29,7 @@ internal static partial class IdentityTelemetry
 {
     internal static string TelemetryName(this IdentityOperation value) => value switch
     {
+        IdentityOperation.Exists => "identity.exists",
         IdentityOperation.Register => "identity.register",
         IdentityOperation.SignIn => "identity.signin",
         IdentityOperation.SignOut => "identity.signout",

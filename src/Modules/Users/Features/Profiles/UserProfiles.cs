@@ -23,6 +23,14 @@ public sealed class UserProfiles : IPublicProfiles
         this.logger = logger;
     }
 
+    public async Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(ProfileOperation.Exists.TelemetryName());
+        var exists = await accounts.ExistsAsync(id, cancellationToken);
+        operation.Success();
+        return exists;
+    }
+
     public async Task<PublicProfile?> GetAsync(Guid userId, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(ProfileOperation.Get.TelemetryName());

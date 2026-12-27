@@ -20,6 +20,14 @@ public sealed class CommunityService : IPublicCommunities
         this.logger = logger;
     }
 
+    public async Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(CommunityOperation.Exists.TelemetryName());
+        var exists = await database.Communities.AnyAsync(row => row.Id == id, cancellationToken);
+        operation.Success();
+        return exists;
+    }
+
     internal async Task<CreateCommunityResult> CreateAsync(Guid creatorId, Guid? expectedUserId, string name, string rules, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommunityOperation.Create.TelemetryName());

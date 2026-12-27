@@ -53,8 +53,22 @@ internal sealed class PostService(
         return new(post.Id, null);
     }
 
-    public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken) =>
-        await GetAsync(id, cancellationToken) is not null;
+    public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.CanRead.TelemetryName());
+        var post = await VisiblePosts.Where(row => row.Id == id)
+            .Select(row => new { row.AuthorId, row.CommunityId }).SingleOrDefaultAsync(cancellationToken);
+        if (post is null ||
+            (post.CommunityId is { } communityId && !await communities.ExistsAsync(communityId, cancellationToken)) ||
+            !await profiles.ExistsAsync(post.AuthorId, cancellationToken))
+        {
+            operation.Rejected(PostRejection.NotFound.TelemetryName());
+            return false;
+        }
+
+        operation.Success();
+        return true;
+    }
 
     public async Task<PostDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {

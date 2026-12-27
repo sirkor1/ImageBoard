@@ -55,6 +55,10 @@
 | `moderation.submit` | `invalid_input`, `not_found`, `account_changed` | 9001 ReportCreated, 9002 ReportRepeated, 9003 ReportRejected |
 | `moderation.access` | `account_changed` | 9003 ReportRejected |
 | `moderation.queue` | `forbidden`, `invalid_cursor`, `account_changed` | 9003 ReportRejected |
+| `communities.moderation_scope`, `posts.moderation_scope` | — | — |
+| `posts.hide` | — | 5003 PostHidden только при изменении видимости |
+| `moderation.decide` | `invalid_input`, `account_changed`, `forbidden`, `not_found`, `decision_conflict` | 9003 ReportRejected, 9004 DecisionRecorded, 9005 DecisionApplied |
+| `moderation.decision` | `account_changed`, `forbidden`, `not_found` | 9003 ReportRejected |
 
 В чтении и обновлении профиля один вызов `GetUsernameAsync` даёт дочернюю операцию `identity.username`. При отсутствии учётной записи Identity и Users фиксируют каждый свой отказ `not_found`. Необработанный сбой оставляет обе операции в `incomplete` и одну запись ошибки на границе запроса. Для диагностики задержки открой в той же трассе дочерний интервал Identity и его `postgresql.command`. Длительность Users уже включает это время, суммировать интервалы нельзя. Пакетный `GetUsernamesAsync` создаёт одну операцию `identity.usernames` независимо от размера списка, без отдельных измерений на каждый UUID.
 

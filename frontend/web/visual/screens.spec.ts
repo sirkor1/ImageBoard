@@ -34,7 +34,7 @@ const states = {
   create: "/communities/new", community: `/communities/${community.id}`,
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
   post: `/posts/${post.id}`, long: `/posts/${post.id}`, reply: `/posts/${post.id}`,
-  report: `/posts/${post.id}`, moderation: "/moderation",
+  report: `/posts/${post.id}`, moderation: "/moderation", hide: "/moderation",
 };
 
 for (const [name, path] of Object.entries(states)) {
@@ -44,7 +44,7 @@ for (const [name, path] of Object.entries(states)) {
       ["/api/moderation/access", { canModerate: false }],
       ["/api/moderation/reports", { nextCursor: null, items: [
         { id: uuid(8), targetType: "post", targetId: post.id, postId: post.id, reason: "spam",
-          createdAt: "2026-06-14T07:21:00Z", status: "pending" },
+          createdAt: "2026-06-14T07:21:00Z", status: "pending", pendingAction: "hide" },
         { id: uuid(9), targetType: "comment", targetId: comment.id, postId: post.id, reason: "danger",
           createdAt: "2026-06-14T07:30:00Z", status: "pending" },
       ] }],
@@ -86,7 +86,12 @@ for (const [name, path] of Object.entries(states)) {
         break;
       case "moderation":
         await expect(main.getByText("Конец очереди")).toBeVisible();
+        await expect(main.getByRole("button", { name: "Завершить скрытие" })).toBeVisible();
         await main.getByRole("link", { name: "Открыть комментарий" }).focus();
+        break;
+      case "hide":
+        await main.getByRole("button", { name: "Скрыть комментарий" }).press("Enter");
+        await expect(main.getByRole("dialog").getByRole("button", { name: "Отмена" })).toBeFocused();
         break;
       case "feed":
       case "hot":
@@ -138,6 +143,6 @@ for (const [name, path] of Object.entries(states)) {
     }
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: name !== "report" });
+    await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: name !== "report" && name !== "hide" });
   });
 }

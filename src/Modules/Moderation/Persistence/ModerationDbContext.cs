@@ -5,6 +5,7 @@ namespace ImageBoard.Modules.Moderation.Persistence;
 
 internal sealed class ModerationDbContext(DbContextOptions<ModerationDbContext> options) : DbContext(options)
 {
+    internal DbSet<Decision> Decisions => Set<Decision>();
     internal DbSet<Report> Reports => Set<Report>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -24,5 +25,15 @@ internal sealed class ModerationDbContext(DbContextOptions<ModerationDbContext> 
             .IsUnique().HasFilter("status = 'pending'::text").HasDatabaseName("ux_reports_pending_target");
         report.HasIndex(row => new { row.CreatedAt, row.Id })
             .HasFilter("status = 'pending'::text").HasDatabaseName("ix_reports_queue");
+
+        var decision = modelBuilder.Entity<Decision>();
+        decision.ToTable("decisions", "moderation");
+        decision.HasKey(row => row.ReportId).HasName("pk_decisions");
+        decision.Property(row => row.ReportId).HasColumnName("report_id").ValueGeneratedNever();
+        decision.Property(row => row.ModeratorId).HasColumnName("moderator_id");
+        decision.Property(row => row.Action).HasColumnName("action");
+        decision.Property(row => row.DecidedAt).HasColumnName("decided_at");
+        decision.HasOne<Report>().WithOne(row => row.Decision).HasForeignKey<Decision>(row => row.ReportId)
+            .OnDelete(DeleteBehavior.NoAction).HasConstraintName("fk_decisions_reports");
     }
 }

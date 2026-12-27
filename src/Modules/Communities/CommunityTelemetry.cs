@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Communities;
 
-internal enum CommunityOperation { Exists, Create, Get, GetSummary, GetSummaries, GetMembership, Join, Leave, CanPublish, ListPublishable }
+internal enum CommunityOperation { Exists, Create, Get, GetSummary, GetSummaries, GetMembership, Join, Leave, CanPublish, ListPublishable, ModerationScope }
 internal enum CommunityEvent { MembershipPrepared }
 internal enum CommunityRejection { AccountChanged, NameTaken, NotFound, NotMember, OwnerCannotLeave }
 internal enum CommunityLogEvent { Created = 1001, NameTaken = 1002, Joined = 1003, Left = 1004, LeaveRejected = 1005, AccountChanged = 1006 }
@@ -20,6 +20,7 @@ internal static partial class CommunityTelemetry
         CommunityOperation.GetMembership => "communities.membership.get",
         CommunityOperation.Join => "communities.join",
         CommunityOperation.Leave => "communities.leave",
+        CommunityOperation.ModerationScope => "communities.moderation_scope",
         CommunityOperation.CanPublish => "communities.can_publish",
         _ => "communities.unknown"
     };

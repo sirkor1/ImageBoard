@@ -74,6 +74,8 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM voting.goose_db_version WHERE version_id = 20261227174822 AND is_applied"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM moderation.goose_db_version WHERE version_id = 20261227201200 AND is_applied"));
+        Assert.Equal(1L, await ScalarAsync<long>(connection,
+            "SELECT count(*) FROM moderation.goose_db_version WHERE version_id = 20261227204900 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -205,6 +207,46 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         await GooseTestDatabase.MigrateAsync(ConnectionString);
         Assert.Equal(original, await ScalarAsync<string>(connection, query));
         Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM communities.removable_memberships"));
+    }
+
+    [Fact]
+    public async Task DecisionUpgradePreservesPendingReportsAndAllowsANewOneAfterClosing()
+    {
+        await using var connection = await OpenAsync();
+        var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "bootstrap");
+        Assert.True(code == 0, log);
+        var previous = Directory.CreateTempSubdirectory("imageboard-moderation-");
+        try
+        {
+            var path = Path.Combine("src", "Modules", "Moderation", "Persistence", "Migrations");
+            const string initial = "20261227201200_create_reports.sql";
+            Directory.CreateDirectory(Path.Combine(previous.FullName, path));
+            File.Copy(Path.Combine(GooseTestDatabase.FindRepositoryRoot(), path, initial), Path.Combine(previous.FullName, path, initial));
+            var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "moderation", sqlRoot: previous.FullName);
+            Assert.True(exitCode == 0, output);
+        }
+        finally
+        {
+            previous.Delete(recursive: true);
+        }
+
+        await ExecuteAsync(connection, """
+            INSERT INTO moderation.reports
+            SELECT gen_random_uuid(), gen_random_uuid(), 'post', target, target, 'spam', 'pending', now()
+            FROM (SELECT gen_random_uuid() target) t;
+            """);
+        var id = await ScalarAsync<Guid>(connection, "SELECT id FROM moderation.reports");
+        await GooseTestDatabase.MigrateAsync(ConnectionString);
+        Assert.Equal(id, await ScalarAsync<Guid>(connection, "SELECT id FROM moderation.reports WHERE status = 'pending'"));
+        await ExecuteAsync(connection, """
+            INSERT INTO moderation.decisions (report_id, moderator_id, action, decided_at)
+            SELECT id, gen_random_uuid(), 'dismiss', now() FROM moderation.reports;
+            UPDATE moderation.reports SET status = 'closed';
+            INSERT INTO moderation.reports
+            SELECT gen_random_uuid(), reporter_id, target_type, target_id, post_id, 'other', 'pending', now() FROM moderation.reports;
+            """);
+        Assert.Equal(2L, await ScalarAsync<long>(connection, "SELECT count(*) FROM moderation.reports"));
+        Assert.Equal(id, await ScalarAsync<Guid>(connection, "SELECT report_id FROM moderation.decisions"));
     }
 
     [Fact]
@@ -509,13 +551,15 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             """);
         Assert.Equal("Комментарий удалён пользователем", await ScalarAsync<string>(connection,
             "SELECT text FROM comments.comments WHERE status = 1"));
-        foreach (var statement in new[] { "DELETE FROM posts.posts", "UPDATE posts.posts SET is_hidden = true",
+        await ExecuteAsync(connection, "UPDATE posts.posts SET is_hidden = true; UPDATE moderation.reports SET status = 'closed'");
+        foreach (var statement in new[] { "DELETE FROM posts.posts", "UPDATE posts.posts SET text = 'Чужой'",
                      "DELETE FROM posts.goose_db_version", "DELETE FROM comments.comments",
                      "UPDATE comments.comments SET author_id = gen_random_uuid()",
                      "UPDATE comments.comments SET depth = 0", "DELETE FROM comments.goose_db_version",
                      "UPDATE voting.votes SET user_id = gen_random_uuid()", "DELETE FROM voting.scores",
                      "DELETE FROM voting.goose_db_version", "DELETE FROM moderation.goose_db_version",
-                     "UPDATE moderation.reports SET status = 'pending'", "DELETE FROM moderation.reports" })
+                     "UPDATE moderation.reports SET reason = 'other'", "DELETE FROM moderation.reports",
+                     "UPDATE moderation.decisions SET action = 'hide'", "DELETE FROM moderation.decisions" })
         {
             var denied = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);

@@ -75,6 +75,9 @@ public sealed class ModuleBoundaryTests
         Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", reportDependencies);
         Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", reportDependencies);
         Assert.Contains("ImageBoard.Modules.Comments.Contracts.IPublicComments", reportDependencies);
+        Assert.Contains("ImageBoard.Modules.Comments.Contracts.ICommentModeration", reportDependencies);
+        Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPostModeration", reportDependencies);
+        Assert.Contains("ImageBoard.Modules.Communities.Contracts.ICommunityModeration", reportDependencies);
     }
 
     private static string[] MissingIdentityContracts(ModuleAssembly[] assemblies)

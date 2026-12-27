@@ -12,6 +12,7 @@ public static class PostsModule
         Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
     {
         services.AddDbContext<PostsDbContext>(configureDatabase);
+        services.AddScoped<IPostModeration, PostModeration>();
         services.AddScoped<IPostService, PostService>();
         services.AddScoped<IPublicPosts, PostService>();
     }

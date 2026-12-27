@@ -2,14 +2,16 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts;
 
-internal enum PostOperation { CanRead, Create, Get, ListAuthor, Latest, FilterReadable, Candidates, Previews }
+internal enum PostOperation { CanRead, Create, Get, ListAuthor, Latest, FilterReadable, Candidates, Previews, ModerationScope, Hide }
 public enum PostRejection { AccountChanged, PublishingDenied, NotFound }
-internal enum PostLogEvent { Published = 5001, PublishingDenied = 5002 }
+internal enum PostLogEvent { Published = 5001, PublishingDenied = 5002, Hidden = 5003 }
 
 internal static partial class PostTelemetry
 {
     internal static string TelemetryName(this PostOperation value) => value switch
     {
+        PostOperation.ModerationScope => "posts.moderation_scope",
+        PostOperation.Hide => "posts.hide",
         PostOperation.CanRead => "posts.can_read",
         PostOperation.FilterReadable => "posts.filter_readable",
         PostOperation.Create => "posts.create",
@@ -28,6 +30,10 @@ internal static partial class PostTelemetry
         PostRejection.NotFound => "not_found",
         _ => "unknown"
     };
+
+    [LoggerMessage(EventId = (int)PostLogEvent.Hidden, EventName = "PostHidden",
+        Level = LogLevel.Information, Message = "Пост скрыт модератором")]
+    internal static partial void PostHidden(this ILogger logger);
 
     [LoggerMessage(EventId = (int)PostLogEvent.Published, EventName = "PostPublished",
         Level = LogLevel.Information, Message = "Пост опубликован")]

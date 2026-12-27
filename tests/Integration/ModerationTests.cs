@@ -10,7 +10,7 @@ namespace ImageBoard.IntegrationTests;
 
 [Collection("Telemetry")]
 [Trait("Category", "Docker")]
-public sealed class ModerationTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+public sealed partial class ModerationTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Reports = "/api/moderation/reports";
     private const string Access = "/api/moderation/access";
@@ -43,7 +43,7 @@ public sealed class ModerationTests(IdentityPostgresFixture fixture) : IClassFix
         var post = await CreateAsync(reader, "/api/posts", new { communityId = community, text = "СкрытыйМаркер" });
         var comment = await CreateAsync(reader, $"/api/posts/{post}/comments", new { text = "ТекстМаркер" });
         var config = fixture.Services.GetRequiredService<IConfiguration>();
-        await ExecuteAsync("TRUNCATE moderation.reports");
+        await ExecuteAsync("TRUNCATE moderation.reports, moderation.decisions");
         fixture.Telemetry.Clear();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.GetAsync(Reports)).StatusCode);
@@ -160,7 +160,7 @@ public sealed class ModerationTests(IdentityPostgresFixture fixture) : IClassFix
         var id = await LoginAsync(user);
         var config = fixture.Services.GetRequiredService<IConfiguration>();
         config[Moderator] = id.ToString();
-        await ExecuteAsync("TRUNCATE moderation.reports");
+        await ExecuteAsync("TRUNCATE moderation.reports, moderation.decisions");
         var empty = await user.GetFromJsonAsync<JsonElement>(Reports);
         Assert.Empty(empty.GetProperty("items").EnumerateArray());
         Assert.Equal(JsonValueKind.Null, empty.GetProperty("nextCursor").ValueKind);

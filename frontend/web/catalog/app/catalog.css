@@ -1,0 +1,4 @@
+main { width: min(100% - var(--gutter) * 2, var(--measure)); margin: 3rem auto; }
+section { border-top: 1px solid var(--line); margin-block: 2rem; padding-top: 2rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: calc(3 * var(--step)); margin-block: 1rem; }
+blockquote { margin-inline: 0; padding: 1rem; background: var(--soft); }

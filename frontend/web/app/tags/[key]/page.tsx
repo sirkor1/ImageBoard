@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { FeedList } from "../../feed/feed-list";
 import { SiteHeader } from "../../site-header";
 import { VoteProvider } from "../../voting/votes";
-import { IgnoreButton, TagPreferences } from "../preferences";
+import { TagPreferences } from "../preferences";
 import { isTagKey, tagKey } from "../tag-key";
 
 export default async function TagPage({ params }: { params: Promise<{ key: string }> }) {
@@ -20,7 +20,6 @@ export default async function TagPage({ params }: { params: Promise<{ key: strin
       <SiteHeader />
       <main className="feed">
         <TagPreferences key={key}>
-          <div className="feed-heading"><h1><bdi>#{key}</bdi></h1><IgnoreButton tag={key} /></div>
           <VoteProvider>
             <FeedList url={`/api/posts/by-tag?tag=${encodeURIComponent(key)}`} tag={key} />
           </VoteProvider>

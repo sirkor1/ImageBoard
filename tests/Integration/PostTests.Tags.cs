@@ -42,6 +42,9 @@ public sealed partial class PostTests
         Assert.Empty((await other.GetFromJsonAsync<string[]>(Ignored))!);
         Assert.DoesNotContain(key, await other.GetStringAsync($"/api/users/{user}/profile"));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsync(Ignored + "/broken!", null)).StatusCode);
+        using var malformed = new HttpRequestMessage(HttpMethod.Delete, path);
+        malformed.Headers.Add("X-Expected-User-Id", "invalid");
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.SendAsync(malformed)).StatusCode);
         owner.DefaultRequestHeaders.Add("X-Expected-User-Id", stranger.ToString());
         Assert.Equal(HttpStatusCode.Conflict, (await owner.DeleteAsync(path)).StatusCode);
         Assert.Single((await device.GetFromJsonAsync<string[]>(Ignored))!);
@@ -76,6 +79,7 @@ public sealed partial class PostTests
         var ordered = ids.OrderDescending().ToArray();
         fixture.Telemetry.Clear();
         var all = await guest.GetFromJsonAsync<JsonElement>($"{Posts}/by-tag?tag=%23{key.ToUpperInvariant()}");
+        Assert.Equal(key, all.GetProperty("tag").GetString());
         Assert.Equal(ordered, all.GetProperty("items").EnumerateArray().Select(p => p.GetProperty("id").GetGuid()));
         var first = await owner.GetFromJsonAsync<JsonElement>(url);
         var cursor = first.GetProperty("nextCursor").GetString();
@@ -94,6 +98,7 @@ public sealed partial class PostTests
         Assert.Equal(ordered[2], Assert.Single(second.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         Assert.Equal(JsonValueKind.Null, second.GetProperty("nextCursor").ValueKind);
         var empty = await guest.GetFromJsonAsync<JsonElement>($"{Posts}/by-tag?tag={key}none");
+        Assert.Equal(key + "none", empty.GetProperty("tag").GetString());
         Assert.Empty(empty.GetProperty("items").EnumerateArray());
         fixture.Telemetry.AssertNoLeaks(key, cursor!);
     }

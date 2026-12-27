@@ -2,13 +2,16 @@
 // Используем только адрес API из конфигурации и заранее известные маршруты.
 export async function forwardTagRequest(request: Request, path: string) {
   const origin = new URL(process.env.IMAGEBOARD_API_URL ?? "http://localhost:5208").origin;
+  const outgoing = new Headers({ "Cache-Control": "private, no-store" });
+  if (request.headers.get("x-expected-user-id") === "")
+    return new Response(null, { status: 400, headers: outgoing });
+
   const headers = new Headers();
   for (const name of ["cookie", "x-expected-user-id", "traceparent"]) {
     const value = request.headers.get(name);
-    if (value) headers.set(name, value);
+    if (value !== null) headers.set(name, value);
   }
 
-  const outgoing = new Headers({ "Cache-Control": "private, no-store" });
   try {
     const response = await fetch(origin + path, {
       method: request.method, headers, signal: request.signal, redirect: "error", cache: "no-store",

@@ -14,6 +14,7 @@ paths:
       description: >
         Порядок как в «Свежем». Курсор связан с нормализованным тегом и снимком.
         Личный игнор не применяется. Для неизвестной темы возвращается пустая страница.
+        Ответ всегда содержит нормализованный ключ tag, даже если постов нет.
       parameters:
         - name: tag
           in: query
@@ -114,6 +115,12 @@ components:
             type: object
             required: [items, nextCursor]
             properties:
+              tag:
+                type: string
+                minLength: 1
+                maxLength: 32
+                description: Нормализованный ключ, возвращается только на /api/posts/by-tag.
+                example: кино
               items:
                 type: array
                 maxItems: 50

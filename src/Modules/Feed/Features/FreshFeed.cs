@@ -63,7 +63,7 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
                 : tagProtector.Protect(JsonSerializer.Serialize(new TagCursor(key, boundary)));
         }
 
-        var page = new FeedPage(batch.Items.Take(size).ToArray(), nextCursor);
+        var page = new FeedPage(batch.Items.Take(size).ToArray(), nextCursor, key);
         operation.Success();
         return page;
 

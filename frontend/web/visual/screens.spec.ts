@@ -43,7 +43,7 @@ for (const [name, path] of Object.entries(states)) {
     const responses = new Map<string, unknown>([
       ["/api/identity/session", author],
       ["/api/me/ignored-tags", ["премьеры", "прогулки"]],
-      ["/api/posts/by-tag", { items: [{ ...post, tags: ["прогулки", "старый-город"] }], nextCursor: null }],
+      ["/api/posts/by-tag", { tag: "прогулки", items: [{ ...post, tags: ["прогулки", "старый-город"] }], nextCursor: null }],
       ["/api/moderation/access", { canModerate: false }],
       ["/api/moderation/reports", { nextCursor: null, items: [
         { id: uuid(8), targetType: "post", targetId: post.id, postId: post.id, reason: "spam",

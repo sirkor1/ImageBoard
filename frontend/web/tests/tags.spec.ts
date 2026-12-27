@@ -43,7 +43,7 @@ test("игнор с клавиатуры сохраняется при пере�
     else tags = [];
     return route.fulfill({ status: 204 });
   });
-  await page.route("**/api/posts/by-tag?*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route("**/api/posts/by-tag?*", route => route.fulfill({ json: { tag: "научная-фантастика", items: [], nextCursor: null } }));
   await page.goto("/settings/ignored-tags");
   const input = page.getByLabel("Добавить тег");
   await expect(input).toBeVisible();
@@ -73,7 +73,7 @@ test("ошибка чтения настроек не мешает чтению 
   const post = { id: "17f0ac13-e458-44bc-9702-0ae200011630", publishedAt: "2026-12-26T07:35:00Z",
     author: { ...me, displayName: "Автор" }, preview: "Развязка", community: null, tags: ["кино"] };
   for (const url of ["**/api/feed/fresh", "**/api/posts/by-tag?*"])
-    await page.route(url, route => route.fulfill({ json: { items: [post], nextCursor: null } }));
+    await page.route(url, route => route.fulfill({ json: { tag: url.includes("by-tag") ? "кино" : undefined, items: [post], nextCursor: null } }));
   const read = page.waitForResponse(response => response.url().endsWith("/api/me/ignored-tags"));
   await page.goto("/feed/fresh");
   await read;
@@ -111,6 +111,16 @@ test("профиль скрывает настройки при повторно
   await expect(page.getByText("Развязка")).toBeVisible();
 });
 
+test("для прямой ссылки в верхнем регистре применяется ключ из ответа, даже если постов нет", async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ json: me }));
+  await page.route(ignored, route => route.fulfill({ json: ["кино"] }));
+  await page.route("**/api/posts/by-tag?*", route =>
+    route.fulfill({ json: { tag: "кино", items: [], nextCursor: null } }));
+  await page.goto("/tags/КИНО");
+  await expect(page.getByRole("heading", { name: "#кино", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Перестать игнорировать #кино" })).toBeVisible();
+});
+
 test("клиент сохраняет ключ сервера при разных версиях Unicode", async ({ page }) => {
   const key = "\u1c89";
   const post = { id: "17f0ac13-e458-44bc-9702-0ae200011630", publishedAt: "2026-12-26T07:35:00Z",
@@ -120,7 +130,7 @@ test("клиент сохраняет ключ сервера при разны�
   await page.route(ignored, route => route.fulfill({ json: [key] }));
   await page.route("**/api/posts/by-tag?*", route =>
     route.fulfill(new URL(route.request().url()).searchParams.get("tag") === key
-      ? { json: { items: [post], nextCursor: null } } : { status: 400 }));
+      ? { json: { tag: key, items: [post], nextCursor: null } } : { status: 400 }));
   await page.goto("/feed/fresh");
   await expect(page.getByRole("button", { name: `Перестать игнорировать #${key}` })).toBeVisible();
   await page.getByRole("link", { name: `#${key}` }).click();

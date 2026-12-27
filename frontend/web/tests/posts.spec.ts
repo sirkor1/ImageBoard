@@ -51,10 +51,10 @@ test("страница темы открывается по ссылке, про
   await page.route(`${posts}/${id}`, route => route.fulfill({ json: tagged }));
   await page.route("**/api/posts/by-tag?*", route => {
     const params = new URL(route.request().url()).searchParams;
-    if (params.get("tag") !== "кино") return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (params.get("tag") !== "кино") return route.fulfill({ json: { tag: "unknown", items: [], nextCursor: null } });
     return route.fulfill({ json: params.get("cursor") === "next"
-      ? { items: [{ ...tagged, id: first.id, preview: "Второй" }], nextCursor: null }
-      : { items: [tagged], nextCursor: "next" } });
+      ? { tag: "кино", items: [{ ...tagged, id: first.id, preview: "Второй" }], nextCursor: null }
+      : { tag: "кино", items: [tagged], nextCursor: "next" } });
   });
   await page.goto(path);
   await page.getByRole("link", { name: "#кино" }).press("Enter", { timeout: 5000 });

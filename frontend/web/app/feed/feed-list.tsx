@@ -1,7 +1,8 @@
 "use client";
 
 import { accountChanges, onSessionChange } from "../account-changes";
-import { TagPreferences } from "../tags/preferences";
+import { IgnoreButton, TagPreferences } from "../tags/preferences";
+import { isTagKey } from "../tags/tag-key";
 import { PostTags } from "../tags/post-tags";
 import { Vote, useVoteStore } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
@@ -20,14 +21,16 @@ function isFeedItem(item: unknown): item is FeedItem {
     "displayName" in item.author && typeof item.author.displayName === "string" && item.author.displayName.length > 0;
 }
 
-function parseFeed(value: unknown): PostPage<FeedItem> | null {
+function parseFeed(value: unknown, topic: boolean): PostPage<FeedItem> | null {
   if (typeof value !== "object" || !value || !("nextCursor" in value) ||
     !("items" in value) || !Array.isArray(value.items) || !value.items.every(isFeedItem)) return null;
 
+  const tag = "tag" in value && isTagKey(value.tag) ? value.tag : undefined;
+  if (topic !== !!tag) return null;
   const cursor = value.nextCursor;
-  if (cursor === null) return { items: value.items, next: null };
+  if (cursor === null) return { items: value.items, next: null, tag };
   if (typeof cursor !== "string" || !/^[A-Za-z0-9_-]+$/.test(cursor)) return null;
-  return { items: value.items, next: `?cursor=${cursor}` };
+  return { items: value.items, next: `?cursor=${cursor}`, tag };
 }
 
 const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
@@ -61,10 +64,10 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
 }) {
   const votes = useVoteStore("post");
   const parse = useCallback((value: unknown) => {
-    if (!communityId) return parseFeed(value);
+    if (!communityId) return parseFeed(value, !!tag);
     return parsePostPage(value, (item): item is FeedItem =>
       isFeedItem(item) && item.community?.id.toLowerCase() === communityId.toLowerCase());
-  }, [communityId]);
+  }, [communityId, tag]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parse);
   useEffect(() => {
@@ -96,6 +99,12 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
   return (
     <section ref={section} tabIndex={-1} aria-label={communityId ? "Посты сообщества" : "Публикации"}
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
+      {tag && (
+        <div className="feed-heading">
+          <h1><bdi>#{page.tag ?? tag}</bdi></h1>
+          {page.tag && <IgnoreButton tag={page.tag} />}
+        </div>
+      )}
       {communityId && <h2>Посты сообщества</h2>}
       {state === "loading" && <Message>Загружаем ленту…</Message>}
       {(state === "failed" || state === "missing") && (

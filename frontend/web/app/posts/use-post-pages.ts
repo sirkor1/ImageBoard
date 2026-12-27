@@ -5,7 +5,7 @@ import { isCommunitySummary, type CommunitySummary } from "../communities/commun
 import { useRefreshOnReturn } from "./use-post-read";
 
 export type Preview = { id: string; tags?: string[]; preview: string; publishedAt: string; community: CommunitySummary | null };
-export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string };
+export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string; tag?: string };
 
 export function isPreview(post: unknown): post is Preview {
   return typeof post === "object" && post !== null && "id" in post && isUuid(post.id) &&
@@ -78,6 +78,7 @@ export function usePostPages<T extends { id: string }>(
     let loaded = previous ? depth.current : 0;
     let query: string | null = previous?.next ?? "";
     let scopeVersion = previous?.scopeVersion;
+    let tag = previous?.tag;
 
     function discardPrivatePages() {
       depth.current = 1;
@@ -99,7 +100,7 @@ export function usePostPages<T extends { id: string }>(
       }
       if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
       if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
-      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion });
+      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion, tag });
       setState(result);
     }
 
@@ -123,7 +124,7 @@ export function usePostPages<T extends { id: string }>(
         if (expectedUserId && loaded && response.status === 200 && (!next || next.scopeVersion !== scopeVersion)) {
           return discardPrivatePages();
         }
-        if (!next || next.next === query || (next.next && !next.items.length)) {
+        if (!next || next.next === query || (next.next && !next.items.length) || (loaded && tag !== next.tag)) {
           return showLoaded("appendFailed");
         }
         for (const item of next.items) {
@@ -133,6 +134,7 @@ export function usePostPages<T extends { id: string }>(
         }
         items.push(...next.items);
         scopeVersion = next.scopeVersion;
+        tag = next.tag;
         query = next.next;
         loaded++;
       }

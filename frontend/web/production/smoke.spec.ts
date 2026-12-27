@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test("недоступность API тем даёт безопасный ответ без личного URL", async ({ request }) => {
   const marker = "private-marker-ignored";
+  const malformed = await request.put(`/api/me/ignored-tags/${marker}`, { headers: { "X-Expected-User-Id": "" } });
+  expect(malformed.status()).toBe(400);
   const responses = [
     await request.put(`/api/me/ignored-tags/${marker}`),
     await request.delete(`/api/me/ignored-tags/${marker}`),

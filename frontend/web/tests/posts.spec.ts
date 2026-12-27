@@ -94,7 +94,7 @@ test("публикация из профиля без сообществ дос�
   const profile = `/users/${author.userId}`;
   const preview = "Заметка читателя";
   let published = false;
-  await page.route("**/api/identity/session", route => route.fulfill({ json: author }));
+  await page.route("**/api/identity/session", route => route.fulfill({ json: { ...author, username: "reader" } }));
   await page.route(`**/api${profile}/profile`, route => route.fulfill({ json: { ...author, username: "reader", bio: null } }));
   await page.route(`${posts}/author/${author.userId}`, route => route.fulfill({
     json: { items: published ? [{ id, preview, publishedAt: post.publishedAt, community: null }] : [], hasMore: false },

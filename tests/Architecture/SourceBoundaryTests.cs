@@ -1,0 +1,82 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Xunit;
+
+namespace ImageBoard.ArchitectureTests;
+
+public sealed class SourceBoundaryTests
+{
+    [Fact]
+    public void ProductSourcesRespectLayers()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "ImageBoard.slnx")))
+            root = root.Parent ?? throw new DirectoryNotFoundException("ImageBoard.slnx");
+
+        var sources = Directory.EnumerateFiles(Path.Combine(root.FullName, "src", "Modules"), "*.cs",
+                SearchOption.AllDirectories)
+            .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(p => p is "obj" or "bin"))
+            .Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file), path: Path.GetFileName(file)))
+            .ToArray();
+        Assert.NotEmpty(sources);
+        var violations = Violations(sources).Distinct().ToArray();
+        Assert.True(violations.Length == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Theory]
+    [InlineData("Domain", false)]
+    [InlineData("Persistence", true)]
+    public void SourceCheckSeesInlinedConstantsAndAliases(string layer, bool rejected)
+    {
+        var source = CSharpSyntaxTree.ParseText($$"""
+            using L = Demo.{{layer}}.Limits;
+            namespace Demo.{{layer}} { internal static class Limits { internal const int Length = 42; } }
+            namespace Demo.Features
+            {
+                internal class WriteRequest { public const int Limit = L.Length; }
+                internal class ItemsController { public int Get() => L.Length; }
+            }
+            """);
+        var violations = Violations([source]).ToArray();
+        Assert.Equal(rejected, violations.Any(v => v.Contains("WriteRequest")));
+        Assert.Equal(rejected, violations.Any(v => v.Contains("ItemsController")));
+    }
+
+    private static bool IsHttp(string name) =>
+        name.EndsWith("Controller", StringComparison.Ordinal) || name.EndsWith("Request", StringComparison.Ordinal)
+        || name.EndsWith("Response", StringComparison.Ordinal);
+
+    // Исходники одного модуля и его соседей доступны вместе, в том числе внутренние типы и const.
+    private static IEnumerable<string> Violations(SyntaxTree[] trees)
+    {
+        var compilation = CSharpCompilation.Create("Modules", trees,
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
+        foreach (var tree in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            var root = tree.GetRoot();
+            foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+            {
+                var name = type.Identifier.ValueText;
+                if (!IsHttp(name)) continue;
+                foreach (var import in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
+                {
+                    if (IsStorage(import.Name?.ToString()))
+                        yield return $"{name} → {import.Name}";
+                }
+                foreach (var identifier in type.DescendantNodes().OfType<SimpleNameSyntax>())
+                {
+                    var symbol = model.GetSymbolInfo(identifier).Symbol;
+                    if (symbol is not null && IsStorage(symbol.ContainingNamespace?.ToDisplayString()))
+                        yield return $"{name} → {symbol.ToDisplayString()}";
+                    if (identifier.Identifier.ValueText.EndsWith("DbContext", StringComparison.Ordinal))
+                        yield return $"{name} → {identifier}";
+                }
+            }
+        }
+    }
+
+    private static bool IsStorage(string? name) =>
+        name?.Split('.').Contains("Persistence") == true || name?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true;
+}

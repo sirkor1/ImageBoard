@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text;
 using ImageBoard.Modules.Communities.Contracts;
-using ImageBoard.Modules.Communities.Persistence;
+using ImageBoard.Modules.Communities.Domain;
 using ImageBoard.Modules.Identity.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -87,8 +87,8 @@ public sealed class CommunitiesController(CommunityService communities, ICurrent
 
 /// <summary>Название и локальные правила нового сообщества.</summary>
 public sealed record CreateCommunityRequest(
-    [Required, StringLength(Community.NameMaxLength)] string Name,
-    [Required, StringLength(Community.RulesMaxLength)] string Rules) : IValidatableObject
+    [Required, StringLength(CommunityLimits.NameMaxLength)] string Name,
+    [Required, StringLength(CommunityLimits.RulesMaxLength)] string Rules) : IValidatableObject
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

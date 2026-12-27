@@ -47,6 +47,23 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         signals.AssertNoLeaks(username, visitorName, "Читатель", "Заметки о книгах", "db.query.text");
     }
 
+    [Theory]
+    [InlineData(64, 500, HttpStatusCode.OK)]
+    [InlineData(65, 500, HttpStatusCode.BadRequest)]
+    [InlineData(64, 501, HttpStatusCode.BadRequest)]
+    public async Task ProfileLengthLimitsAreIndependent(int nameLength, int bioLength, HttpStatusCode expected)
+    {
+        using var owner = fixture.CreateClient();
+        var (userId, username) = await RegisterAsync(owner);
+        await SignInAsync(owner, username);
+        var displayName = new string('я', nameLength);
+        var bio = new string('x', bioLength);
+        using var response = await owner.PutAsJsonAsync(ProfilePath(userId), new { displayName, bio });
+        Assert.Equal(expected, response.StatusCode);
+        if (response.IsSuccessStatusCode)
+            await AssertProfileAsync(response, userId, username, displayName, bio);
+    }
+
     [Fact]
     public async Task UnauthorizedAndInvalidUpdatesPreserveTheProfile()
     {

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Posts.Contracts;
-using ImageBoard.Modules.Posts.Persistence;
+using ImageBoard.Modules.Posts.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -109,7 +109,7 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
 /// <summary>Текст и место публикации. Явный null означает публикацию без сообщества.</summary>
 public sealed record CreatePostRequest(
     [property: JsonRequired] Guid? CommunityId,
-    [Required, StringLength(Post.TextMaxLength)] string Text) : IValidatableObject
+    [Required, StringLength(PostLimits.TextMaxLength)] string Text) : IValidatableObject
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

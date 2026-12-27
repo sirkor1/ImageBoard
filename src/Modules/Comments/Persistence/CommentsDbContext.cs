@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Comments.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace ImageBoard.Modules.Comments.Persistence;
@@ -16,7 +17,7 @@ internal sealed class CommentsDbContext(DbContextOptions<CommentsDbContext> opti
         comment.Property(row => row.PostId).HasColumnName("post_id");
         comment.Property(row => row.ParentId).HasColumnName("parent_id");
         comment.Property(row => row.AuthorId).HasColumnName("author_id");
-        comment.Property(row => row.Text).HasColumnName("text").HasMaxLength(Comment.TextMaxLength);
+        comment.Property(row => row.Text).HasColumnName("text").HasMaxLength(CommentLimits.TextMaxLength);
         comment.Property(row => row.CreatedAt).HasColumnName("created_at");
         comment.HasOne<Comment>().WithMany()
             .HasForeignKey(row => new { row.PostId, row.ParentId })
@@ -30,8 +31,6 @@ internal sealed class CommentsDbContext(DbContextOptions<CommentsDbContext> opti
 
 internal sealed class Comment
 {
-    internal const int TextMaxLength = 2_000;
-
     public required Guid Id { get; init; }
     public required Guid PostId { get; init; }
     public required Guid? ParentId { get; init; }

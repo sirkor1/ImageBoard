@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Users.Contracts;
-using ImageBoard.Modules.Users.Persistence;
+using ImageBoard.Modules.Users.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -70,5 +70,5 @@ public sealed class ProfilesController(UserProfiles profiles, ICurrentUser curre
 
 /// <summary>Отображаемое имя и описание для полной замены настроек публичного профиля.</summary>
 public sealed record UpdateProfileRequest(
-    [property: JsonRequired] [param: StringLength(Profile.DisplayNameMaxLength)] string? DisplayName,
-    [property: JsonRequired] [param: StringLength(Profile.BioMaxLength)] string? Bio);
+    [property: JsonRequired] [param: StringLength(ProfileLimits.DisplayNameMaxLength)] string? DisplayName,
+    [property: JsonRequired] [param: StringLength(ProfileLimits.BioMaxLength)] string? Bio);

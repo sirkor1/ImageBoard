@@ -42,6 +42,8 @@ public sealed class ModuleBoundaryTests
         var violations = ModuleBoundaries.FindViolations(assemblies);
 
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+        var missing = MissingIdentityContracts(assemblies);
+        Assert.True(missing.Length == 0, string.Join(Environment.NewLine, missing));
         var communityDependencies = assemblies.Where(assembly => assembly.Module == "Communities")
             .SelectMany(assembly => assembly.Dependencies);
         Assert.Contains(communityDependencies, dependency =>
@@ -61,6 +63,47 @@ public sealed class ModuleBoundaryTests
         Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", commentDependencies);
         Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", commentDependencies);
         Assert.Contains("ImageBoard.Modules.Users.Contracts.IPublicProfiles", commentDependencies);
+    }
+
+    private static string[] MissingIdentityContracts(ModuleAssembly[] assemblies)
+    {
+        var identity = assemblies.Where(a => a.Module == "Identity").ToDictionary(a => a.Name);
+        var used = assemblies.Where(a => a.Module == "Users").SelectMany(a => a.Dependencies)
+            .Where(d => identity.TryGetValue(d.AssemblyName, out var owner) && owner.PublicContracts.Contains(d.TypeName))
+            .Select(d => d.TypeName).ToHashSet(StringComparer.Ordinal);
+        return new[] { "ICurrentUser", "IAccountDirectory" }
+            .Select(name => $"ImageBoard.Modules.Identity.Contracts.{name}")
+            .Where(type => !used.Contains(type))
+            .Select(type => $"Users → {type}").ToArray();
+    }
+
+    [Theory]
+    [InlineData("ICurrentUser", "IAccountDirectory")]
+    [InlineData("IAccountDirectory", "ICurrentUser")]
+    public void MissingUsersDependencyNamesModuleAndTarget(string present, string absent)
+    {
+        var identity = Compile("Identity", """
+            namespace ImageBoard.Modules.Identity.Contracts;
+            public interface ICurrentUser { }
+            public interface IAccountDirectory { }
+            """);
+        var users = Compile("Users", ConsumerOf($"Identity.Contracts.{present}"), identity);
+        var missing = MissingIdentityContracts([Read("Identity", identity), Read("Users", users)]);
+        Assert.Equal($"Users → ImageBoard.Modules.Identity.Contracts.{absent}", Assert.Single(missing));
+    }
+
+    [Fact]
+    public void UsersCannotDependOnIdentityImplementation()
+    {
+        var identity = Compile("Identity", """
+            namespace ImageBoard.Modules.Identity.Features;
+            public sealed class AccountDirectory;
+            """);
+        var users = Compile("Users", ConsumerOf("Identity.Features.AccountDirectory"), identity);
+        var violations = ModuleBoundaries.FindViolations([Read("Identity", identity), Read("Users", users)]);
+        var violation = Assert.Single(violations);
+        Assert.Contains("Users (Users)", violation);
+        Assert.Contains("ImageBoard.Modules.Identity.Features.AccountDirectory", violation);
     }
 
     [Fact]

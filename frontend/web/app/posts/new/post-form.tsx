@@ -212,12 +212,17 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
       )}
       <Field as="textarea" label="Текст поста" id="text" rows={9} required maxLength={limit} value={text}
         readOnly={locked} dir="auto" aria-invalid={error === "invalid"}
-        aria-describedby={error === "invalid" ? "post-error" : undefined}
+        aria-describedby={error === "invalid" ? "post-text-error" : undefined}
         onChange={event => { setText(event.target.value); if (error === "invalid" || error === "session") setError(undefined); }}
         hint={<div className="field-footer">
           <span>Пост смогут прочитать все, у кого есть ссылка.</span>
           <span>{text.length} / {limit}</span>
         </div>} />
+      {error === "invalid" && (
+        <p id="post-text-error" className="error" role="alert">
+          Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно.
+        </p>
+      )}
       <div className="field">
         <Field label="Теги" id="tags" ref={tagInput} value={draft} readOnly={locked} autoComplete="off"
           hint="Необязательно. До пяти тегов по 32 символа. Нажмите Enter или поставьте запятую."
@@ -237,9 +242,8 @@ function PostEditor({ userId, initialId, choices, refresh }: { userId?: string; 
             }}><bdi>#{key}</bdi> ×</Button>)}
         </div>}
       </div>
-      {error && (
+      {error && error !== "invalid" && (
         <p id="post-error" className="error" role="alert">
-          {error === "invalid" && "Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно."}
           {error === "session" && <>При отправке сессия была недействительна. Проверьте текст и отправьте пост снова.</>}
           {error === "denied" && "Вы больше не можете публиковать в этом сообществе. Проверьте участие или выберите другое место."}
           {error === "failed" && "Не удалось подтвердить публикацию. Повторная отправка может создать копию."}

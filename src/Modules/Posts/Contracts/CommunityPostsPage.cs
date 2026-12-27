@@ -1,5 +1,3 @@
-using ImageBoard.Modules.Posts.Contracts;
-
-namespace ImageBoard.Modules.Posts.Features;
+namespace ImageBoard.Modules.Posts.Contracts;
 
 public sealed record CommunityPostsPage(IReadOnlyList<PostPreview> Items, bool HasMore);

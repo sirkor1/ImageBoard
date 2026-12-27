@@ -22,15 +22,34 @@ type Preferences = {
 const Context = createContext<Preferences | null>(null);
 export const usePreferences = () => useContext(Context);
 
-export function TagPreferences({ children, onSaved }: { children: ReactNode; onSaved?: () => void }) {
+type Props = { children: ReactNode; onSaved?: () => void };
+
+export function TagPreferences({ viewerId, ...props }: Props & { viewerId?: string }) {
+  return viewerId ? <KnownViewer {...props} userId={viewerId} /> : <SessionViewer {...props} />;
+}
+
+function KnownViewer({ userId, ...props }: Props & { userId: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => setAttempt(value => value + 1), []);
+  return <PreferencesProvider {...props} userId={userId} attempt={attempt} refresh={refresh} />;
+}
+
+function SessionViewer(props: Props) {
   const { session, signal, refresh } = useSession();
-  const userId = session && typeof session === "object" ? session.userId : null;
-  const [snapshot, setSnapshot] = useState<{ signal: AbortSignal; keys: Set<string> | null }>();
+  const userId = session && typeof session === "object" ? session.userId : session;
+  return <PreferencesProvider {...props} userId={userId} signal={signal} refresh={refresh} />;
+}
+
+function PreferencesProvider({ children, onSaved, userId, signal, attempt, refresh }: Props & {
+  userId: string | null; signal?: AbortSignal; attempt?: number; refresh: () => void;
+}) {
+  const [snapshot, setSnapshot] = useState<{ session?: AbortSignal; signal: AbortSignal; keys: Set<string> | null }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const writing = useRef(false);
-  const keys = snapshot?.signal === signal ? snapshot?.keys : undefined;
-  const status = session === null ? "guest" : session === "failed" || keys === null ? "failed"
+  const current = snapshot?.session === signal ? snapshot : undefined;
+  const keys = current?.keys;
+  const status = userId === null ? "guest" : userId === "failed" || keys === null ? "failed"
     : keys ? "ready" : "loading";
 
   const reload = useCallback(() => {
@@ -46,8 +65,8 @@ export function TagPreferences({ children, onSaved }: { children: ReactNode; onS
   }, [reload]);
 
   useEffect(() => {
-    if (!userId || !signal) return;
-    let active = true;
+    if (!userId || userId === "loading" || userId === "failed") return;
+    const request = new AbortController();
     async function read(id: string, token: AbortSignal) {
       let result: Set<string> | null = null;
       try {
@@ -62,37 +81,38 @@ export function TagPreferences({ children, onSaved }: { children: ReactNode; onS
       } catch {
         // Отказ при чтении личной настройки не блокирует публичные карточки.
       }
-      if (!token.aborted && active) {
-        setSnapshot({ signal: token, keys: result });
+      if (!token.aborted && !signal?.aborted) {
+        setSnapshot({ session: signal, signal: token, keys: result });
         setError(false);
       }
     }
-    void read(userId, signal);
-    return () => { active = false; };
-  }, [userId, signal]);
+    void read(userId, request.signal);
+    return () => request.abort();
+  }, [userId, signal, attempt]);
 
   async function save(key: string, ignore: boolean) {
-    if (!keys || !userId || !signal || signal.aborted || writing.current) return false;
+    const token = current?.signal;
+    if (!keys || !userId || !token || token.aborted || signal?.aborted || writing.current) return false;
     writing.current = true;
     setPending(true);
     setError(false);
     try {
       const response = await fetch(`${url}/${encodeURIComponent(key)}`, {
-        method: ignore ? "PUT" : "DELETE", cache: "no-store", signal,
+        method: ignore ? "PUT" : "DELETE", cache: "no-store", signal: token,
         headers: { "X-Expected-User-Id": userId },
       });
-      if (signal.aborted) return false;
+      if (token.aborted || signal?.aborted) return false;
       if (response.status === 401 || response.status === 409) invalidateSession();
       if (response.status !== 204) throw new Error();
       const next = new Set(keys);
       if (ignore) next.add(key);
       else next.delete(key);
-      setSnapshot({ signal, keys: next });
+      setSnapshot({ session: signal, signal: token, keys: next });
       accountChanges?.postMessage(changed);
       onSaved?.();
       return true;
     } catch {
-      if (!signal.aborted) setError(true);
+      if (!token.aborted && !signal?.aborted) setError(true);
       return false;
     } finally {
       writing.current = false;
@@ -118,9 +138,9 @@ export function IgnoreButton({ tag, compact = false }: { tag: string; compact?: 
       aria-label={`${label} #${tag}`} title={label} onClick={() => void preferences.save(tag, !ignored)}>
       {compact ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M8 12h8" />
-        {ignored && <path d="M12 8v8" />}
+        <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
+        <circle cx="12" cy="12" r="3" />
+        {!ignored && <path d="M3 3l18 18" />}
       </svg> : label}
     </Button>
   );

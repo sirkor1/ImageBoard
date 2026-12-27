@@ -135,7 +135,7 @@ internal sealed class PostService(
     }
 
     public async Task<CommunityPostsPage?> ListCommunityAsync(
-        Guid communityId, PostCursor? before, CancellationToken cancellationToken)
+        Guid communityId, PostCursor? before, string[] excludedTags, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.ListCommunity.TelemetryName());
         var community = await communities.GetSummaryAsync(communityId, cancellationToken);
@@ -146,7 +146,8 @@ internal sealed class PostService(
         }
 
         const int pageSize = 10;
-        var items = await ReadPageAsync(VisiblePosts.Where(row => row.CommunityId == communityId),
+        var query = VisiblePosts.Where(row => row.CommunityId == communityId);
+        var items = await ReadPageAsync(ExcludeTags(query, excludedTags),
             null, before, pageSize + 1, cancellationToken, community);
         var page = items.Take(pageSize).ToArray();
         operation.Success();
@@ -154,7 +155,8 @@ internal sealed class PostService(
     }
 
     public async Task<PublicPostBatch> ReadLatestAsync(
-        int count, PublicationBoundary? before, CancellationToken cancellationToken, string? tagKey = null)
+        int count, PublicationBoundary? before, CancellationToken cancellationToken, string? tagKey = null,
+        string[]? excludedTags = null)
     {
         using var operation = observer.Start(PostOperation.Latest.TelemetryName());
         var snapshot = await SnapshotAsync(before, cancellationToken);
@@ -163,7 +165,7 @@ internal sealed class PostService(
             """);
         if (tagKey is not null)
             query = query.Where(row => row.Tags.Any(tag => tag.TagKey == tagKey));
-        var items = await ReadPageAsync(Visible(query), null, Cursor(before), count, cancellationToken);
+        var items = await ReadPageAsync(ExcludeTags(Visible(query), excludedTags), null, Cursor(before), count, cancellationToken);
         operation.Success();
         return new(snapshot, items);
     }
@@ -204,6 +206,11 @@ internal sealed class PostService(
 
     private static PostCursor? Cursor(PublicationBoundary? before) =>
         before is null ? null : new(before.PublishedAt, before.Id);
+
+    private static IQueryable<Post> ExcludeTags(IQueryable<Post> query, string[]? excludedTags) =>
+        excludedTags is { Length: > 0 }
+            ? query.Where(post => !post.Tags.Any(tag => excludedTags.Contains(tag.TagKey)))
+            : query;
 
     private static IQueryable<Post> Ordered(IQueryable<Post> query, PostCursor? before)
     {

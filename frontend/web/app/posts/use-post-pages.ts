@@ -199,11 +199,11 @@ export function usePostPages<T extends { id: string }>(
     };
   }, [url, focus, expectedUserId]);
 
-  function restart() {
+  const restart = useCallback(() => {
     depth.current = 1;
     rememberList(url, 1);
     void read(undefined, "first");
-  }
+  }, [read, url]);
 
   return {
     page, state, section, loadingHeight, linkProps, restart, targetMissing, loadMore: () => read(page),

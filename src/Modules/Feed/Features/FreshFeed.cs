@@ -6,12 +6,22 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Feed.Features;
 
-internal sealed class FreshFeed(IPublicPosts posts, IDataProtectionProvider protection,
+internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, IDataProtectionProvider protection,
     OperationObserver observer, ILogger<FreshFeed> logger) : IFreshFeed
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.Feed.Fresh.v1");
 
     private readonly IDataProtector tagProtector = protection.CreateProtector("ImageBoard.Feed.ByTag.v1");
+
+    public async Task<CommunityPostsPage?> ReadCommunityAsync(Guid id, PostCursor? before, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start("feed.community");
+        var excluded = await exclusions.ReadAsync(cancellationToken);
+        var page = await posts.ListCommunityAsync(id, before, excluded, cancellationToken);
+        if (page is null) operation.Rejected("not_found");
+        else operation.Success();
+        return page;
+    }
 
     public Task<FeedPage?> ReadByTagAsync(string? tag, string? cursor, string? limit, CancellationToken cancellationToken) =>
         ReadPageAsync(tag ?? "", cursor, limit, cancellationToken);
@@ -41,7 +51,8 @@ internal sealed class FreshFeed(IPublicPosts posts, IDataProtectionProvider prot
             if (before is null) return Reject(FeedRejection.InvalidCursor);
         }
 
-        var batch = await posts.ReadLatestAsync(size + 1, before, cancellationToken, key);
+        var excluded = key is null ? await exclusions.ReadAsync(cancellationToken) : [];
+        var batch = await posts.ReadLatestAsync(size + 1, before, cancellationToken, key, excluded);
         string? nextCursor = null;
         if (batch.Items.Count > size)
         {

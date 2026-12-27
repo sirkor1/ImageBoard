@@ -1,10 +1,12 @@
 "use client";
 
+import { accountChanges, onSessionChange } from "../account-changes";
+import { TagPreferences } from "../tags/preferences";
 import { PostTags } from "../tags/post-tags";
 import { Vote, useVoteStore } from "../voting/votes";
 import { Button, Message } from "../../components/ui/controls";
 import { Initial, PostTime, PreviewLink } from "../../components/ui/reading";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { hasContent, isUuid } from "../api-values";
 import { AuthorLink, authorLabel } from "../author-link";
@@ -65,6 +67,19 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
   }, [communityId]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parse);
+  useEffect(() => {
+    if (tag) return;
+    const unsubscribe = onSessionChange(restart);
+    function changed(event: MessageEvent) {
+      if (event.data === "ignored-tags") restart();
+    }
+    accountChanges?.addEventListener("message", changed);
+    return () => {
+      unsubscribe();
+      accountChanges?.removeEventListener("message", changed);
+    };
+  }, [restart, tag]);
+
   if (!confirmed) return null;
   const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
 
@@ -73,6 +88,11 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
     restart();
   }
 
+  const list = (
+    <ol className="entries">
+      {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} inCommunity={!!communityId} />)}
+    </ol>
+  );
   return (
     <section ref={section} tabIndex={-1} aria-label={communityId ? "Посты сообщества" : "Публикации"}
       style={state === "loading" ? { minHeight: loadingHeight } : undefined}>
@@ -86,11 +106,9 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
       )}
       {showPosts && (page.items.length === 0
         ? <Message kind="empty">{tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
-        : (
-          <ol className="entries">
-            {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} inCommunity={!!communityId} />)}
-          </ol>
-        ))}
+        : !tag && page.items.some(post => post.tags?.length)
+          ? <TagPreferences onSaved={restartFeed}>{list}</TagPreferences>
+          : list)}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>

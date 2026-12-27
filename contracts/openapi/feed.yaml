@@ -2,6 +2,10 @@ openapi: 3.0.3
 info:
   title: Общая лента ImageBoard
   version: 1.2.0
+  description: >
+    В свежей и горячей лентах сессия необязательна. При каждом запросе, включая
+    продолжение, исключаются посты с любым игнорируемым тегом читателя. При сбое
+    чтения настройки обычная выдача сохраняет проверки доступа и не кешируется.
 paths:
   /api/posts/by-tag:
     get:
@@ -29,6 +33,7 @@ paths:
   /api/feed/fresh:
     get:
       operationId: getFreshFeed
+      security: [{ sessionCookie: [] }, {}]
       summary: Получить страницу «Свежего» без обязательной авторизации
       description: >
         Публичные посты в сообществах и вне их по убыванию времени UTC и UUID.
@@ -48,6 +53,7 @@ paths:
   /api/feed/hot:
     get:
       operationId: getHotFeed
+      security: [{ sessionCookie: [] }, {}]
       summary: Получить страницу «Горячего» без обязательной авторизации
       description: >
         Публичные посты в сообществах и вне их ранжируются одинаково.
@@ -73,6 +79,11 @@ paths:
         '500':
           $ref: './posts.yaml#/components/responses/PostFailure'
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session
   parameters:
     Cursor:
       name: cursor
@@ -156,7 +167,7 @@ components:
                   name: Книжный клуб
             nextCursor: null
     InvalidPage:
-      description: Некорректный курсор или размер страницы. Начните заново без параметров.
+      description: Некорректный тег, курсор или размер страницы. Начните заново без параметров.
       content:
         application/problem+json:
           schema:

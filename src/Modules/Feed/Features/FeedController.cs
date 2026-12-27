@@ -1,3 +1,4 @@
+using ImageBoard.Modules.Posts.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -9,8 +10,8 @@ namespace ImageBoard.Modules.Feed.Features;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBase
 {
+    // Identity пропускает проверку cookie при AllowAnonymous. Она нужна во всех лентах, кроме темы.
     [HttpGet("fresh", Name = "GetFreshFeed")]
-    [AllowAnonymous]
     [EndpointSummary("Получить страницу ленты «Свежее»")]
     [ProducesResponseType<FeedPage>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -37,8 +38,31 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
             : Ok(page);
     }
 
+    [HttpGet("/api/posts/community/{communityId:guid}", Name = "ListCommunityPosts")]
+    [EndpointSummary("Доступные читателю посты сообщества")]
+    [ProducesResponseType<CommunityPostsPage>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<CommunityPostsPage>> ListCommunityAsync(
+        Guid communityId, [FromQuery] string? beforePublishedAt, [FromQuery] Guid? beforeId,
+        CancellationToken cancellationToken)
+    {
+        PostCursor? before = null;
+        var times = Request.Query[nameof(beforePublishedAt)];
+        var ids = Request.Query[nameof(beforeId)];
+        if ((times.Count != 0 || ids.Count != 0) &&
+            (times.Count != 1 || ids.Count != 1 || !PostCursor.TryParse(beforePublishedAt, beforeId, out before)))
+        {
+            ModelState.AddModelError(string.Empty, "Укажите время с часовым поясом и ID последнего поста по одному разу.");
+            return ValidationProblem(ModelState);
+        }
+
+        var result = await feed.ReadCommunityAsync(communityId, before, cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
     [HttpGet("hot", Name = "GetHotFeed")]
-    [AllowAnonymous]
     [EndpointSummary("Получить страницу ленты «Горячее»")]
     [ProducesResponseType<FeedPage>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

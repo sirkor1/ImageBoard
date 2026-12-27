@@ -1,5 +1,6 @@
 "use client";
 
+import { TagPreferences } from "../../tags/preferences";
 import { PostTags } from "../../tags/post-tags";
 import { validTags } from "../../tags/tag-key";
 import { Vote, VoteProvider } from "../../voting/votes";
@@ -49,7 +50,7 @@ export function PostPanel({ id }: { id: string }) {
             <Message kind="error">Не удалось загрузить пост.</Message>
             <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
           </>
-        ) : <PostContent result={result} />}
+        ) : <PostContent result={result} viewerId={session.state === "signedIn" ? session.userId : undefined} />}
         {/* Пока доступ не подтверждён, сохраняем черновик и незавершённую отправку в скрытой форме. */}
         <Comments postId={id} hidden={hidden} refreshPost={refresh} session={session} />
       </ReportProvider>
@@ -57,7 +58,7 @@ export function PostPanel({ id }: { id: string }) {
   );
 }
 
-function PostContent({ result }: { result: Post }) {
+function PostContent({ result, viewerId }: { result: Post; viewerId?: string }) {
   return (
     <>
       <header className="post-meta">
@@ -73,7 +74,9 @@ function PostContent({ result }: { result: Post }) {
         </div>
       </header>
       <p className="post-text reading-text" dir="auto">{result.text}</p>
-      <PostTags tags={result.tags} />
+      {viewerId && result.tags?.length
+        ? <TagPreferences key={viewerId} viewerId={viewerId}><PostTags tags={result.tags} /></TagPreferences>
+        : <PostTags tags={result.tags} />}
       <div className="comment-actions">
         <Vote id={result.id} />
         <ReportButton targetType="post" targetId={result.id} />

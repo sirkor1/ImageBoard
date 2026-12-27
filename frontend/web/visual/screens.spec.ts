@@ -32,6 +32,7 @@ const states = {
   register: "/register", login: "/login", account: "/login",
   feed: "/feed/fresh", hot: "/feed/hot", guest: "/", empty: "/feed/fresh", profile: `/users/${author.userId}`,
   create: "/communities/new", community: `/communities/${community.id}`,
+  topic: "/tags/прогулки", ignored: "/settings/ignored-tags",
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
   post: `/posts/${post.id}`, long: `/posts/${post.id}`, reply: `/posts/${post.id}`,
   report: `/posts/${post.id}`, moderation: "/moderation", hide: "/moderation",
@@ -41,6 +42,8 @@ for (const [name, path] of Object.entries(states)) {
   test(name, async ({ page }) => {
     const responses = new Map<string, unknown>([
       ["/api/identity/session", author],
+      ["/api/me/ignored-tags", ["премьеры", "прогулки"]],
+      ["/api/posts/by-tag", { items: [{ ...post, tags: ["прогулки", "старый-город"] }], nextCursor: null }],
       ["/api/moderation/access", { canModerate: false }],
       ["/api/moderation/reports", { nextCursor: null, items: [
         { id: uuid(8), targetType: "post", targetId: post.id, postId: post.id, reason: "spam",
@@ -117,9 +120,17 @@ for (const [name, path] of Object.entries(states)) {
         await expect(main.getByText("Вы участник сообщества")).toBeVisible();
         await expect(main.getByRole("group", { name: "Оценка поста" })).toHaveText("12");
         break;
+      case "topic":
+        await expect(main.getByText("Конец ленты")).toBeVisible();
+        await expect(main.getByRole("button", { name: /Игнорировать в лентах #старый/ })).toBeVisible();
+        break;
+      case "ignored":
+        await expect(main.getByRole("link", { name: "#прогулки" })).toBeVisible();
+        break;
       case "compose":
         await expect(main.getByRole("combobox")).toHaveValue(community.id);
         await main.getByLabel("Текст поста").fill(preview);
+        await main.getByLabel("Теги", { exact: true }).fill("Прогулки,Старый город,");
         break;
       case "invalid":
         await main.getByRole("combobox").selectOption("none");

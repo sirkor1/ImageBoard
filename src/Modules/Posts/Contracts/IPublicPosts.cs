@@ -11,7 +11,11 @@ public interface IPublicPosts
 
     /// <summary>Точное совпадение нормализованного ключа или все видимые публикации.</summary>
     Task<PublicPostBatch> ReadLatestAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken,
-        string? tagKey = null);
+        string? tagKey = null, string[]? excludedTags = null);
+
+    /// <summary>Страница одного сообщества с отбором до ограничения размера. null для недоступного сообщества.</summary>
+    Task<CommunityPostsPage?> ListCommunityAsync(Guid communityId, PostCursor? before, string[] excludedTags,
+        CancellationToken cancellationToken);
 
     /// <summary>Нескрытые кандидаты по убыванию времени UTC и UUID. Перед выдачей нужны доступные карточки.</summary>
     Task<RankingBatch> ReadCandidatesAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);

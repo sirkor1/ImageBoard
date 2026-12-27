@@ -8,17 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Posts.Features;
 
-public sealed record CreatePostResult(Guid? Id, PostRejection? Rejection);
-
-public sealed record PostCursor(DateTimeOffset PublishedAt, Guid Id);
-
-public interface IPostService
-{
-    Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken);
-    Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken);
-    Task<AuthorPostsPage?> ListAuthorAsync(Guid authorId, PostCursor? before, CancellationToken cancellationToken);
-}
-
 internal sealed class PostService(
     PostsDbContext database,
     ICommunityPermissions permissions,
@@ -28,7 +17,7 @@ internal sealed class PostService(
     OperationObserver observer,
     ILogger<PostService> logger) : IPostService, IPublicPosts
 {
-    public async Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostRequest request, CancellationToken cancellationToken)
+    public async Task<CreatePostResult> CreateAsync(Guid authorId, Guid? expectedUserId, CreatePostInput input, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Create.TelemetryName());
         if (expectedUserId.HasValue && expectedUserId != authorId)
@@ -39,7 +28,7 @@ internal sealed class PostService(
             return new(null, PostRejection.AccountChanged);
         }
 
-        if (request.CommunityId is { } communityId &&
+        if (input.CommunityId is { } communityId &&
             !await permissions.CanPublishAsync(communityId, authorId, cancellationToken))
         {
             var reason = PostRejection.PublishingDenied.TelemetryName();
@@ -52,8 +41,8 @@ internal sealed class PostService(
         {
             Id = Guid.NewGuid(),
             AuthorId = authorId,
-            CommunityId = request.CommunityId,
-            Text = request.Text.Trim(),
+            CommunityId = input.CommunityId,
+            Text = input.Text.Trim(),
             PublishedAt = clock.GetUtcNow()
         };
         database.Posts.Add(post);
@@ -67,7 +56,7 @@ internal sealed class PostService(
     public async Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken) =>
         await GetAsync(id, cancellationToken) is not null;
 
-    public async Task<PostResponse?> GetAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<PostDetails?> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.Get.TelemetryName());
         var post = await VisiblePosts.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);

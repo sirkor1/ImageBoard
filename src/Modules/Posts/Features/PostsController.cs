@@ -1,11 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using System.Globalization;
-using System.Text;
-using System.Text.Json.Serialization;
-using ImageBoard.Modules.Communities.Contracts;
 using ImageBoard.Modules.Identity.Contracts;
-using ImageBoard.Modules.Posts.Contracts;
-using ImageBoard.Modules.Posts.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -51,7 +45,8 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
             expectedUserId = expected;
         }
 
-        var result = await posts.CreateAsync(authorId, expectedUserId, request, cancellationToken);
+        var input = new CreatePostInput(request.Text, request.CommunityId);
+        var result = await posts.CreateAsync(authorId, expectedUserId, input, cancellationToken);
         if (result.Id is { } id)
         {
             return CreatedAtRoute("GetPost", new { id }, new CreatePostResponse(id));
@@ -97,44 +92,11 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
     [HttpGet("{id:guid}", Name = "GetPost")]
     [AllowAnonymous]
     [EndpointSummary("Прочитать доступный пост по ссылке")]
-    [ProducesResponseType<PostResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<PostDetails>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PostResponse>> GetAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<PostDetails>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var post = await posts.GetAsync(id, cancellationToken);
         return post is null ? NotFound() : Ok(post);
     }
 }
-
-/// <summary>Текст и место публикации. Явный null означает публикацию без сообщества.</summary>
-public sealed record CreatePostRequest(
-    [property: JsonRequired] Guid? CommunityId,
-    [Required, StringLength(PostLimits.TextMaxLength)] string Text) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (CommunityId == Guid.Empty)
-        {
-            yield return new("Выберите место публикации.", [nameof(CommunityId)]);
-        }
-
-        if (Text.AsSpan().ContainsAny('\0', '\uFFFE') || !Text.EnumerateRunes().Any(rune =>
-            !Rune.IsWhiteSpace(rune) && Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format)))
-        {
-            yield return new("Укажите текст поста.", [nameof(Text)]);
-        }
-    }
-}
-
-/// <summary>Идентификатор опубликованного поста.</summary>
-public sealed record CreatePostResponse(Guid Id);
-
-/// <summary>Публикация, доступная читателю по прямой ссылке.</summary>
-public sealed record PostResponse(
-    Guid Id, string Text, DateTimeOffset PublishedAt, PostAuthor Author, CommunitySummary? Community);
-
-/// <summary>Начало публикации и ссылки на пост и его сообщество в профиле автора.</summary>
-public sealed record AuthorPost(Guid Id, string Preview, DateTimeOffset PublishedAt, PostCommunity? Community);
-
-/// <summary>Порция доступных постов одного автора, начиная с самых новых.</summary>
-public sealed record AuthorPostsPage(IReadOnlyList<AuthorPost> Items, bool HasMore);

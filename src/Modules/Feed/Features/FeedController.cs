@@ -1,4 +1,3 @@
-using ImageBoard.Modules.Posts.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -31,6 +30,3 @@ public sealed class FeedController(IFreshFeed feed) : ControllerBase
         return values.Count switch { 0 => null, 1 => values[0], _ => "" };
     }
 }
-
-/// <summary>Публикации от новых к старым. На последней странице курсор отсутствует.</summary>
-public sealed record FreshFeedPage(IReadOnlyList<PostPreview> Items, string? NextCursor);

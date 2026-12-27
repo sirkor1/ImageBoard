@@ -43,8 +43,24 @@ public sealed class SourceBoundaryTests
         Assert.Equal(rejected, violations.Any(v => v.Contains("ItemsController")));
     }
 
-    private static bool IsHttp(string name) =>
-        name.EndsWith("Controller", StringComparison.Ordinal) || name.EndsWith("Request", StringComparison.Ordinal)
+    [Theory]
+    [InlineData("CreateRequest", true)]
+    [InlineData("CreatedResponse", true)]
+    [InlineData("CreateInput", false)]
+    public void ChecksServiceSignaturesWithoutRelyingOnFileNames(string model, bool rejected)
+    {
+        var dto = CSharpSyntaxTree.ParseText($"namespace Demo; public record {model}(int Id);", path: "Anything.cs");
+        var service = CSharpSyntaxTree.ParseText($$"""
+            using Payload = Demo.{{model}};
+            namespace Demo;
+            public interface IWriter { void Save(Payload value); }
+            """, path: "Another.cs");
+        Assert.Equal(rejected, Violations([dto, service]).Any(v => v.Contains("IWriter")));
+    }
+
+    private static bool IsHttp(string name) => name.EndsWith("Controller", StringComparison.Ordinal) || IsDto(name);
+
+    private static bool IsDto(string name) => name.EndsWith("Request", StringComparison.Ordinal)
         || name.EndsWith("Response", StringComparison.Ordinal);
 
     // Исходники одного модуля и его соседей доступны вместе, в том числе внутренние типы и const.
@@ -59,7 +75,18 @@ public sealed class SourceBoundaryTests
             foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
             {
                 var name = type.Identifier.ValueText;
-                if (!IsHttp(name)) continue;
+                if (!IsHttp(name))
+                {
+                    foreach (var reference in type.DescendantNodes().OfType<SimpleNameSyntax>())
+                    {
+                        if (model.GetSymbolInfo(reference).Symbol is INamedTypeSymbol target &&
+                            target.Locations.Any(l => l.IsInSource) && IsDto(target.Name))
+                            yield return $"{name} → {target.ToDisplayString()}";
+                    }
+                    continue;
+                }
+                if (tree.FilePath.Length > 0 && name + ".cs" != tree.FilePath)
+                    yield return $"{name} → {tree.FilePath}";
                 foreach (var import in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
                 {
                     if (IsStorage(import.Name?.ToString()))

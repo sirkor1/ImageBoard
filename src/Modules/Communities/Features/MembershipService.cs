@@ -6,8 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Communities.Features;
 
-internal enum LeaveResult { Left, NotFound, Owner }
-
 public sealed class MembershipService : ICommunityPermissions
 {
     private readonly CommunitiesDbContext database;
@@ -36,7 +34,7 @@ public sealed class MembershipService : ICommunityPermissions
         return true;
     }
 
-    internal async Task<MembershipResponse?> GetAsync(Guid communityId, Guid userId, CancellationToken cancellationToken)
+    internal async Task<MembershipStatus?> GetAsync(Guid communityId, Guid userId, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommunityOperation.GetMembership.TelemetryName());
         var role = await ReadRoleAsync(communityId, userId, cancellationToken);

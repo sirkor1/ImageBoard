@@ -8,17 +8,6 @@ using Npgsql;
 
 namespace ImageBoard.Modules.Comments.Features;
 
-public enum CommentRejection { PostUnavailable, ParentNotFound, NotFound, AccountChanged }
-public sealed record CreateCommentResult(CommentResponse? Item, CommentRejection? Rejection);
-
-public interface ICommentService
-{
-    Task<CreateCommentResult> CreateAsync(Guid postId, Guid authorId, Guid? expectedUserId,
-        CreateCommentRequest request, CancellationToken cancellationToken);
-    Task<CommentResponse?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken);
-    Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken);
-}
-
 internal sealed class CommentService(
     CommentsDbContext database,
     IPublicPosts posts,
@@ -28,7 +17,7 @@ internal sealed class CommentService(
     ILogger<CommentService> logger) : ICommentService
 {
     public async Task<CreateCommentResult> CreateAsync(Guid postId, Guid authorId, Guid? expectedUserId,
-        CreateCommentRequest request, CancellationToken cancellationToken)
+        CreateCommentInput input, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.Create.TelemetryName());
         if (expectedUserId.HasValue && expectedUserId != authorId)
@@ -41,7 +30,7 @@ internal sealed class CommentService(
             return Reject(CommentRejection.PostUnavailable);
         }
 
-        if (request.ParentId is { } parentId && !await database.Comments.AnyAsync(
+        if (input.ParentId is { } parentId && !await database.Comments.AnyAsync(
             row => row.PostId == postId && row.Id == parentId, cancellationToken))
         {
             return Reject(CommentRejection.ParentNotFound);
@@ -54,9 +43,9 @@ internal sealed class CommentService(
         {
             Id = Guid.NewGuid(),
             PostId = postId,
-            ParentId = request.ParentId,
+            ParentId = input.ParentId,
             AuthorId = authorId,
-            Text = request.Text.Trim(),
+            Text = input.Text.Trim(),
             // Сохраняем ту же точность до микросекунд, с которой PostgreSQL вернёт время в GET.
             CreatedAt = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond))
         };
@@ -74,7 +63,7 @@ internal sealed class CommentService(
 
         operation.Success();
         TelemetryGuard.Write(logger, static log => log.CommentCreated());
-        return new(ToResponse(comment, authors), null);
+        return new(ToDetails(comment, authors), null);
 
         CreateCommentResult Reject(CommentRejection rejection)
         {
@@ -85,7 +74,7 @@ internal sealed class CommentService(
         }
     }
 
-    public async Task<CommentResponse?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken)
+    public async Task<CommentDetails?> GetAsync(Guid postId, Guid commentId, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.Get.TelemetryName());
         if (!await posts.CanReadAsync(postId, cancellationToken))
@@ -103,12 +92,12 @@ internal sealed class CommentService(
         }
 
         var authors = await profiles.GetDisplayNamesAsync([row.AuthorId], cancellationToken);
-        var item = ToResponse(row, authors);
+        var item = ToDetails(row, authors);
         operation.Success();
         return item;
     }
 
-    public async Task<CommentResponse[]?> ListAsync(Guid postId, CancellationToken cancellationToken)
+    public async Task<CommentDetails[]?> ListAsync(Guid postId, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.List.TelemetryName());
         if (!await posts.CanReadAsync(postId, cancellationToken))
@@ -127,12 +116,12 @@ internal sealed class CommentService(
 
         var authors = await profiles.GetDisplayNamesAsync(
             rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken);
-        var items = rows.Select(row => ToResponse(row, authors)).ToArray();
+        var items = rows.Select(row => ToDetails(row, authors)).ToArray();
         operation.Success();
         return items;
     }
 
-    private static CommentResponse ToResponse(Comment row, IReadOnlyDictionary<Guid, string> authors) =>
+    private static CommentDetails ToDetails(Comment row, IReadOnlyDictionary<Guid, string> authors) =>
         new(row.Id, row.ParentId, row.Text, row.CreatedAt,
             new(row.AuthorId, authors.GetValueOrDefault(row.AuthorId) ?? "Автор недоступен"));
 }

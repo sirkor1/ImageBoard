@@ -49,6 +49,18 @@ test("главная открывает Горячее, из обеих лент
   await expect(page.getByText(post.text)).toBeVisible();
 });
 
+test("после обновления вкладки Escape возвращает фокус на прежнюю стрелку того же поста", async ({ page }) => {
+  await page.goto("/");
+  const trigger = page.getByRole("article").filter({ hasText: personal.preview }).getByRole("button", { name: "Против" });
+  await trigger.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.route("**/api/feed/hot", route => route.fulfill({ json: { items: [personal], nextCursor: null } }));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator("article .rating")).toHaveText(["Рейтинг 0"]);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
 test("сообщество загружает посты с точной границей и восстанавливает фокус после чтения", async ({ page }) => {
   const next = { ...post, id: id(6), preview: "Вечер", text: "Вечер в парке." };
   await page.route("**/api/posts/" + next.id, route => route.fulfill({ json: next }));

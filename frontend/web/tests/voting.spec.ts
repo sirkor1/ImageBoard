@@ -128,8 +128,16 @@ for (const status of [401, 409]) {
     await comments.first().getByRole("button", { name: "Против" }).click();
     await expect(comments.first()).toHaveText("0");
     await page.getByRole("group", { name: "Оценка поста" }).getByRole("button", { name: "За" }).click();
-    if (status === 401) await expect(page.getByText("Рейтинг 2").first()).toBeVisible();
-    else await expect(page.getByRole("group", { name: "Оценка поста" })).toHaveText("2");
+    const dialog = page.getByRole("dialog");
+    if (status === 401) {
+      await expect(dialog.getByRole("link", { name: "Войти" })).toBeFocused();
+      await expect(dialog.getByRole("link", { name: "Зарегистрироваться" })).toHaveAttribute("href", "/register");
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Рейтинг 2").first()).toBeVisible();
+    } else {
+      await expect(page.getByRole("group", { name: "Оценка поста" })).toHaveText("2");
+      await expect(dialog).toHaveCount(0);
+    }
     delayed.resolve();
     await expect(page.getByRole("button", { name: "Удалить" })).toHaveCount(0);
     if (status === 401) await expect(draft).toHaveCount(0);

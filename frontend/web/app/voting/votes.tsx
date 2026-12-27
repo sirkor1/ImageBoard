@@ -43,10 +43,17 @@ export function Vote({ id, kind = "post" }: { id: string; kind?: Kind }) {
   if (state === "missing") return null;
   if (state === "failed") return <Button variant="text" onClick={() => store.retry()}>Загрузить рейтинг</Button>;
 
+  function offerLogin(triggerId?: string) {
+    prompt({ action: "проголосовать", triggerId });
+  }
+
   return (
-    <Rating label={store.kind === "post" ? "Оценка поста" : "Оценка комментария"}
+    <Rating idPrefix={`vote-${kind}-${key}`} label={store.kind === "post" ? "Оценка поста" : "Оценка комментария"}
       score={state.score} choice={state.choice} pending={state.pending} error={state.error}
-      onVote={state.viewerId ? value => void store.vote(key, value) : undefined}
-      onGuestVote={state.viewerId ? undefined : () => prompt("проголосовать")} />
+      onVote={state.viewerId ? async value => {
+        const triggerId = document.activeElement?.id;
+        if (await store.vote(key, value) === "guest") offerLogin(triggerId);
+      } : undefined}
+      onGuestVote={state.viewerId ? undefined : offerLogin} />
   );
 }

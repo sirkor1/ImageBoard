@@ -181,7 +181,10 @@ class VoteStore {
         if (this.kind === "post") this.accepted.set(id, choice);
         return this.update(id, next);
       }
-      if (response.status === 401 || response.status === 409) return invalidateSession();
+      if (response.status === 401 || response.status === 409) {
+        invalidateSession();
+        return response.status === 401 ? "guest" : undefined;
+      }
       this.update(id, { ...current, error: "Голос не принят. Попробуйте ещё раз." });
     } catch {
       if (!signal.aborted) this.update(id, { ...current, error: "Не удалось подтвердить голос. Обновите страницу." });

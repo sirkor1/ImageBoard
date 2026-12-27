@@ -4,8 +4,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ActionLink, Button } from "../components/ui/controls";
 import { onSessionChange } from "./account-changes";
 
-type Action = "ответить" | "проголосовать";
-const Prompt = createContext<((action: Action) => void) | null>(null);
+type PromptRequest = { action: "ответить" | "проголосовать"; triggerId?: string };
+const Prompt = createContext<((request: PromptRequest) => void) | null>(null);
 
 export function useGuestPrompt() {
   return useContext(Prompt)!;
@@ -21,31 +21,33 @@ export function AccountLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function GuestAccess({ children }: { children: ReactNode }) {
-  const [action, setAction] = useState<Action>();
+  const [request, setRequest] = useState<PromptRequest>();
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    if (!action) return;
+    if (!request) return;
     const element = dialog.current!;
     element.showModal();
-    const unsubscribe = onSessionChange(() => setAction(undefined));
+    const unsubscribe = onSessionChange(() => setRequest(undefined));
     return () => {
       unsubscribe();
       element.close();
     };
-  }, [action]);
+  }, [request]);
 
   function close() {
     dialog.current?.close();
-    setAction(undefined);
+    // При возвращении во вкладку список мог заменить исходную кнопку новым элементом.
+    if (request?.triggerId) document.getElementById(request.triggerId)?.focus();
+    setRequest(undefined);
   }
 
   return (
-    <Prompt.Provider value={setAction}>
+    <Prompt.Provider value={setRequest}>
       {children}
-      {action && (
+      {request && (
         <dialog ref={dialog} className="account-dialog" aria-labelledby="account-title" onCancel={close}>
-          <h2 id="account-title">Чтобы {action}, нужен аккаунт</h2>
+          <h2 id="account-title">Чтобы {request.action}, нужен аккаунт</h2>
           <AccountLinks onNavigate={close} />
           <Button variant="text" onClick={close}>Вернуться к чтению</Button>
         </dialog>

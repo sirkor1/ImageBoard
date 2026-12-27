@@ -48,7 +48,8 @@ const CommentRow = memo(function CommentRow({
       <div className="comment-actions">
         {item.status === "Active" && <Vote kind="comment" id={item.id} />}
         {(userId || guest) && item.canReply && (
-          <Button variant="text" aria-haspopup={guest ? "dialog" : undefined} onClick={() => choose(item.id)}>Ответить</Button>
+          <Button id={`reply-${item.id}`} variant="text" aria-haspopup={guest ? "dialog" : undefined}
+            onClick={() => choose(item.id)}>Ответить</Button>
         )}
         {(item.hasReplies || level) && (
           <Button variant="text" aria-expanded={expanded} onClick={event => {

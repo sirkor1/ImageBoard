@@ -92,7 +92,7 @@ export function Comments({ postId, hidden, refreshPost, session }: CommentsProps
   const prompt = useGuestPrompt();
   const guest = session.state === "guest";
   const choose = useCallback((id: string) => {
-    if (guest) prompt("ответить");
+    if (guest) prompt({ action: "ответить", triggerId: `reply-${id}` });
     else form.current?.choose(id);
   }, [guest, prompt]);
   const [pending, setPending] = useState(false);

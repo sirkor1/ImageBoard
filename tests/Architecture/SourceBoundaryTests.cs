@@ -25,22 +25,35 @@ public sealed class SourceBoundaryTests
     }
 
     [Theory]
-    [InlineData("Domain", false)]
-    [InlineData("Persistence", true)]
-    public void SourceCheckSeesInlinedConstantsAndAliases(string layer, bool rejected)
+    [InlineData("Domain", false, false)]
+    [InlineData("Domain", true, false)]
+    [InlineData("Persistence", false, true)]
+    [InlineData("Persistence", true, true)]
+    public void SourceCheckSeesInlinedConstantsAndAliases(string layer, bool alias, bool rejected)
     {
+        var limits = $"Demo.{layer}.Limits";
+        var access = alias ? "L" : limits;
         var source = CSharpSyntaxTree.ParseText($$"""
-            using L = Demo.{{layer}}.Limits;
+            {{(alias ? $"using L = {limits};" : "")}}
             namespace Demo.{{layer}} { internal static class Limits { internal const int Length = 42; } }
             namespace Demo.Features
             {
-                internal class WriteRequest { public const int Limit = L.Length; }
-                internal class ItemsController { public int Get() => L.Length; }
+                internal class WriteRequest { public const int Limit = {{access}}.Length; }
+                internal class ItemsController { public int Get() => {{access}}.Length; }
             }
             """);
         var violations = Violations([source]).ToArray();
         Assert.Equal(rejected, violations.Any(v => v.Contains("WriteRequest")));
         Assert.Equal(rejected, violations.Any(v => v.Contains("ItemsController")));
+    }
+
+    [Theory]
+    [InlineData("object Get() => Microsoft.EntityFrameworkCore.EF.Functions;")]
+    [InlineData("global::Microsoft.EntityFrameworkCore.DbSet<object> Items;")]
+    public void RejectsFullyQualifiedEfAccessWithoutAnImport(string member)
+    {
+        var source = CSharpSyntaxTree.ParseText($"class ItemsController {{ {member} }}");
+        Assert.Contains(Violations([source]), v => v.Contains("ItemsController"));
     }
 
     [Theory]
@@ -89,7 +102,7 @@ public sealed class SourceBoundaryTests
                     yield return $"{name} → {tree.FilePath}";
                 foreach (var import in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
                 {
-                    if (IsStorage(import.Name?.ToString()))
+                    if (IsStorageName(import.Name))
                         yield return $"{name} → {import.Name}";
                 }
                 foreach (var identifier in type.DescendantNodes().OfType<SimpleNameSyntax>())
@@ -97,6 +110,9 @@ public sealed class SourceBoundaryTests
                     var symbol = model.GetSymbolInfo(identifier).Symbol;
                     if (symbol is not null && IsStorage(symbol.ContainingNamespace?.ToDisplayString()))
                         yield return $"{name} → {symbol.ToDisplayString()}";
+                    // Без ссылки на сборку EF полное имя может не разрешиться в символ.
+                    if (identifier.Identifier.ValueText == "EntityFrameworkCore" && IsStorageName(identifier.Parent))
+                        yield return $"{name} → {identifier.Parent}";
                     if (identifier.Identifier.ValueText.EndsWith("DbContext", StringComparison.Ordinal))
                         yield return $"{name} → {identifier}";
                 }
@@ -104,6 +120,12 @@ public sealed class SourceBoundaryTests
         }
     }
 
+    private static bool IsStorageName(SyntaxNode? node) =>
+        node != null && IsStorage(string.Concat(node.DescendantTokens().Select(t => t.ValueText))
+            .Replace("global::", "", StringComparison.Ordinal));
+
     private static bool IsStorage(string? name) =>
-        name?.Split('.').Contains("Persistence") == true || name?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true;
+        name?.Split('.').Contains("Persistence") == true ||
+        name == "Microsoft.EntityFrameworkCore" ||
+        name?.StartsWith("Microsoft.EntityFrameworkCore.", StringComparison.Ordinal) == true;
 }

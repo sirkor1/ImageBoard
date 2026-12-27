@@ -34,6 +34,26 @@ public sealed class ModuleSchemaTests(IdentityPostgresFixture fixture) : IClassF
     public static IEnumerable<object[]> Owners => ModuleDatabases.Schemas.Select(s => new object[] { s });
 
     [Fact]
+    public async Task DatabaseExtensionsMustAllowInsertsFromTheModel()
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("""
+            ALTER TABLE posts.posts ADD COLUMN optional_value text,
+                ADD COLUMN supplied_value integer NOT NULL DEFAULT 0;
+            CREATE INDEX ix_extra_post ON posts.posts(optional_value);
+            """, connection);
+        await command.ExecuteNonQueryAsync();
+        await CheckAsync(connection, "posts");
+
+        command.CommandText = "ALTER TABLE posts.posts ADD COLUMN required_value text NOT NULL";
+        await command.ExecuteNonQueryAsync();
+        var error = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => CheckAsync(connection, "posts"));
+        Assert.Contains("posts.posts.required_value", error.Message);
+    }
+
+    [Fact]
     public async Task ChangedOrderReportsTheIndex()
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
@@ -71,12 +91,13 @@ public sealed class ModuleSchemaTests(IdentityPostgresFixture fixture) : IClassF
                    CASE WHEN a.attidentity <> '' THEN ' IDENTITY'
                         WHEN a.attgenerated <> '' THEN ' GENERATED'
                         WHEN a.atthasdef THEN ' DEFAULT ' || pg_get_expr(d.adbin, d.adrelid)
-                        ELSE '' END
+                        ELSE '' END,
+                   a.attnotnull AND NOT a.atthasdef AND a.attidentity = '' AND a.attgenerated = '' AS requires_value
             FROM pg_attribute a
             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
             WHERE a.attrelid = to_regclass(@name) AND a.attnum > 0 AND NOT a.attisdropped
             UNION ALL
-            SELECT 'key', conname, pg_get_constraintdef(oid)
+            SELECT 'key', conname, pg_get_constraintdef(oid), false
             FROM pg_constraint
             WHERE conrelid = to_regclass(@name) AND contype IN ('p', 'u', 'f') AND convalidated
             UNION ALL
@@ -86,7 +107,7 @@ public sealed class ModuleSchemaTests(IdentityPostgresFixture fixture) : IClassF
                        SELECT pg_get_indexdef(c.oid, n, true) ||
                               CASE WHEN (i.indoption[n-1] & 1) = 1 THEN ' DESC' ELSE '' END
                        FROM generate_series(1, i.indnkeyatts) n ORDER BY n
-                   ), ', ') || COALESCE(' WHERE ' || pg_get_expr(i.indpred, i.indrelid, true), '')
+                   ), ', ') || COALESCE(' WHERE ' || pg_get_expr(i.indpred, i.indrelid, true), ''), false
             FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
             WHERE i.indrelid = to_regclass(@name) AND i.indisvalid AND i.indisready
             """, connection);
@@ -95,7 +116,11 @@ public sealed class ModuleSchemaTests(IdentityPostgresFixture fixture) : IClassF
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            actual.Add((reader.GetString(0), reader.GetString(1)), reader.GetString(2));
+            var member = reader.GetString(1);
+            if (reader.GetBoolean(3))
+                Assert.True(table.Columns.Any(c => c.Name == member),
+                    $"{name}.{member} требует значения при вставке, но отсутствует в модели EF.");
+            actual.Add((reader.GetString(0), member), reader.GetString(2));
         }
         Assert.True(actual.Count > 0, $"Не найдена таблица {name}");
         void Check(string kind, string obj, string expected)

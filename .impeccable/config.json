@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "docs/prototypes/dvp-88/gallery.css"
+        ],
+        "createdAt": "2026-12-27T09:45:58.464Z",
+        "reason": "У кнопок переключателя сценариев .controls button все радиусы равны 0 px. Нижняя линия 3 px отмечает выбранный сценарий. Проверены все пять кнопок в Chromium при ширине 412 и 1280 px."
+      }
+    ]
+  }
+}

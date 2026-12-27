@@ -133,13 +133,26 @@ public sealed partial class PostTests
     }
 
     [Fact]
+    public async Task EmptyTagsAndTheLengthBoundaryAreValid()
+    {
+        using var owner = fixture.CreateClient();
+        await SignInAsync(owner);
+        foreach (var tags in new[] { Array.Empty<string>(), new[] { new string('я', 32) } })
+        {
+            using var response = await owner.PostAsJsonAsync(Posts, new { text = Text, communityId = (Guid?)null, tags });
+            var post = await owner.GetFromJsonAsync<JsonElement>($"{Posts}/{await ReadIdAsync(response)}");
+            Assert.Equal(tags, post.GetProperty("tags").Deserialize<string[]>());
+        }
+    }
+
+    [Fact]
     public async Task InvalidTagFieldsNeverCreatePosts()
     {
         using var owner = fixture.CreateClient();
         await SignInAsync(owner);
         var before = await CountAsync();
         foreach (var tags in new object?[] { null, "cinema", new object?[] { null }, new[] { 1 },
-            new[] { "" }, new[] { "-A" }, new[] { "A_" }, new[] { "##film" }, new[] { "a!" },
+            new[] { "" }, new[] { "-A" }, new[] { "A_" }, new[] { "##film" }, new[] { "a!" }, new[] { "a\ufffeb" },
             new[] { new string('я', 33) }, Enumerable.Repeat("a", 6).ToArray() })
         {
             using var response = await owner.PostAsJsonAsync(Posts, new { text = Text, communityId = (Guid?)null, tags });
@@ -148,5 +161,7 @@ public sealed partial class PostTests
             Assert.Contains(errors.EnumerateObject(), field => field.Name.Contains("tags", StringComparison.OrdinalIgnoreCase));
         }
         Assert.Equal(before, await CountAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"{Posts}/by-tag?tag=a%EF%BF%BEb")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsync(Ignored + "/a%EF%BF%BEb", null)).StatusCode);
     }
 }

@@ -22,7 +22,7 @@ public static class TagKey
 
     public static string? Normalize(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (string.IsNullOrWhiteSpace(value) || value.Contains('\uFFFE')) return null;
         var text = value.Trim();
         if (text.StartsWith('#')) text = text[1..];
 

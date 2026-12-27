@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionLink, Button, Field, Message } from "../../components/ui/controls";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { accountChanges } from "../account-changes";
@@ -126,13 +127,13 @@ export function SessionPanel() {
         <h1 id="login-title">Вход</h1>
         {loadFailed ? (
           <>
-            <p role="alert" className="error">Не удалось проверить сессию.</p>
-            <button type="button" onClick={() => {
+            <Message kind="error">Не удалось проверить сессию.</Message>
+            <Button onClick={() => {
               setLoadFailed(false);
               setLoadAttempt((attempt) => attempt + 1);
-            }}>Попробовать ещё раз</button>
+            }}>Попробовать ещё раз</Button>
           </>
-        ) : <p role="status">Проверяем сессию…</p>}
+        ) : <Message>Проверяем сессию…</Message>}
       </section>
     );
   }
@@ -143,10 +144,10 @@ export function SessionPanel() {
         <h1 id="session-title">Вы вошли</h1>
         <p><strong><AuthorLink userId={session.userId}
           displayName={author?.userId === session.userId ? author.displayName : session.username} /></strong></p>
-        <p><Link href="/posts/new">Написать пост</Link></p>
-        <p><Link href="/communities/new">Создать сообщество</Link></p>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="button" onClick={signOut} disabled={pending}>{pending ? "Выходим…" : "Выйти"}</button>
+        <p><ActionLink href="/posts/new">Написать пост</ActionLink></p>
+        <p><ActionLink variant="secondary" href="/communities/new">Создать сообщество</ActionLink></p>
+        {error && <Message kind="error">{error}</Message>}
+        <Button variant="text" onClick={signOut} pending={pending}>{pending ? "Выходим…" : "Выйти"}</Button>
       </section>
     );
   }
@@ -155,16 +156,11 @@ export function SessionPanel() {
     <section className="card" aria-labelledby="login-title">
       <h1 id="login-title">Вход</h1>
       <form method="post" onSubmit={signIn} aria-busy={pending}>
-        <div className="field">
-          <label htmlFor="username">Имя пользователя</label>
-          <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
-        </div>
-        <div className="field">
-          <label htmlFor="password">Пароль</label>
-          <input id="password" name="password" type="password" autoComplete="current-password" required />
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" disabled={pending}>{pending ? "Входим…" : "Войти"}</button>
+        <Field id="username" label="Имя пользователя" name="username" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} required />
+        <Field id="password" label="Пароль" name="password" type="password" autoComplete="current-password" required />
+        {error && <Message kind="error">{error}</Message>}
+        <Button type="submit" pending={pending}>{pending ? "Входим…" : "Войти"}</Button>
       </form>
       <p>Нет учётной записи? <Link href="/register">Зарегистрироваться</Link></p>
     </section>

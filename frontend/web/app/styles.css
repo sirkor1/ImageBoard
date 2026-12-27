@@ -37,18 +37,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
-  padding: clamp(2rem, 8vw, 5rem) 1rem;
+  padding: clamp(2rem, 6vw, 4rem) var(--gutter);
 }
 
 .card {
   width: min(100%, var(--form-width));
   min-width: 0;
-  padding: clamp(1.25rem, 5vw, 2.5rem);
-  border: 1px solid var(--line);
-  border-radius: 1rem;
-  background: var(--surface);
+  padding-block: calc(3 * var(--step));
 }
 
+.card h1 { margin-bottom: calc(6 * var(--step)); }
+.card form + p { margin-block: calc(6 * var(--step)); }
+.card[aria-labelledby="session-title"] .action { width: 100%; }
 
 .post { width: min(100%, 42rem); min-width: 0; overflow-wrap: anywhere; }
 .post :is(form, .field, select) { min-width: 0; }

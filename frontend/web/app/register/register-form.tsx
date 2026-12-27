@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Field, Message } from "../../components/ui/controls";
 import { useState, type FormEvent } from "react";
 
 type FieldErrors = Partial<Record<"username" | "password", string[]>>;
@@ -13,6 +14,7 @@ export function RegisterForm() {
 
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const username = String(fields.get("username") ?? "");
@@ -68,39 +70,20 @@ export function RegisterForm() {
   return (
     <section className="card" aria-labelledby="registration-title">
       <h1 id="registration-title">Создать учётную запись</h1>
-      <form method="post" onSubmit={register} aria-busy={pending}>
-        <div className="field">
-          <label htmlFor="username">Имя пользователя</label>
-          <input
-            id="username"
-            name="username"
-            type="text"
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            required
-            aria-invalid={Boolean(usernameError)}
-            aria-describedby={usernameError ? "username-hint username-error" : "username-hint"}
-          />
-          <p id="username-hint" className="hint">От 3 до 32 латинских букв, цифр или знаков подчёркивания.</p>
-          {usernameError && <p id="username-error" className="error">{usernameError}</p>}
-        </div>
-        <div className="field">
-          <label htmlFor="password">Пароль</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            required
-            aria-invalid={Boolean(passwordError)}
-            aria-describedby={passwordError ? "password-hint password-error" : "password-hint"}
-          />
-          <p id="password-hint" className="hint">От 15 до 128 символов, включая хотя бы один непробельный.</p>
-          {passwordError && <p id="password-error" className="error">{passwordError}</p>}
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" disabled={pending}>{pending ? "Регистрация…" : "Зарегистрироваться"}</button>
+      <form method="post" onSubmit={register} aria-busy={pending} onInput={event => {
+        if (event.target instanceof HTMLInputElement) {
+          const key = event.target.name;
+          setFieldErrors(current => ({ ...current, [key]: undefined }));
+          setError(undefined);
+        }
+      }}>
+        <Field id="username" label="Имя пользователя" name="username" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} required error={usernameError}
+          hint="От 3 до 32 латинских букв, цифр или знаков подчёркивания." />
+        <Field id="password" label="Пароль" name="password" type="password" autoComplete="new-password"
+          required error={passwordError} hint="От 15 до 128 символов, включая хотя бы один непробельный." />
+        {error && <Message kind="error">{error}</Message>}
+        <Button type="submit" pending={pending}>{pending ? "Регистрация…" : "Зарегистрироваться"}</Button>
       </form>
     </section>
   );

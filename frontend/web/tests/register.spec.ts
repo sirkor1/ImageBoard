@@ -56,3 +56,23 @@ test("ошибка валидации API привязана к полю пар�
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Проверьте данные регистрации.");
   await expect(input).toHaveAccessibleDescription(/Введите от 15 до 128 символов/);
 });
+
+test("длинное имя, менеджер паролей и блокировка повторной отправки", async ({ page }) => {
+  const confirm = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route(api, async route => {
+    count++;
+    await confirm.promise;
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await fillForm(page);
+  await page.getByLabel("Имя пользователя").fill("W".repeat(32));
+  await expect(page.getByLabel("Пароль", { exact: true })).toHaveAttribute("autocomplete", "new-password");
+  await page.getByRole("button", { name: "Зарегистрироваться" }).dblclick();
+  await expect(page.getByRole("button", { name: "Регистрация…" })).toHaveAttribute("aria-busy", "true");
+  confirm.resolve();
+  await expect(page.getByRole("status")).toContainText("W".repeat(32));
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(count).toBe(1);
+});

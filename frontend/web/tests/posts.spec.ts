@@ -291,3 +291,22 @@ test("ответ с другим ID не показывается под зап�
   await page.goto("/posts/bad-id");
   await expect(page.getByRole("heading", { name: "Пост недоступен" })).toBeVisible();
 });
+
+test("у гостя длинные имена и текст справа налево не обрезают дату и ссылки", async ({ page }) => {
+  const name = "Ю".repeat(100);
+  const displayName = "А".repeat(64);
+  const story = "سلام\n\n" + "я".repeat(500);
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: {
+    ...post, community: { ...community, name }, author: { ...author, displayName }, text: story,
+  } }));
+  await page.goto(path);
+  await page.addStyleTag({ content: ":root { font-size: 150% }" });
+  await expect(page.getByRole("link", { name })).toHaveAttribute("href", `/communities/${community.id}`);
+  await expect(page.getByRole("link", { name: displayName })).toHaveAttribute("href", `/users/${author.userId}`);
+  await expect(page.locator("time")).toHaveAttribute("datetime", post.publishedAt);
+  await expect(page.locator(".post-text")).toHaveCSS("direction", "rtl");
+  await expect(page.locator(".post-text")).toHaveCSS("white-space", "pre-wrap");
+  expect(await page.locator(".post-text").textContent()).toBe(story);
+  await expectFits(page);
+});

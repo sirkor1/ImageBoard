@@ -53,20 +53,18 @@
 .post { width: min(100%, var(--measure)); }
 .post form, .post .field { grid-template-columns: minmax(0, 1fr); }
 .post form > a { justify-self: start; }
-.post a { color: var(--action); font-weight: 650; }
-.post .field-footer, .post-meta {
+.post a:not(.action, h1 a) { font-weight: 600; }
+.post .field-footer {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: calc(2 * var(--step)) calc(4 * var(--step));
   flex-wrap: wrap;
 }
-.post-meta { border-bottom: 1px solid var(--line); padding-bottom: 1rem; }
-.post-meta h1 { margin: 0; font-size: 1.25rem; }
-.post-meta time { font-size: 0.875rem; color: var(--muted); }
-.post-text { margin: 1.5rem 0 0; line-height: 1.65; white-space: pre-wrap; }
-.post > .error { margin-bottom: 1rem; }
-.post > :last-child { margin-bottom: 0; }
+.post-meta h1 { font-size: var(--subtitle); }
+.post-text { margin: calc(6 * var(--step)) 0 0; }
+.post > .error { margin-bottom: calc(4 * var(--step)); }
+
 .comments { margin-top: 2rem; border-top: 1px solid var(--line); }
 .comments h2 { font-size: 1.15rem; margin: 1.5rem 0 1rem; }
 .comments h2 span { color: var(--muted); font-size: 0.9rem; margin-left: 0.4rem; }

@@ -324,3 +324,57 @@ test("в узком окне видно полное место публикац
   await expect(page.getByRole("combobox")).toHaveAccessibleDescription(/«Свежем»/);
   await expectFits(page);
 });
+
+test("DVP-117 неверный адрес даёт 404 и noindex без API", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", r => { if (r.url().includes("/api/")) calls.push(r.method()); });
+  const result = await page.goto("/posts/invalid");
+  expect(result?.status()).toBe(404);
+  await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute("content", /noindex/);
+  await expect(page.locator("h1")).toHaveText("Пост недоступен");
+  expect(calls).toEqual([]);
+});
+
+for (const destination of ["none", community.id]) {
+  test(`DVP-108 конфликт без сигнала очищает черновик ${destination}`, async ({ page }) => {
+    let viewer = author.userId;
+    const sent: (string | null)[] = [];
+    await page.route("**/api/identity/session", route => route.fulfill({ json: { userId: viewer, username: "reader" } }));
+    await page.route(choices, route => route.fulfill({ json: [community] }));
+    await page.route(posts, async route => {
+      sent.push(await route.request().headerValue("X-Expected-User-Id"));
+      await route.fulfill({ status: 409, json: { code: "account_changed" } });
+    });
+    await page.goto("/posts/new?communityId=" + community.id);
+    await page.getByRole("combobox").selectOption(destination);
+    await page.getByLabel("Текст поста").fill(text);
+    viewer = "762a74be-68ab-4ce8-9423-c82bc6c23edd";
+    await page.getByRole("button", { name: "Опубликовать" }).press("Enter");
+    await expect(page.getByLabel("Текст поста")).toHaveValue("");
+    await expect(page.locator("option", { hasText: community.name })).toHaveCount(1);
+    await expect(page.getByRole("combobox")).toHaveValue("");
+    expect(sent).toEqual([author.userId]);
+  });
+}
+
+for (const status of [200, 500]) {
+  test(`DVP-120 ввод и выбор вне сообщества до ответа ${status}`, async ({ page }) => {
+    const wait = Promise.withResolvers<void>();
+    await page.route(choices, async route => {
+      await wait.promise;
+      await route.fulfill({ status, json: [community] });
+    });
+    await page.goto("/posts/new?communityId=" + community.id);
+    const input = page.getByLabel("Текст поста");
+    await expect(input).toBeEditable();
+    await input.fill(text);
+    await page.getByRole("combobox").selectOption("none");
+    await input.focus();
+    wait.resolve();
+    if (status === 500) await expect(page.getByText(/Не удалось загрузить сообщества/)).toBeVisible();
+    else await expect(page.locator("option", { hasText: community.name })).toHaveCount(1);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(text);
+    await expect(page.getByRole("combobox")).toHaveValue("none");
+  });
+}

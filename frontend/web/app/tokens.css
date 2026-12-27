@@ -1,0 +1,34 @@
+:root {
+  --page: #fcfcf9;
+  --surface: #ffffff;
+  --ink: #1d312d;
+  --muted: #546962;
+  --action: #00644f;
+  --action-hover: #004435;
+  --line: #cfdcd5;
+  --field-border: #657a73;
+  --soft: #dcefe5;
+  --error: #aa233a;
+  --focus: #8b3db9;
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-reading: Georgia, "Times New Roman", serif;
+  --text-small: 0.875rem;
+  --text-ui: 1rem;
+  --text-reading: 1.25rem;
+  --leading-reading: 1.65;
+  --title: 2.5rem;
+  --subtitle: 1.5rem;
+  --step: 0.25rem;
+  --gutter: clamp(1.125rem, 4vw, 2rem);
+  --measure: 43rem;
+  --form-width: 30rem;
+  --control-height: 2.75rem;
+  --radius: 0.45rem;
+}
+
+@media (max-width: 42rem) {
+  :root {
+    --title: 2rem;
+    --text-reading: 1.125rem;
+  }
+}

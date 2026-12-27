@@ -106,7 +106,14 @@ DELETE {{api}}/api/identity/session
 GET {{api}}/api/posts/{{postId}}
 
 ### Обсуждение доступно и после выхода
-GET {{api}}/api/posts/{{postId}}/comments
+GET {{api}}/api/posts/{{postId}}/comments/page?limit=20
+
+### Прямые ответы. Для следующей порции добавь cursor из nextCursor.
+GET {{api}}/api/posts/{{postId}}/comments/page?parentId={{commentId}}&limit=20
+
+### Удалить текст своей тестовой реплики без удаления ответов
+DELETE {{api}}/api/posts/{{postId}}/comments/{{commentId}}
+X-Expected-User-Id: {{userId}}
 
 ### Свежее. При наличии nextCursor передай его в параметре cursor для следующей страницы.
 GET {{api}}/api/feed/fresh?limit=2

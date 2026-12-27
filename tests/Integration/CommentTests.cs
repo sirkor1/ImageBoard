@@ -9,7 +9,7 @@ namespace ImageBoard.IntegrationTests;
 
 [Collection("Telemetry")]
 [Trait("Category", "Docker")]
-public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
+public sealed partial class CommentTests(IdentityPostgresFixture fixture) : IClassFixture<IdentityPostgresFixture>
 {
     private const string Text = "PrivateCommentMarker\n<b>Обсуждение</b>";
 
@@ -67,7 +67,8 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
             Assert.True(response.Headers.CacheControl?.NoStore);
             var item = Assert.IsType<Item>(await response.Content.ReadFromJsonAsync<Item>());
-            Assert.NotEqual(Guid.Empty, item.Id);
+            Assert.Equal(7, item.Id.Version);
+            Assert.Equal(item.CreatedAt.ToUnixTimeMilliseconds(), Convert.ToInt64(item.Id.ToString("N")[..12], 16));
             Assert.Equal($"{path}/{item.Id}", response.Headers.Location?.OriginalString);
             using var fetched = await guest.GetAsync(response.Headers.Location);
             Assert.Equal(HttpStatusCode.OK, fetched.StatusCode);
@@ -227,6 +228,33 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task DepthLimitAllowsLastLevelButNeverInsertsBeyondIt()
+    {
+        using var client = fixture.CreateClient();
+        await SignInAsync(client);
+        var path = PathFor(await CreatePostAsync(client));
+        Guid? parent = null;
+        for (var depth = 0; depth <= 100; depth++)
+        {
+            using var response = await client.PostAsJsonAsync(path, new { text = Text, parentId = parent });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var entry = Assert.IsType<Entry>(await response.Content.ReadFromJsonAsync<Entry>());
+            Assert.Equal(depth, entry.Depth);
+            Assert.Equal(depth < 100, entry.CanReply);
+            Assert.Equal(parent, entry.ParentId);
+            parent = entry.Id;
+        }
+        fixture.Telemetry.Clear();
+        using var rejected = await client.PostAsJsonAsync(path, new { text = Text, parentId = parent });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(problem.GetProperty("errors").TryGetProperty("parentId", out _));
+        fixture.Telemetry.AssertOperations("comments.create", "rejected/depth_limit");
+        Assert.Equal(101, (await ReadAsync(client, path)).Length);
+        Assert.Empty((await ReadPageAsync(client, $"{path}/page?parentId={parent}")).Items);
+    }
+
+    [Fact]
     public async Task GuestForgedAuthorAndInvalidInputCannotWrite()
     {
         using var owner = fixture.CreateClient();
@@ -294,6 +322,12 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
                 signals.AssertOperations("comments.get", "incomplete");
                 Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
                 signals.AssertNoLeaks("permission denied", "Host=", "db.query.text");
+
+                signals.Clear();
+                using var page = await client.GetAsync(path + "/page");
+                Assert.Equal(HttpStatusCode.InternalServerError, page.StatusCode);
+                signals.AssertOperations("comments.page", "incomplete");
+                signals.AssertNoLeaks("permission denied", "Host=", "db.query.text");
             }
         }
         finally
@@ -330,7 +364,7 @@ public sealed class CommentTests(IdentityPostgresFixture fixture) : IClassFixtur
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         if (path.EndsWith("/comments", StringComparison.Ordinal))
         {
-            Assert.Equal(["author", "createdAt", "id", "parentId", "text"],
+            Assert.Equal(["author", "canReply", "createdAt", "depth", "hasReplies", "id", "parentId", "status", "text"],
                 body.EnumerateObject().Select(field => field.Name).Order(StringComparer.Ordinal));
         }
         else

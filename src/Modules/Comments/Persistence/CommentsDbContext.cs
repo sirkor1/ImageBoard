@@ -19,6 +19,8 @@ internal sealed class CommentsDbContext(DbContextOptions<CommentsDbContext> opti
         comment.Property(row => row.AuthorId).HasColumnName("author_id");
         comment.Property(row => row.Text).HasColumnName("text").HasMaxLength(CommentLimits.TextMaxLength);
         comment.Property(row => row.CreatedAt).HasColumnName("created_at");
+        comment.Property(row => row.Depth).HasColumnName("depth");
+        comment.Property(row => row.Status).HasColumnName("status").HasConversion<short>();
         comment.HasOne<Comment>().WithMany()
             .HasForeignKey(row => new { row.PostId, row.ParentId })
             .HasPrincipalKey(row => new { row.PostId, row.Id })
@@ -36,5 +38,7 @@ internal sealed class Comment
     public required Guid? ParentId { get; init; }
     public required Guid AuthorId { get; init; }
     public required string Text { get; init; }
+    public required short Depth { get; init; }
+    public required CommentStatus Status { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
 }

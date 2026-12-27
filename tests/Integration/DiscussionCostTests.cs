@@ -37,10 +37,11 @@ public sealed class DiscussionCostTests(ITestOutputHelper output) : IAsyncLifeti
             FROM generate_series(1, 16) n;
             INSERT INTO posts.posts(id, author_id, text, published_at, is_hidden)
             VALUES (@post, lpad('1', 32, '0')::uuid, 'Topic', '2026-01-01Z', false);
-            INSERT INTO comments.comments(id, post_id, parent_id, author_id, text, created_at)
+            INSERT INTO comments.comments(id, post_id, parent_id, author_id, text, created_at, depth, status)
             SELECT lpad(n::text, 32, '0')::uuid, @post,
                 CASE WHEN n > 1 THEN lpad((CASE WHEN @deep THEN n-1 ELSE 1 END)::text, 32, '0')::uuid END,
-                lpad((1 + n % 16)::text, 32, '0')::uuid, repeat('x', 160), '2026-01-01T00:00:00Z'
+                lpad((1 + n % 16)::text, 32, '0')::uuid, repeat('x', 160), '2026-01-01T00:00:00Z',
+                CASE WHEN @deep THEN n-1 WHEN n = 1 THEN 0 ELSE 1 END, 0
             FROM generate_series(1, @size) n;
             """, db);
         seed.Parameters.AddWithValue("post", post);

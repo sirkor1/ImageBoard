@@ -140,12 +140,12 @@ function ProfileEditor({ profile, profileUrl, onSaved }: {
     <form className="profile-editor" method="post" onSubmit={saveProfile} aria-label="Редактирование профиля" aria-busy={pending}>
       <h2>Редактирование профиля</h2>
       <Field label="Отображаемое имя" id="displayName" name="displayName" maxLength={64}
-        hint="До 64 символов." value={displayName} disabled={pending} onChange={(event) => {
+        hint="До 64 символов. Если оставить поле пустым, будет видно имя пользователя." value={displayName} disabled={pending} onChange={(event) => {
           setNotice(undefined);
           setDisplayName(event.target.value);
         }} />
       <Field as="textarea" label="О себе" id="bio" name="bio" rows={4} maxLength={500}
-        hint="До 500 символов." value={bio} disabled={pending} onChange={(event) => {
+        hint="До 500 символов. Описание видят все." value={bio} disabled={pending} onChange={(event) => {
           setNotice(undefined);
           setBio(event.target.value);
         }} />

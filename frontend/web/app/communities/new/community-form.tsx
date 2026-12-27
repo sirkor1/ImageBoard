@@ -56,6 +56,7 @@ export function CommunityForm() {
 
   return (
     <form method="post" onSubmit={create} onInput={() => setError(undefined)} aria-busy={pending}>
+      <p className="hint">Для создания сообщества нужен вход в аккаунт.</p>
       <Field label="Название" id="name" name="name" maxLength={100} required disabled={pending}
         readOnly={createdWithoutLink} aria-invalid={error === "taken"}
         aria-describedby={error === "taken" || error === "invalid" ? "community-error" : undefined}

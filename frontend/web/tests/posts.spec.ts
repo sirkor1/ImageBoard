@@ -310,3 +310,17 @@ test("у гостя длинные имена и текст справа нал�
   expect(await page.locator(".post-text").textContent()).toBe(story);
   await expectFits(page);
 });
+
+test("в узком окне видно полное место публикации и кто прочитает запись", async ({ page }) => {
+  const name = "Ю".repeat(100);
+  await page.route(choices, route => route.fulfill({ json: [{ ...community, name }] }));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(`/posts/new?communityId=${community.id}`);
+  await page.addStyleTag({ content: ":root { font-size: 200% }" });
+  await expect(page.getByRole("combobox")).toHaveValue(community.id);
+  const rules = page.getByRole("link", { name: /Правила сообщества/ });
+  await expect(rules).toContainText(name);
+  await expect(rules).toHaveAttribute("href", `/communities/${community.id}`);
+  await expect(page.getByRole("combobox")).toHaveAccessibleDescription(/«Свежем»/);
+  await expectFits(page);
+});

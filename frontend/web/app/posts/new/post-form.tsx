@@ -85,7 +85,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
     }
   }, [choices]);
 
-  const selected = Array.isArray(choices) && choices.some(choice => choice.id === destination);
+  const selected = Array.isArray(choices) ? choices.find(choice => choice.id === destination) : undefined;
   const withoutCommunity = destination === "none";
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -139,7 +139,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
       <Field as="select" label="Где опубликовать" id="destination" required disabled={locked}
         value={selected || withoutCommunity ? destination : ""}
         onChange={event => { setDestination(event.target.value); setError(undefined); }}
-        hint={selected || withoutCommunity ? "Пост появится в вашем публичном профиле."
+        hint={selected || withoutCommunity ? "Пост увидят все в «Свежем» и в вашем профиле."
           : destination && choices !== "failed" ? "Публикация в выбранном сообществе недоступна. Выберите другое место." : undefined}>
         <option value="" disabled>Выберите место публикации</option>
         <option value="none">Без сообщества</option>
@@ -149,7 +149,11 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
           </optgroup>
         )}
       </Field>
-      {selected && <Link href={`/communities/${destination}`} target="_blank">Правила сообщества ↗</Link>}
+      {selected && (
+        <Link href={`/communities/${destination}`} target="_blank">
+          Правила сообщества «<bdi>{selected.name}</bdi>» ↗
+        </Link>
+      )}
       {choices === "failed" && (
         <>
           <Message kind="error">Не удалось загрузить сообщества. Можно опубликовать без сообщества.</Message>
@@ -166,7 +170,7 @@ function PostEditor({ initialId, choices, refresh }: { initialId: string; choice
         </div>} />
       {error && (
         <p id="post-error" className="error" role="alert">
-          {error === "invalid" && "Проверьте текст поста. Он не должен быть пустым."}
+          {error === "invalid" && "Проверьте текст поста. Одних пробелов или невидимых знаков недостаточно."}
           {error === "session" && <>Сессия завершена. <Link href="/login" target="_blank">Войдите снова</Link>.</>}
           {error === "denied" && "Вы больше не можете публиковать в этом сообществе. Проверьте участие или выберите другое место."}
           {error === "failed" && "Не удалось подтвердить публикацию. Повторная отправка может создать копию."}

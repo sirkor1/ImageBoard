@@ -59,3 +59,19 @@ test("шапка сохраняет ссылки и порядок фокуса 
     expect((await feed.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
 });
+
+test("формы при 320 px и 200% сохраняют подписи и доступные действия без прокрутки по горизонтали", async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const path of ["/", "/login", "/communities/new"]) {
+    await page.goto(path);
+    if (path === "/") await expect(page).toHaveURL("/register");
+    await page.addStyleTag({ content: ":root { font-size: 200% }" });
+    const form = page.locator("form");
+    await expect(form.getByRole("button")).toBeEnabled();
+    await expect(form.getByRole("textbox").first()).toHaveAccessibleName(/.+/);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  }
+});

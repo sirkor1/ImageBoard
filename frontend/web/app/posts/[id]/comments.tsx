@@ -176,7 +176,8 @@ function CommentForm({ ref, url, byId, session, onAccountChanged, refresh, saved
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!signedIn || !session.userId || pending || (parentId && !target)) return;
-    if (!hasContent(text) || text.length > limit) return setError("Проверьте текст комментария.");
+    if (!hasContent(text)) return setError("Проверьте текст комментария. Одних пробелов или невидимых знаков недостаточно.");
+    if (text.length > limit) return setError("Проверьте текст комментария.");
     const request = new AbortController();
     submission.current = request;
     setPending(true);

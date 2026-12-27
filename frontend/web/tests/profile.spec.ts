@@ -225,3 +225,27 @@ test("неполное сообщество не превращает запис
   await expect(page.getByText("Не удалось загрузить посты.")).toBeVisible();
   await expect(page.getByText(older.preview)).toHaveCount(0);
 });
+
+test("после ошибок 400, 401 и 500 владелец может сохранить прежний черновик", async ({ page }) => {
+  let saves = 0;
+  await page.route(sessionApi, route => route.fulfill({ json: user }));
+  await page.route(profileApi, route => {
+    if (route.request().method() !== "PUT") return route.fulfill({ json: profile });
+    const status = [400, 401, 500, 200][saves++];
+    return route.fulfill({ status, json: { ...profile, bio: "Обновление" } });
+  });
+  await page.goto(profilePath);
+  const input = page.getByLabel("О себе");
+  const save = page.getByRole("button", { name: "Сохранить профиль" });
+  await input.fill("Обновление");
+  for (const reason of ["Проверьте", "Сессия истекла", "Не удалось сохранить"]) {
+    await save.press("Enter");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(reason);
+    await expect(input).toHaveValue("Обновление");
+    await expect(page.getByText(profile.bio)).toBeVisible();
+  }
+  await save.press("Enter");
+  await expect(page.getByText("Профиль сохранён.")).toBeVisible();
+  await expect(page.locator("p.reading-text")).toHaveText("Обновление");
+  expect(saves).toBe(4);
+});

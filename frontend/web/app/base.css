@@ -39,7 +39,7 @@ input, textarea, select {
 textarea { resize: vertical; }
 :is(input, textarea, select)[aria-invalid="true"] { border-color: var(--error); }
 .hint, .error { margin: 0; font-size: var(--text-small); }
-.hint { color: var(--muted); }
+.hint { color: var(--muted); text-wrap: pretty; }
 .error { color: var(--error); }
 button {
   padding: calc(2 * var(--step)) calc(4 * var(--step));

@@ -15,10 +15,21 @@ internal sealed class AccountDirectory(IdentityDbContext database, OperationObse
         return exists;
     }
 
-    public Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken) =>
-        database.Accounts.Where(account => account.Id == userId)
+    public async Task<string?> GetUsernameAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(IdentityOperation.Username.TelemetryName());
+        var username = await database.Accounts.Where(account => account.Id == userId)
             .Select(account => account.Username)
             .SingleOrDefaultAsync(cancellationToken);
+        if (username is null)
+        {
+            operation.Rejected(IdentityRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        operation.Success();
+        return username;
+    }
 
     public async Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(
         Guid[] userIds, CancellationToken cancellationToken)

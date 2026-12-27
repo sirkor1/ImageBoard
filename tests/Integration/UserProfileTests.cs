@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageBoard.Modules.Identity.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace ImageBoard.IntegrationTests;
@@ -43,6 +46,7 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         await AssertProfileAsync(afterReset, userId, username, username, null);
         signals.AssertOperations("users.profile.get", "success", "success", "success", "success");
         signals.AssertOperations("users.profile.update", "success", "success");
+        signals.AssertOperations("identity.username", [.. Enumerable.Repeat("success", 6)]);
         Assert.Equal(2, signals.Logs.Count(l => l.Id.Id == 2001 && l.Id.Name == "ProfileUpdated"));
         signals.AssertNoLeaks(username, visitorName, "Читатель", "Заметки о книгах", "db.query.text");
     }
@@ -91,6 +95,72 @@ public sealed class UserProfileTests(IdentityPostgresFixture fixture) : IClassFi
         Assert.Equal(HttpStatusCode.BadRequest, nullCharacter.StatusCode);
         using var unchanged = await guest.GetAsync(path);
         await AssertProfileAsync(unchanged, userId, username, "Читатель", "Описание");
+    }
+
+    [Fact]
+    public async Task DirectoryMeasuresOneLookupPerCallWithoutIdentifiers()
+    {
+        using var guest = fixture.CreateClient();
+        var (userId, username) = await RegisterAsync(guest);
+        var unknown = Guid.NewGuid();
+        var signals = fixture.Telemetry;
+        var before = signals.CollectApplicationMetrics();
+        signals.Clear();
+        using var found = await guest.GetAsync(ProfilePath(userId));
+        using var missing = await guest.GetAsync(ProfilePath(unknown));
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        using var scope = fixture.Services.CreateScope();
+        var directory = scope.ServiceProvider.GetRequiredService<IAccountDirectory>();
+        var names = await directory.GetUsernamesAsync([userId, unknown], default);
+        Assert.Equal(username, Assert.Single(names).Value);
+
+        await using var db = new NpgsqlConnection(fixture.ConnectionString);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand("REVOKE SELECT ON identity.accounts FROM imageboard_api", db);
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            using var failed = await guest.GetAsync(ProfilePath(userId));
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+        finally
+        {
+            command.CommandText = "GRANT SELECT ON identity.accounts TO imageboard_api";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        string[] outcomes = ["success", "rejected/not_found", "incomplete"];
+        signals.AssertOperations("identity.username", outcomes);
+        signals.AssertOperations("users.profile.get", outcomes);
+        signals.AssertOperations("identity.usernames", "success");
+        var spans = signals.Spans.Where(s => s.DisplayName == "identity.username").ToArray();
+        Assert.Equal(3, spans.Length);
+        Assert.All(spans, span => Assert.Single(signals.Spans,
+            parent => parent.DisplayName == "users.profile.get" && parent.SpanId == span.ParentSpanId));
+        signals.AssertNoLeaks(username, userId.ToString(), unknown.ToString(), "db.query.text", "permission denied");
+
+        var after = signals.CollectApplicationMetrics();
+        foreach (var operation in new[] { "identity.username", "identity.usernames", "users.profile.get" })
+        {
+            foreach (var outcome in operation == "identity.usernames" ? new[] { "success" } : outcomes)
+            {
+                foreach (var name in new[] { "imageboard.operations", "imageboard.operation.duration" })
+                {
+                    bool Matches(TelemetryCapture.ExportedPoint point) => point.Name == name &&
+                        Equals(point.Tags.GetValueOrDefault("operation"), operation) &&
+                        Equals(point.Tags.GetValueOrDefault("outcome"), outcome.Split('/')[0]);
+                    var current = Assert.Single(after, Matches);
+                    var previous = before.SingleOrDefault(Matches);
+                    Assert.Equal(1, current.Value - (previous?.Value ?? 0));
+                    Assert.Equal(outcome.Contains('/') ? 3 : 2, current.Tags.Count);
+                    if (outcome.Contains('/')) Assert.Equal("not_found", current.Tags["reason"]);
+                    if (name.EndsWith(".duration", StringComparison.Ordinal))
+                        Assert.True(current.HistogramSum > (previous?.HistogramSum ?? 0));
+                }
+            }
+        }
     }
 
     [Fact]

@@ -210,6 +210,8 @@ public sealed class OperationObserverTests
             ["IdentityOperation.Register"] = "identity.register",
             ["IdentityOperation.SignIn"] = "identity.signin",
             ["IdentityOperation.SignOut"] = "identity.signout",
+            ["IdentityOperation.Username"] = "identity.username",
+            ["IdentityRejection.NotFound"] = "not_found",
             ["IdentityOperation.Usernames"] = "identity.usernames",
             ["IdentityRejection.UsernameTaken"] = "username_taken",
             ["IdentityRejection.RateLimited"] = "rate_limited",

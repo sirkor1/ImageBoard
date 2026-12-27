@@ -105,7 +105,7 @@ public sealed class RequestTelemetryTests : IDisposable
         using var response = await client.GetAsync("/telemetry-test/abort");
         Assert.Equal(499, (int)response.StatusCode);
         capture.AssertOperations("test.abort", "incomplete");
-        var http = Assert.Single(capture.Spans, span => span.Kind == ActivityKind.Server);
+        var http = await ServerSpanAsync("test.abort");
         Assert.NotEqual(ActivityStatusCode.Error, http.Status);
         Assert.Null(http.GetTagItem("error.type"));
         Assert.Empty(http.Events);
@@ -160,7 +160,7 @@ public sealed class RequestTelemetryTests : IDisposable
 
         using var failed = await client.GetAsync("/telemetry-test/serialize");
         Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
-        var http = Assert.Single(capture.Spans, span => span.Kind == ActivityKind.Server);
+        var http = await ServerSpanAsync("test.save");
         Assert.Equal("System.InvalidOperationException", http.GetTagItem("error.type"));
         Assert.Equal([3006, 4001], provider.Attempts);
     }
@@ -182,6 +182,17 @@ public sealed class RequestTelemetryTests : IDisposable
         var unavailable = Assert.Single(capture.Logs, log => log.Id.Id == 3006);
         Assert.Equal(("RegistrationUnavailable", LogLevel.Warning), (unavailable.Id.Name, unavailable.Level));
         capture.AssertNoLeaks("PrivateMarker");
+    }
+
+    // TestServer может отдать тело ответа до вызова OnEnd для серверного интервала.
+    private async Task<Activity> ServerSpanAsync(string operation)
+    {
+        var traceId = Assert.Single(capture.Spans, span => span.DisplayName == operation).TraceId;
+        bool Matches(Activity span) => span.Kind == ActivityKind.Server && span.TraceId == traceId;
+        var timer = Stopwatch.StartNew();
+        while (!capture.Spans.Any(Matches) && timer.Elapsed < TimeSpan.FromSeconds(5))
+            await Task.Delay(10);
+        return Assert.Single(capture.Spans, span => Matches(span));
     }
 
     public void Dispose()

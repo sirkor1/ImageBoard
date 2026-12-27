@@ -10,11 +10,10 @@ namespace ImageBoard.Modules.Communities;
 
 public static class CommunitiesModule
 {
-    public static void AddCommunitiesModule(this IServiceCollection services, string? connectionString)
+    public static void AddCommunitiesModule(this IServiceCollection services,
+        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
     {
-        services.AddDbContext<CommunitiesDbContext>(options => options.UseNpgsql(connectionString,
-            string.IsNullOrWhiteSpace(connectionString) ? null :
-                postgres => postgres.ConfigureDataSource(source => source.Name = "imageboard.modules")));
+        services.AddDbContext<CommunitiesDbContext>(configureDatabase);
         services.AddScoped(provider => new CommunityService(provider.GetRequiredService<CommunitiesDbContext>(),
             provider.GetRequiredService<OperationObserver>(), provider.GetRequiredService<ILogger<CommunityService>>()));
         services.AddScoped(provider => new MembershipService(provider.GetRequiredService<CommunitiesDbContext>(),

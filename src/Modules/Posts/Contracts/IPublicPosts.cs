@@ -6,6 +6,9 @@ public interface IPublicPosts
     /// <summary>Проверяет доступ к посту по тем же правилам, что при переходе по прямой ссылке.</summary>
     Task<bool> CanReadAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>Отбирает доступные ID с проверкой видимости поста, автора и сообщества.</summary>
+    Task<IReadOnlySet<Guid>> FilterReadableAsync(Guid[] ids, CancellationToken cancellationToken);
+
     Task<PublicPostBatch> ReadLatestAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);
 }
 

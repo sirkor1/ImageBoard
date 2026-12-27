@@ -45,6 +45,10 @@
 | `comments.moderate` | `post_unavailable`, `not_found` | 7003 CommentDeleted (moderator), 7002 CommentRejected |
 | `comments.list` | `post_unavailable` | — |
 | `comments.get` | `post_unavailable`, `not_found` | — |
+| `posts.filter_readable`, `comments.filter_active` | — | — |
+| `voting.summary` | — | — |
+| `voting.enqueue` | `account_changed`, `queue_full` | 8002 VoteRejected |
+| `voting.batch` | Недоступные цели пропускаются с причиной `not_found` | 8001 VoteChanged, 8002 VoteRejected, 8003 VoteBatchCompleted, 8004 VoteBatchFailed |
 
 В чтении и обновлении профиля один вызов `GetUsernameAsync` даёт дочернюю операцию `identity.username`. При отсутствии учётной записи Identity и Users фиксируют каждый свой отказ `not_found`. Необработанный сбой оставляет обе операции в `incomplete` и одну запись ошибки на границе запроса. Для диагностики задержки открой в той же трассе дочерний интервал Identity и его `postgresql.command`. Длительность Users уже включает это время, суммировать интервалы нельзя. Пакетный `GetUsernamesAsync` создаёт одну операцию `identity.usernames` независимо от размера списка, без отдельных измерений на каждый UUID.
 
@@ -60,7 +64,7 @@
 
 При экспорте HTTP, прикладных и PostgreSQL span сохраняется `TraceId`, а входящий `tracestate` очищается. Метрики БД исключают имя пула, адрес и порт сервера. Для провайдера метрик API отключены примеры измерений (exemplars), поскольку в них могут попадать отброшенные метки.
 
-Длительность команд остаётся в группе `Npgsql` с меткой `db.system.name`. [Сборщик подключений](../../src/ServiceDefaults/PostgresConnectionMetrics.cs) при каждом сборе суммирует текущие значения всех пулов Npgsql процесса, включая пул готовности. В группе `ImageBoard.PostgreSQL` метрика `db.client.connection.count` показывает отдельные суммы для `db.client.connection.state=idle` и `used`. Метрика `db.client.connection.max` показывает сумму настроенных лимитов пулов. Исходные ряды этих двух метрик исключены из экспорта, чтобы значения разных пулов не перезаписывали друг друга.
+Длительность команд остаётся в группе `Npgsql` с меткой `db.system.name`. [Сборщик подключений](../../src/ServiceDefaults/PostgresConnectionMetrics.cs) при каждом сборе суммирует текущие значения всех пулов Npgsql процесса, включая общий пул модулей и готовности. В группе `ImageBoard.PostgreSQL` метрика `db.client.connection.count` показывает отдельные суммы для `db.client.connection.state=idle` и `used`. Метрика `db.client.connection.max` показывает сумму настроенных лимитов пулов. Исходные ряды этих двух метрик исключены из экспорта, чтобы значения разных пулов не перезаписывали друг друга.
 
 [Middleware API](../../src/Api/Middleware/RequestExceptionTelemetry.cs) записывает ошибку до передачи исключения в `UseExceptionHandler`, в том числе после начала ответа. HTTP-span получает статус Error, тег `error.type` и событие `exception` с типом. Одна запись 4001 RequestFailed содержит тип и стек без сообщений и путей к файлам. Подтверждённое отключение клиента исключено из серверных сбоев. Дочерние операции сохраняют свои результаты.
 

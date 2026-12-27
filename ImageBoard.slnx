@@ -26,6 +26,7 @@
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />
     <Project Path="src/Modules/Posts/ImageBoard.Modules.Posts.csproj" />
     <Project Path="src/Modules/Users/ImageBoard.Modules.Users.csproj" />
+    <Project Path="src/Modules/Voting/ImageBoard.Modules.Voting.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <File Path="tests/AGENTS.md" />

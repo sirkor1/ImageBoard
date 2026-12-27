@@ -5,14 +5,18 @@ using ImageBoard.Modules.Feed;
 using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Users;
+using ImageBoard.Modules.Voting;
 using ImageBoard.ServiceDefaults;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers().AddIdentityControllers()
     .AddApplicationPart(typeof(CommentsModule).Assembly)
+    .AddApplicationPart(typeof(VotingModule).Assembly)
     .AddApplicationPart(typeof(UsersModule).Assembly)
     .AddApplicationPart(typeof(PostsModule).Assembly)
     .AddApplicationPart(typeof(FeedModule).Assembly)
@@ -20,12 +24,13 @@ builder.Services.AddControllers().AddIdentityControllers()
 
 const string DatabaseName = "imageboard";
 var connectionString = builder.Configuration.GetConnectionString(DatabaseName);
-builder.Services.AddIdentityModule(connectionString);
+builder.Services.AddIdentityModule(ConfigureDatabase);
 builder.Services.AddIdentityAuthentication(builder.Environment.IsDevelopment());
-builder.Services.AddUsersModule(connectionString);
-builder.Services.AddCommunitiesModule(connectionString);
-builder.Services.AddPostsModule(connectionString);
-builder.Services.AddCommentsModule(connectionString);
+builder.Services.AddUsersModule(ConfigureDatabase);
+builder.Services.AddCommunitiesModule(ConfigureDatabase);
+builder.Services.AddPostsModule(ConfigureDatabase);
+builder.Services.AddCommentsModule(ConfigureDatabase);
+builder.Services.AddVotingModule(ConfigureDatabase);
 builder.Services.AddFeedModule();
 if (string.IsNullOrWhiteSpace(connectionString))
 {
@@ -34,20 +39,21 @@ if (string.IsNullOrWhiteSpace(connectionString))
 }
 else
 {
-    // Источник используется только для проверки готовности.
     builder.AddNpgsqlDataSource(DatabaseName,
-        configureSettings: settings => settings.DisableTracing = true,
+        configureSettings: settings =>
+        {
+            settings.DisableTracing = true;
+            settings.DisableHealthChecks = true;
+        },
         configureDataSourceBuilder: source =>
         {
-            source.Name = "imageboard.readiness";
-            source.ConnectionStringBuilder.Timeout = 1;
-            source.ConnectionStringBuilder.CommandTimeout = 1;
-            // Подписка на Npgsql общая для процесса. Пробы не должны порождать дочерние span.
+            source.Name = "imageboard";
+            // Трассировка Npgsql подключена в ServiceDefaults. Исключаем пробу готовности.
             source.ConfigureTracing(tracing => tracing
                 .EnablePhysicalOpenTracing(false)
-                .ConfigureCommandFilter(_ => false)
-                .ConfigureBatchFilter(_ => false));
+                .ConfigureCommandFilter(command => command.CommandText != PostgresReadiness.Query));
         });
+    builder.Services.AddHealthChecks().AddCheck<PostgresReadiness>(DatabaseName);
 }
 
 var app = builder.Build();
@@ -60,5 +66,13 @@ app.MapDefaultEndpoints();
 app.MapControllers();
 
 app.Run();
+
+static void ConfigureDatabase(IServiceProvider services, DbContextOptionsBuilder options)
+{
+    if (services.GetService<NpgsqlDataSource>() is { } source)
+        options.UseNpgsql(source);
+    else
+        options.UseNpgsql();
+}
 
 public partial class Program { }

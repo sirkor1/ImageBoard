@@ -130,6 +130,19 @@ GET {{api}}/api/posts/author/{{userId}}
 ### Если hasMore равно true, подставь точные publishedAt и id последнего элемента
 GET {{api}}/api/posts/author/{{userId}}?beforePublishedAt=2026-12-26T08:00:00Z&beforeId={{postId}}
 
+### Установить голос. Значение 0 отменяет выбор.
+PUT {{api}}/api/votes/post/{{postId}}
+X-Expected-User-Id: {{userId}}
+Content-Type: application/json
+
+{ "value": 1 }
+
+### Рейтинг комментариев и выбор текущего пользователя
+POST {{api}}/api/votes/comment/summary
+Content-Type: application/json
+
+{ "ids": ["{{commentId}}"] }
+
 ### Неверные данные. Ожидается 401.
 POST {{api}}/api/identity/session
 Content-Type: application/json

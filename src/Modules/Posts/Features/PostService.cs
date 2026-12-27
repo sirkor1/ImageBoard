@@ -113,9 +113,12 @@ internal sealed class PostService(
     private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
         PostCursor? before, int count, CancellationToken cancellationToken)
     {
-        var items = new List<PostPreview>(count);
+        const int scanSize = 256;
+        var batchSize = Math.Min(count, scanSize);
+        var items = new List<PostPreview>(batchSize);
         while (items.Count < count)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var remaining = query;
             if (before is not null)
             {
@@ -124,7 +127,7 @@ internal sealed class PostService(
             }
 
             var rows = await remaining.OrderByDescending(row => row.PublishedAt).ThenByDescending(row => row.Id)
-                .Take(count)
+                .Take(batchSize)
                 .Select(row => new { row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, Preview = row.Text.Substring(0, 160) })
                 .ToArrayAsync(cancellationToken);
             if (rows.Length == 0) break;
@@ -150,7 +153,8 @@ internal sealed class PostService(
                 if (items.Count == count) break;
             }
 
-            if (rows.Length < count) break;
+            if (rows.Length < batchSize) break;
+            batchSize = scanSize;
             // Пропуски из-за недоступных авторов и сообществ не должны обрывать страницу.
             before = new(rows[^1].PublishedAt, rows[^1].Id);
         }

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ImageBoard — сравнение концепций</title>
+  <link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+  <main>
+    <div class="top">
+      <h1>ImageBoard <span>/</span> Три концепции</h1>
+      <div class="sizes" role="group" aria-label="Размер макета">
+        <button data-size="mobile">Телефон <span>412 × 839</span></button>
+        <button data-size="desktop">Компьютер <span>1280 × 720</span></button>
+      </div>
+    </div>
+    <div class="controls" role="group" aria-label="Сценарий">
+      <button data-screen="feed">Свежее</button>
+      <button data-screen="post">Пост и ответы</button>
+      <button data-screen="profile">Профиль</button>
+      <button data-screen="community">Сообщество</button>
+      <button data-screen="error">Ошибка ответа</button>
+    </div>
+    <div class="options" role="group" aria-label="Концепция на узком экране">
+      <button data-view="read">Чтение</button>
+      <button data-view="club">Сообщества</button>
+      <button data-view="compact">Обзор</button>
+    </div>
+    <p id="scale" hidden>Широкие экраны показаны в миниатюре. «Исходный экран» откроет пример в новой вкладке по ширине окна.</p>
+    <div class="boards"></div>
+    <p>Открой пост, нажми «Ответить» и вернись в ленту. Данные вымышлены. При смене экрана в этой панели примеры сбросятся.</p>
+  </main>
+  <template>
+    <section>
+      <div class="label">
+        <h2></h2>
+        <a target="_blank" rel="noopener">Исходный экран <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3 13 13 3M4 3h9v9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg></a>
+      </div>
+      <div class="frame"></div>
+    </section>
+  </template>
+  <script>
+    const boards = document.querySelector(".boards");
+    const variants = { read: "Чтение", club: "Сообщества", compact: "Обзор" };
+    const controls = { size: "mobile", screen: "feed", view: "read" };
+    const query = new URLSearchParams(location.search);
+    for (const key of Object.keys(controls)) {
+      const buttons = document.querySelectorAll(`[data-${key}]`);
+      for (const button of buttons) {
+        const value = button.dataset[key];
+        if (value === query.get(key)) controls[key] = value;
+        button.onclick = () => {
+          if (controls[key] === value) return;
+          controls[key] = value;
+          update(key !== "view");
+        };
+      }
+    }
+
+    function update(reload) {
+      for (const key of Object.keys(controls)) {
+        document.querySelectorAll(`[data-${key}]`).forEach(button => {
+          button.setAttribute("aria-pressed", button.dataset[key] === controls[key]);
+        });
+      }
+      boards.dataset.current = controls.view;
+      if (!reload) return;
+      const [width, height] = controls.size === "mobile" ? [412, 839] : [1280, 720];
+      document.querySelector("#scale").hidden = controls.size !== "desktop";
+      boards.replaceChildren();
+      Object.entries(variants).forEach(([variant, name]) => {
+        const section = document.querySelector("template").content.firstElementChild.cloneNode(true);
+        section.className = variant;
+        section.querySelector("h2").textContent = name;
+        const frame = section.querySelector(".frame");
+        frame.style.aspectRatio = width / height;
+        const iframe = document.createElement("iframe");
+        iframe.title = name;
+        iframe.width = width;
+        iframe.height = height;
+        iframe.dataset.variant = variant;
+        iframe.src = `screen.html?v=${variant}#${controls.screen}`;
+        section.querySelector("a").href = iframe.src;
+        frame.append(iframe);
+        boards.append(section);
+      });
+      scale();
+    }
+
+    function scale() {
+      document.querySelectorAll(".frame iframe").forEach(frame => {
+        frame.style.transform = "scale(" + frame.parentElement.getBoundingClientRect().width / frame.width + ")";
+      });
+    }
+    window.addEventListener("resize", scale);
+    document.querySelector(".options").addEventListener("click", scale);
+    update(true);
+  </script>
+</body>
+</html>

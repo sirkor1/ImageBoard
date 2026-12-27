@@ -28,6 +28,8 @@ public sealed partial class CommentTests(IdentityPostgresFixture fixture) : ICla
         signals.Clear();
 
         var root = await CreateAsync(reader, path, new { text = $" {Text} " });
+        using var anonymousReply = await guest.PostAsJsonAsync(path, new { text = "Ответ гостя", parentId = root });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousReply.StatusCode);
         var reply = await CreateAsync(reader, path, new { text = "Вдогонку", parentId = root });
         var nested = await CreateAsync(owner, path, new { text = "Спасибо", parentId = reply });
         using var renamed = await reader.PutAsJsonAsync($"/api/users/{visitor.UserId}/profile",

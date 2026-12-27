@@ -78,6 +78,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             "SELECT count(*) FROM moderation.goose_db_version WHERE version_id = 20261227204900 AND is_applied"));
         Assert.True(await ScalarAsync<bool>(connection,
             "SELECT to_regclass('posts.ix_posts_author') IS NOT NULL AND to_regclass('posts.ix_posts_personal') IS NULL"));
+        Assert.True(await ScalarAsync<bool>(connection, "SELECT to_regclass('posts.ix_posts_community') IS NOT NULL"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
         Assert.Equal(0L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.sessions"));
     }

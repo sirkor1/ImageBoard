@@ -36,6 +36,7 @@
 | `posts.create` | `publishing_denied`, `account_changed` | 5001 PostPublished, 5002 PostPublishingDenied |
 | `posts.get` | `not_found` | — |
 | `posts.author` | `not_found` | — |
+| `posts.community` | `not_found` | — |
 | `posts.latest` | — | — |
 | `feed.fresh` | `invalid_cursor`, `invalid_limit` | 6001 FreshFeedRejected |
 | `feed.hot` | `invalid_cursor`, `invalid_limit`, `snapshot_expired` | 6002 HotFeedRejected |

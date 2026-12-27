@@ -69,7 +69,29 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
         Guid authorId, [FromQuery] string? beforePublishedAt, [FromQuery] Guid? beforeId,
         CancellationToken cancellationToken)
     {
-        PostCursor? before = null;
+        if (!TryReadCursor(beforePublishedAt, beforeId, out var before)) return ValidationProblem(ModelState);
+        var result = await posts.ListAuthorAsync(authorId, before, cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
+    [HttpGet("community/{communityId:guid}", Name = "ListCommunityPosts")]
+    [AllowAnonymous]
+    [EndpointSummary("Доступные читателю посты сообщества")]
+    [ProducesResponseType<CommunityPostsPage>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<CommunityPostsPage>> ListCommunityAsync(
+        Guid communityId, [FromQuery] string? beforePublishedAt, [FromQuery] Guid? beforeId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryReadCursor(beforePublishedAt, beforeId, out var before)) return ValidationProblem(ModelState);
+        var result = await posts.ListCommunityAsync(communityId, before, cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
+    private bool TryReadCursor(string? beforePublishedAt, Guid? beforeId, out PostCursor? before)
+    {
+        before = null;
         var times = Request.Query[nameof(beforePublishedAt)];
         var ids = Request.Query[nameof(beforeId)];
         if (times.Count != 0 || ids.Count != 0)
@@ -79,14 +101,13 @@ public sealed class PostsController(IPostService posts, ICurrentUser currentUser
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time))
             {
                 ModelState.AddModelError(string.Empty, "Укажите время с часовым поясом и ID последнего поста по одному разу.");
-                return ValidationProblem(ModelState);
+                return false;
             }
 
             before = new(time, id);
         }
 
-        var result = await posts.ListAuthorAsync(authorId, before, cancellationToken);
-        return result is null ? NotFound() : Ok(result);
+        return true;
     }
 
     [HttpGet("{id:guid}", Name = "GetPost")]

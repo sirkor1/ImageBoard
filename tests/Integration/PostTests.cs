@@ -109,10 +109,67 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
     }
 
     [Fact]
-    public async Task FailedAuthorListReturnsAnErrorInsteadOfAnEmptyProfile()
+    public async Task GuestReadsOnlyPublicCommunityPostsAcrossEqualTimestamps()
+    {
+        using var owner = fixture.CreateClient();
+        using var guest = fixture.CreateClient();
+        var author = await SignInAsync(owner);
+        var community = await CreateCommunityAsync(owner, "Клуб видимых постов");
+        var other = await CreateCommunityAsync(owner, "Другое сообщество");
+        var list = $"{Posts}/community/{community}";
+        using var denied = await guest.PostAsJsonAsync(Posts, new { communityId = community, text = Text });
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Empty((await ReadPageAsync(guest, list)).Items);
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO posts.posts (id, author_id, community_id, text, published_at, is_hidden)
+            SELECT ('84000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+                CASE WHEN n = 15 THEN gen_random_uuid() ELSE @author END,
+                CASE WHEN n = 16 THEN @other WHEN n <> 17 THEN @community END,
+                'PrivateMarker' || n, '2026-01-01T00:00:00.123456Z', n = 14
+            FROM generate_series(1, 17) n
+            """, connection);
+        command.Parameters.AddWithValue("author", author);
+        command.Parameters.AddWithValue("community", community);
+        command.Parameters.AddWithValue("other", other);
+        await command.ExecuteNonQueryAsync();
+        fixture.Telemetry.Clear();
+        using var first = await guest.GetAsync(list);
+        Assert.True(first.Headers.CacheControl?.NoStore);
+        var page = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(page.GetProperty("hasMore").GetBoolean());
+        var items = page.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(Enumerable.Range(4, 10).Reverse().Select(n => $"PrivateMarker{n}"),
+            items.Select(item => item.GetProperty("preview").GetString()));
+        Assert.All(items, item =>
+        {
+            Assert.Equal(author, item.GetProperty("author").GetProperty("userId").GetGuid());
+            Assert.Equal(community, item.GetProperty("community").GetProperty("id").GetGuid());
+        });
+        var time = Uri.EscapeDataString(items[^1].GetProperty("publishedAt").GetString()!);
+        var id = items[^1].GetProperty("id").GetGuid();
+        command.CommandText = "UPDATE posts.posts SET is_hidden = true WHERE community_id = @community AND text = 'PrivateMarker2'";
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        var tail = await ReadPageAsync(guest, $"{list}?beforePublishedAt={time}&beforeId={id}");
+        Assert.False(tail.HasMore);
+        Assert.Equal(["PrivateMarker3", "PrivateMarker1"], tail.Items.Select(item => item.Preview));
+        using var invalid = await guest.GetAsync($"{list}?beforeId={id}");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var missing = await guest.GetAsync($"{Posts}/community/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        fixture.Telemetry.AssertOperations("posts.community", "success", "success", "rejected/not_found");
+        fixture.Telemetry.AssertNoLeaks("PrivateMarker", "Клуб видимых постов", "db.query.text");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedPostListReturnsAnErrorInsteadOfAnEmptyPage(bool community)
     {
         using var owner = fixture.CreateClient();
         var authorId = await SignInAsync(owner);
+        var path = community ? $"{Posts}/community/{await CreateCommunityAsync(owner, "Клуб ошибок")}" : $"{Posts}/author/{authorId}";
         using var created = await owner.PostAsJsonAsync(Posts, new { communityId = (Guid?)null, text = Text });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
@@ -123,10 +180,10 @@ public sealed class PostTests(IdentityPostgresFixture fixture) : IClassFixture<I
         signals.Clear();
         try
         {
-            using var result = await owner.GetAsync($"{Posts}/author/{authorId}");
+            using var result = await owner.GetAsync(path);
             Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
             Assert.DoesNotContain("PrivateMarker", await result.Content.ReadAsStringAsync());
-            signals.AssertOperations("posts.author", "incomplete");
+            signals.AssertOperations(community ? "posts.community" : "posts.author", "incomplete");
             Assert.Equal("RequestFailed", Assert.Single(signals.Logs, log => log.Level == LogLevel.Error).Id.Name);
             signals.AssertNoLeaks("PrivateMarker", "permission denied", "Host=", "db.query.text");
         }

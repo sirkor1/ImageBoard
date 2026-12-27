@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 3.1.0
+  version: 3.2.0
 paths:
   /api/posts:
     post:
@@ -179,6 +179,79 @@ paths:
                 $ref: './identity.yaml#/components/schemas/ProblemDetails'
         '500':
           $ref: '#/components/responses/PostFailure'
+  /api/posts/community/{communityId}:
+    get:
+      operationId: listCommunityPosts
+      summary: Получить публичные посты сообщества без обязательного входа
+      description: >
+        От новых к старым, затем по убыванию UUID. Пропускаются скрытые посты и недоступные авторы.
+        При hasMore передайте publishedAt и id последней карточки по одному разу, сохранив
+        смещение и дробную часть времени. Граница исключается. Каждая страница заново проверяет доступ.
+      parameters:
+        - name: communityId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: beforePublishedAt
+          in: query
+          schema: { type: string, format: date-time }
+        - name: beforeId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Страница постов. У пустого сообщества items пуст и hasMore равен false.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              example: no-store,no-cache
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, hasMore]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [id, preview, publishedAt, author, community]
+                      properties:
+                        id: { type: string, format: uuid }
+                        preview: { type: string, maxLength: 160 }
+                        publishedAt: { type: string, format: date-time }
+                        author:
+                          $ref: '#/components/schemas/PostAuthor'
+                        community:
+                          type: object
+                          required: [id, name]
+                          properties:
+                            id: { type: string, format: uuid }
+                            name: { type: string, minLength: 1, maxLength: 100 }
+                  hasMore: { type: boolean }
+              example:
+                items:
+                  - id: 17f0ac13-e458-44bc-9702-0ae200011630
+                    preview: Что читаем в январе?
+                    publishedAt: '2026-12-26T07:35:00Z'
+                    author: { userId: 30784b67-8243-48aa-bfef-64c00104308a, displayName: Читатель }
+                    community: { id: 44bd7c17-028e-430f-ad03-3741750bafbf, name: Книжный клуб }
+                hasMore: false
+        '400':
+          description: Неполные, повторные или неверные параметры продолжения
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '404':
+          description: Сообщество недоступно
+          content:
+            application/problem+json:
+              schema:
+                $ref: './identity.yaml#/components/schemas/ProblemDetails'
+        '500':
+          $ref: '#/components/responses/PostFailure'
   /api/posts/{id}:
     get:
       operationId: getPost
@@ -253,6 +326,12 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+    PostAuthor:
+      type: object
+      required: [userId, displayName]
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
     Post:
       allOf:
         - $ref: '#/components/schemas/PostId'
@@ -267,13 +346,6 @@ components:
               type: string
               format: date-time
             author:
-              type: object
-              required: [userId, displayName]
-              properties:
-                userId:
-                  type: string
-                  format: uuid
-                displayName:
-                  type: string
+              $ref: '#/components/schemas/PostAuthor'
             community:
               $ref: '#/components/schemas/PostCommunity'

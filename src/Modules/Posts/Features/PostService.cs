@@ -123,6 +123,25 @@ internal sealed class PostService(
         return new(page, items.Count > pageSize);
     }
 
+    public async Task<CommunityPostsPage?> ListCommunityAsync(
+        Guid communityId, PostCursor? before, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.ListCommunity.TelemetryName());
+        var community = await communities.GetSummaryAsync(communityId, cancellationToken);
+        if (community is null)
+        {
+            operation.Rejected(PostRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        const int pageSize = 10;
+        var items = await ReadPageAsync(VisiblePosts.Where(row => row.CommunityId == communityId),
+            null, before, pageSize + 1, cancellationToken, community);
+        var page = items.Take(pageSize).ToArray();
+        operation.Success();
+        return new(page, items.Count > pageSize);
+    }
+
     public async Task<PublicPostBatch> ReadLatestAsync(
         int count, PublicationBoundary? before, CancellationToken cancellationToken)
     {
@@ -188,7 +207,7 @@ internal sealed class PostService(
         query.Select(row => new PreviewRow(row.Id, row.AuthorId, row.PublishedAt, row.CommunityId, row.Text.Substring(0, 160)));
 
     private async Task<List<PostPreview>> ReadPageAsync(IQueryable<Post> query, PublicProfile? author,
-        PostCursor? before, int count, CancellationToken cancellationToken)
+        PostCursor? before, int count, CancellationToken cancellationToken, CommunitySummary? knownCommunity = null)
     {
         const int scanSize = 256;
         var batchSize = Math.Min(count, scanSize);
@@ -197,7 +216,7 @@ internal sealed class PostService(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var rows = await PreviewRows(Ordered(query, before).Take(batchSize)).ToArrayAsync(cancellationToken);
-            await AppendPreviewsAsync(rows, author, items, count, cancellationToken);
+            await AppendPreviewsAsync(rows, author, items, count, cancellationToken, knownCommunity);
 
             if (rows.Length < batchSize) break;
             batchSize = scanSize;
@@ -209,18 +228,18 @@ internal sealed class PostService(
     }
 
     private async Task AppendPreviewsAsync(PreviewRow[] rows, PublicProfile? author,
-        List<PostPreview> items, int count, CancellationToken cancellationToken)
+        List<PostPreview> items, int count, CancellationToken cancellationToken, CommunitySummary? knownCommunity = null)
     {
         if (rows.Length == 0) return;
         var authors = author is null
             ? await profiles.GetDisplayNamesAsync(rows.Select(row => row.AuthorId).Distinct().ToArray(), cancellationToken)
             : null;
-        var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Distinct().ToArray();
+        var ids = rows.Select(row => row.CommunityId).OfType<Guid>().Where(id => id != knownCommunity?.Id).Distinct().ToArray();
         var summaries = ids.Length == 0 ? null : await communities.GetSummariesAsync(ids, cancellationToken);
         foreach (var row in rows)
         {
-            CommunitySummary? community = null;
-            if (row.CommunityId is { } id && (summaries is null || !summaries.TryGetValue(id, out community)))
+            var community = row.CommunityId == knownCommunity?.Id ? knownCommunity : null;
+            if (row.CommunityId is { } id && community is null && (summaries is null || !summaries.TryGetValue(id, out community)))
             {
                 continue;
             }

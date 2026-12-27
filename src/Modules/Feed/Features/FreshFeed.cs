@@ -11,27 +11,45 @@ internal sealed class FreshFeed(IPublicPosts posts, IDataProtectionProvider prot
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.Feed.Fresh.v1");
 
-    public async Task<FeedPage?> ReadAsync(string? cursor, string? limit, CancellationToken cancellationToken)
+    private readonly IDataProtector tagProtector = protection.CreateProtector("ImageBoard.Feed.ByTag.v1");
+
+    public Task<FeedPage?> ReadByTagAsync(string? tag, string? cursor, string? limit, CancellationToken cancellationToken) =>
+        ReadPageAsync(tag ?? "", cursor, limit, cancellationToken);
+
+    public Task<FeedPage?> ReadAsync(string? cursor, string? limit, CancellationToken cancellationToken) =>
+        ReadPageAsync(null, cursor, limit, cancellationToken);
+
+    private async Task<FeedPage?> ReadPageAsync(string? tag, string? cursor, string? limit, CancellationToken cancellationToken)
     {
-        using var operation = observer.Start(FeedOperation.Fresh.TelemetryName());
+        var name = tag is null ? FeedOperation.Fresh : FeedOperation.ByTag;
+        using var operation = observer.Start(name.TelemetryName());
+        var key = TagKey.Normalize(tag);
+        if (tag is not null && key is null) return Reject(FeedRejection.InvalidTag);
         if (!FeedParameters.TrySize(limit, out var size))
         {
             return Reject(FeedRejection.InvalidLimit);
         }
 
-        var before = cursor is null ? null : FeedParameters.Decode<PublicationBoundary>(protector, cursor);
-        if (cursor is not null && before is null)
+        PublicationBoundary? before = null;
+        if (cursor is not null)
         {
-            return Reject(FeedRejection.InvalidCursor);
+            if (key is null)
+                before = FeedParameters.Decode<PublicationBoundary>(protector, cursor);
+            else if (FeedParameters.Decode<TagCursor>(tagProtector, cursor) is { } topic && topic.Key == key)
+                before = topic.Boundary;
+
+            if (before is null) return Reject(FeedRejection.InvalidCursor);
         }
 
-        var batch = await posts.ReadLatestAsync(size + 1, before, cancellationToken);
+        var batch = await posts.ReadLatestAsync(size + 1, before, cancellationToken, key);
         string? nextCursor = null;
         if (batch.Items.Count > size)
         {
             var last = batch.Items[size - 1];
             var boundary = new PublicationBoundary(batch.Snapshot, last.PublishedAt, last.Id);
-            nextCursor = protector.Protect(JsonSerializer.Serialize(boundary));
+            nextCursor = key is null
+                ? protector.Protect(JsonSerializer.Serialize(boundary))
+                : tagProtector.Protect(JsonSerializer.Serialize(new TagCursor(key, boundary)));
         }
 
         var page = new FeedPage(batch.Items.Take(size).ToArray(), nextCursor);

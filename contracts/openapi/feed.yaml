@@ -3,6 +3,29 @@ info:
   title: Общая лента ImageBoard
   version: 1.2.0
 paths:
+  /api/posts/by-tag:
+    get:
+      operationId: getPostsByTag
+      summary: Доступные посты с точным совпадением тега
+      description: >
+        Порядок как в «Свежем». Курсор связан с нормализованным тегом и снимком.
+        Личный игнор не применяется. Для неизвестной темы возвращается пустая страница.
+      parameters:
+        - name: tag
+          in: query
+          required: true
+          description: Один тег по правилам POST /api/posts
+          schema: { type: string }
+          example: кино
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/FeedPage'
+        '400':
+          $ref: '#/components/responses/InvalidPage'
+        '500':
+          $ref: './posts.yaml#/components/responses/PostFailure'
   /api/feed/fresh:
     get:
       operationId: getFreshFeed

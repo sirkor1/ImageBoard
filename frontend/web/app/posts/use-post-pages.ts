@@ -106,7 +106,7 @@ export function usePostPages<T extends { id: string }>(
     try {
       // При возврате читаем заново и границы, и содержимое уже открытых страниц.
       while (query !== null && loaded < target) {
-        const response: Response = await fetch(url + query, {
+        const response: Response = await fetch(url + (url.includes("?") ? query.replace(/^\?/, "&") : query), {
           cache: "no-store", signal: request.signal,
           headers: expectedUserId ? { "X-Expected-User-Id": expectedUserId } : undefined,
         });

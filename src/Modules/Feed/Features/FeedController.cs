@@ -23,6 +23,20 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
             : Ok(page);
     }
 
+    [HttpGet("/api/posts/by-tag", Name = "GetPostsByTag")]
+    [AllowAnonymous]
+    [EndpointSummary("Открыть доступные посты с указанным тегом")]
+    [ProducesResponseType<FeedPage>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<FeedPage>> GetByTagAsync(CancellationToken cancellationToken)
+    {
+        var page = await feed.ReadByTagAsync(Parameter("tag"), Parameter("cursor"), Parameter("limit"), cancellationToken);
+        return page is null
+            ? Problem(statusCode: StatusCodes.Status400BadRequest, title: "Некорректный тег, курсор или размер страницы.")
+            : Ok(page);
+    }
+
     [HttpGet("hot", Name = "GetHotFeed")]
     [AllowAnonymous]
     [EndpointSummary("Получить страницу ленты «Горячее»")]

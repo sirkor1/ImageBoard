@@ -54,8 +54,8 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
   );
 });
 
-export function FeedList({ url, communityId, confirmed = true }: {
-  url: string; communityId?: string; confirmed?: boolean;
+export function FeedList({ url, communityId, tag, confirmed = true }: {
+  url: string; tag?: string; communityId?: string; confirmed?: boolean;
 }) {
   const votes = useVoteStore("post");
   const parse = useCallback((value: unknown) => {
@@ -85,7 +85,7 @@ export function FeedList({ url, communityId, confirmed = true }: {
         </>
       )}
       {showPosts && (page.items.length === 0
-        ? <Message kind="empty">Здесь пока нет постов.</Message>
+        ? <Message kind="empty">{tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
         : (
           <ol className="entries">
             {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} inCommunity={!!communityId} />)}

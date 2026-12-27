@@ -9,7 +9,9 @@ public interface IPublicPosts
     /// <summary>Отбирает доступные ID с проверкой видимости поста, автора и сообщества.</summary>
     Task<IReadOnlySet<Guid>> FilterReadableAsync(Guid[] ids, CancellationToken cancellationToken);
 
-    Task<PublicPostBatch> ReadLatestAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);
+    /// <summary>Точное совпадение нормализованного ключа или все видимые публикации.</summary>
+    Task<PublicPostBatch> ReadLatestAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken,
+        string? tagKey = null);
 
     /// <summary>Нескрытые кандидаты по убыванию времени UTC и UUID. Перед выдачей нужны доступные карточки.</summary>
     Task<RankingBatch> ReadCandidatesAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);

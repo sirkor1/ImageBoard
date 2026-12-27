@@ -154,13 +154,15 @@ internal sealed class PostService(
     }
 
     public async Task<PublicPostBatch> ReadLatestAsync(
-        int count, PublicationBoundary? before, CancellationToken cancellationToken)
+        int count, PublicationBoundary? before, CancellationToken cancellationToken, string? tagKey = null)
     {
         using var operation = observer.Start(PostOperation.Latest.TelemetryName());
         var snapshot = await SnapshotAsync(before, cancellationToken);
         var query = database.Posts.FromSql($"""
             SELECT * FROM posts.posts WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
             """);
+        if (tagKey is not null)
+            query = query.Where(row => row.Tags.Any(tag => tag.TagKey == tagKey));
         var items = await ReadPageAsync(Visible(query), null, Cursor(before), count, cancellationToken);
         operation.Success();
         return new(snapshot, items);

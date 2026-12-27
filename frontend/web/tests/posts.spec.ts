@@ -46,6 +46,32 @@ test("теги подтверждаются Enter и запятой, удаля�
   await expectFits(page);
 });
 
+test("страница темы открывается по ссылке, продолжает список и восстанавливает переход", async ({ page }) => {
+  const tagged = { ...post, tags: ["кино"], preview: "Первый" };
+  await page.route(`${posts}/${id}`, route => route.fulfill({ json: tagged }));
+  await page.route("**/api/posts/by-tag?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("tag") !== "кино") return route.fulfill({ json: { items: [], nextCursor: null } });
+    return route.fulfill({ json: params.get("cursor") === "next"
+      ? { items: [{ ...tagged, id: first.id, preview: "Второй" }], nextCursor: null }
+      : { items: [tagged], nextCursor: "next" } });
+  });
+  await page.goto(path);
+  await page.getByRole("link", { name: "#кино" }).press("Enter", { timeout: 5000 });
+  await expect(page.getByRole("heading", { name: "#кино" })).toBeVisible();
+  await page.getByRole("button", { name: "Показать ещё" }).press("Enter");
+  await expect(page.getByText("Второй")).toBeVisible();
+  await page.getByText("Первый").click();
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(page.getByText("Второй")).toBeVisible();
+  await expectFits(page);
+  await page.goto("/tags/кино");
+  await expect(page.getByText("Первый")).toBeVisible();
+  await page.goto("/tags/unknown");
+  await expect(page.getByText("Постов с этим тегом пока нет")).toBeVisible();
+});
+
 async function fillPost(page: Page) {
   await page.getByLabel("Где опубликовать").selectOption(community.id);
   await page.getByLabel("Текст поста").fill(text);

@@ -240,6 +240,8 @@ public sealed class OperationObserverTests
             ["PostOperation.ListAuthor"] = "posts.author",
             ["PostOperation.ListCommunity"] = "posts.community",
             ["PostOperation.Latest"] = "posts.latest",
+            ["FeedOperation.ByTag"] = "feed.by_tag",
+            ["FeedRejection.InvalidTag"] = "invalid_tag",
             ["FeedOperation.Fresh"] = "feed.fresh",
             ["FeedOperation.Hot"] = "feed.hot",
             ["FeedRejection.SnapshotExpired"] = "snapshot_expired",

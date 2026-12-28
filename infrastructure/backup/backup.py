@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ STORE = Path("/var/lib/imageboard-backup")
 METRICS = Path("/var/lib/imageboard-text/backup.prom")
 LIMIT = 10_000_000_000
 RESERVE = 10_000_000_000
+TIMEOUT = 40 * 60  # У systemd остаётся пять минут на завершение и метрики.
 ARCHIVE = re.compile(r"(\d{19})-([0-9a-f]{64})\.dump\.age")
 HEADER = b"age-encryption.org/v1\n"
 
@@ -53,12 +55,18 @@ def exclusive(root):
         os.close(fd)
 
 
+def expired(signum, frame):
+    raise Rejected("timeout")
+
+
 def receive(root, cmd, incoming):
     used = sum(p.stat().st_size for p in root.iterdir() if p.is_file())
     digest = hashlib.sha256()
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as source:
+        previous = signal.signal(signal.SIGALRM, expired)
         try:
+            signal.alarm(TIMEOUT)
             with incoming.open("xb", buffering=0) as out:
                 os.fchmod(out.fileno(), 0o600)
                 first = True
@@ -76,6 +84,8 @@ def receive(root, cmd, incoming):
                     raise Rejected("source_failed")
                 os.fsync(out.fileno())
         finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
             if source.poll() is None:
                 source.kill()
     if available(root) < RESERVE:

@@ -87,7 +87,10 @@ def main():
     if not revision:
         raise ValueError("Отсутствует версия хранилища секретов")
     data["inputs"] = fingerprint([source, options, revision])
-    options.update(target=target, operation=operation, change_approved=True, secret_revision=revision,
+    # Не даём внешним group_vars и host_vars подменить проверенные профили.
+    options.update(profiles=source["all"]["vars"]["profiles"],
+                   backup_keep=source["all"]["vars"].get("backup_keep", 7),
+                   target=target, operation=operation, change_approved=True, secret_revision=revision,
                    secret_source=str(CONTROL / "secrets"))
     cmd = ["ansible-playbook", "-i", str(inventory), "site.yml", "--limit", "localhost," + host,
            "-e", json.dumps(options)]

@@ -17,11 +17,13 @@ def require(condition, field):
 
 
 def validate(source, environment):
+    require(source.keys() == {"all"}, "inventory")
     root = source["all"]
+    require(root.keys() == {"vars", "children"}, "all")
     variables = root["vars"]
     profiles = variables["profiles"]
     require(environment in PROFILES and profiles.keys() == PROFILES.keys(), "environment")
-    used = {2222}
+    used = {2222, 9100, 8081}
     keep = variables.get("backup_keep", 7)
     require(type(keep) is int and 3 <= keep <= 7, "backup_keep")
     for name, profile in profiles.items():
@@ -46,9 +48,11 @@ def validate(source, environment):
     require(re.fullmatch(r"[a-z][a-z0-9-]{0,14}", variables["vpn_interface"]), "vpn_interface")
     addresses = {}
     for group in GROUPS:
+        require(groups[group].keys() == {"hosts"}, group)
         hosts = groups[group]["hosts"]
         require(len(hosts) == 1, group)
         host, config = next(iter(hosts.items()))
+        require(config.keys() == {"ansible_host", "private_interface"}, "host_vars")
         require(re.fullmatch(r"[A-Za-z0-9-]+", host) and host not in used, group)
         used.add(host)
         address = config["ansible_host"]

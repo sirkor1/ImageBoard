@@ -73,6 +73,15 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(backup.Rejected):
             backup.verify(path)
 
+    def test_timeout_updates_status_before_systemd_kills_the_job(self):
+        good = self.run_copy()
+        hung = [sys.executable, "-c", "import time; time.sleep(3)"]
+        with patch("backup.TIMEOUT", 1), self.assertRaisesRegex(backup.Rejected, "timeout"):
+            self.run_copy(hung)
+        self.assertEqual(backup.archives(self.root), [good])
+        self.assertFalse((self.root / ".incoming").exists())
+        self.assertIn("imageboard_backup_last_run_success 0", self.metrics.read_text())
+
     def test_unrelated_files_survive_and_failed_first_run_has_no_success(self):
         marker = self.root / "other.dump.age"
         marker.write_text("unrelated")

@@ -32,8 +32,11 @@ class NetworkTests(unittest.TestCase):
             if role == "database":
                 self.assertIn('iifname "ens6" ip saddr 10.10.0.30 ip daddr 10.10.0.20 tcp dport 2222 accept', rules)
 
-    def test_backup_port_reserved(self):
-        source = yaml.safe_load(Path("inventory.yml").read_text())
-        source["all"]["vars"]["profiles"]["load-test"]["db_port"] = 2222
-        with self.assertRaises(ValueError):
-            validate(source, "demo")
+    def test_infrastructure_ports_reserved(self):
+        for port in (2222, 9100, 8081):
+            for name in ("demo", "load-test"):
+                with self.subTest(port=port, profile=name):
+                    source = yaml.safe_load(Path("inventory.yml").read_text())
+                    source["all"]["vars"]["profiles"][name]["db_port"] = port
+                    with self.assertRaises(ValueError):
+                        validate(source, "demo")

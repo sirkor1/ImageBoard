@@ -16,6 +16,20 @@ class InventoryTests(unittest.TestCase):
         hosts["NEW-01"] = hosts.pop("APP-01")
         self.assertEqual(validate(self.source, "demo")["application"], "10.10.0.10")
 
+    def test_group_or_host_cannot_override_volume(self):
+        shadow = copy.deepcopy(self.profiles)
+        shadow["load-test"]["db_volume"] = self.profiles["demo"]["db_volume"]
+        for level in ("group", "host"):
+            with self.subTest(level=level):
+                source = copy.deepcopy(self.source)
+                group = source["all"]["children"]["database"]
+                if level == "group":
+                    group["vars"] = {"profiles": shadow}
+                else:
+                    group["hosts"]["DB-01"]["profiles"] = shadow
+                with self.assertRaises(ValueError):
+                    validate(source, "load-test")
+
     def test_incomplete_or_unknown(self):
         with self.assertRaises(ValueError):
             validate(self.source, "prod")

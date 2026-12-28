@@ -12,6 +12,7 @@ from urllib.request import urlopen
 from candidate import PREFIX, VERSION
 from deploy import locked, release
 from images import validate
+from identity import authenticate
 from publish import GitHub, complete
 from rollback import rollback
 from schema import catalog, read
@@ -33,7 +34,8 @@ def parse(scope, command, stream):
         raise ValueError("Недопустимый запрос")
     op = msg.get("operation")
     number = r"[1-9][0-9]{0,19}"
-    fields = dict(operation=r"[a-z]+", run=number, attempt=number, sha=r"[a-f0-9]{40}")
+    fields = dict(operation=r"[a-z]+", run=number, attempt=number, sha=r"[a-f0-9]{40}",
+                  oidc=r"[a-zA-Z0-9_.-]{1,32768}")
     if scope in ("infra-plan", "infra-apply") and op == "infrastructure":
         fields.update(role="application|database|monitoring", target="demo|load-test",
                       action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
@@ -123,6 +125,7 @@ def control(msg):
 def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
+        authenticate(scope, msg, WORKFLOWS[msg["operation"]])
         check_environment(scope)
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":

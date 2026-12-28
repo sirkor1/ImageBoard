@@ -13,7 +13,7 @@ from test_images import sample
 
 
 def request(**changes):
-    data = dict(operation="deploy", target="staging", sha="a"*40, run="123", attempt="1",
+    data = dict(oidc="test", operation="deploy", target="staging", sha="a"*40, run="123", attempt="1",
                 checksum="b"*64, token="example", artifact="candidate-" + "a"*40 + "-1")
     return dict(data, **changes)
 
@@ -27,7 +27,7 @@ class Remote(unittest.TestCase):
         data = request()
         self.assertEqual(remote.parse("staging", "imageboard", encoded(data)), data)
         for fields in (dict(target="production"), dict(sha="a"*39), dict(run="1/abc"),
-                       dict(artifact="../notes.md"), dict(extra="x"), dict(token=""),
+                       dict(artifact="../notes.md"), dict(extra="x"), dict(token=""), dict(oidc=""),
                        dict(operation="apply"), dict(checksum="a"*63)):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 remote.parse("staging", "imageboard", encoded(request(**fields)))
@@ -40,7 +40,7 @@ class Remote(unittest.TestCase):
                 remote.parse("staging", "imageboard", io.BytesIO(value))
 
     def test_rollback_publish_and_infra_are_disjoint(self):
-        common = dict(sha="a"*40, run="42", attempt="1")
+        common = dict(oidc="test", sha="a"*40, run="42", attempt="1")
         for op in ("rollback", "publish"):
             msg = dict(common, operation=op, target="production", version="v0.1.0")
             if op == "publish":

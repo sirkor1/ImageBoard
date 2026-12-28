@@ -1,6 +1,6 @@
 - name: Установить пакеты на Ubuntu 24.04
   ansible.builtin.apt:
-    name: [ca-certificates, chrony, unattended-upgrades, docker.io, docker-compose-v2, python3, gh, git, wireguard-tools]
+    name: [ca-certificates, chrony, unattended-upgrades, docker.io, docker-compose-v2, python3, python3-jwt, python3-cryptography, gh, git, wireguard-tools]
     state: present
     update_cache: true
     cache_valid_time: 86400

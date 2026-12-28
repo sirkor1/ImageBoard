@@ -25,6 +25,8 @@ class Workflows(unittest.TestCase):
                         self.assertIn("workflow_dispatch", job["if"])
                         self.assertIn("IMAGEBOARD_APPROVED_CHANGE", job["if"])
                         self.assertEqual(len(secured), 1)
+                        if name != "probe":
+                            self.assertEqual(job["permissions"]["id-token"], "write")
                         self.assertIn("secrets.WIREGUARD_PRIVATE_KEY", str(secured))
                         self.assertIn("secrets.DEPLOY_SSH_PRIVATE_KEY", str(secured))
                     else:

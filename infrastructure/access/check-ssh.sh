@@ -7,6 +7,9 @@ python -B -m unittest discover -s infrastructure/access -v
 umask 077
 tmp=$(mktemp -d)
 mkdir -p /run/sshd /opt/imageboard /etc/imageboard
+for host in 20 30; do
+  ssh -G -F infrastructure/access/controller.ssh.example "10.10.0.$host" 2>/dev/null | grep -Fx "hostname 10.20.0.$host"
+done
 useradd -m -s /bin/sh ib_release
 usermod -p '*' ib_release
 for name in host peer wrong; do

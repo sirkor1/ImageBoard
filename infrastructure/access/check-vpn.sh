@@ -5,6 +5,7 @@ test -e /.dockerenv
 cd /work
 umask 077
 if [[ "$1" == server ]]; then
+  /usr/bin/python3 -B infrastructure/access/verify_identity.py
   mkdir -p /run/sshd /opt/imageboard/current /etc/imageboard
   useradd -m -s /bin/sh ib_release
   usermod -p '*' ib_release

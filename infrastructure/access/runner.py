@@ -7,8 +7,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from access import PEERS, render
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/release"))
+from identity import audience
 
 SERVER = "10.20.0.1"
 DEVICE = "ib-release"
@@ -44,10 +49,24 @@ def message(env):
     return data
 
 
+def proof(env, cmd):
+    url = env["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    if not url.startswith("https://"):
+        raise ValueError("Не задан HTTPS GitHub OIDC")
+    url += ("&" if "?" in url else "?") + urlencode({"audience": audience(cmd)})
+    auth = "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+    with urlopen(Request(url, headers={"Authorization": auth}), timeout=20) as response:
+        return json.load(response)["value"]
+
+
 def transmit(env, run=subprocess.run):
     address, user, endpoint = connection(env)
     check = env["OPERATION"] == "check"
-    payload = b"" if check else json.dumps(message(env)).encode()
+    payload = b""
+    if not check:
+        cmd = message(env)
+        cmd["oidc"] = proof(env, cmd)
+        payload = json.dumps(cmd).encode()
     options = dict(check=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
     with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as folder:
         wg, key, hosts = [Path(folder) / f for f in ("wg", "ssh", "known_hosts")]

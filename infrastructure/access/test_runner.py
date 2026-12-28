@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from runner import connection, message, transmit
 from access import PEERS
@@ -37,7 +38,8 @@ class Runner(unittest.TestCase):
         self.assertEqual(msg["target"], "demo")
         self.assertNotIn("token", msg)
 
-    def test_ssh_failure_always_cleans_up_only_owned_interface_and_keys(self):
+    @patch("runner.proof", return_value="offline")
+    def test_ssh_failure_always_cleans_up_only_owned_interface_and_keys(self, _proof):
         for fail in ("ssh", "wg", "add", "none"):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
                 calls = []

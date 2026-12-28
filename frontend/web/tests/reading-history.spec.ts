@@ -105,16 +105,22 @@ test("гость не отправляет отметки и не запраши
   expect(requests).toBe(0);
 });
 
-test("открытие и повтор после потери связи сохраняют время и владельца", async ({ page }) => {
+test("сбой записи при открытии не мешает набрать комментарий и не вызывает повтор", async ({ page }) => {
   const batches: Batch[] = [];
+  await page.clock.install();
   await page.route(historyApi, route => {
     batches.push(route.request().postDataJSON());
-    return batches.length === 1 ? route.abort() : route.fulfill({ status: 204 });
+    return route.abort();
   });
   await openPost(page);
-  await expect.poll(() => batches.length).toBe(2);
-  expect(batches[1]).toEqual(batches[0]);
-  expect(batches[0]).toMatchObject({ expectedUserId: owner.userId, events: [{ postId: posts[0].id, kind: "viewed" }] });
+  await expect.poll(() => batches.length).toBe(1);
+  const draft = page.getByRole("textbox").first();
+  await draft.fill("Мой черновик");
+  await page.clock.runFor(35000);
+  await expect(draft).toHaveValue("Мой черновик");
+  await expect(draft).toBeFocused();
+  expect(batches).toEqual([{ expectedUserId: owner.userId,
+    events: [{ postId: posts[0].id, kind: "viewed", at: expect.any(String) }] }]);
 });
 
 test("конец ленты ведёт в личную историю, догрузка с клавиатуры и смена сессии", async ({ page }) => {
@@ -177,56 +183,43 @@ for (const feed of ["fresh", "hot"]) {
       await pending.promise;
       await route.fulfill({ json: owner });
     });
-    const path = "**/api/feed/" + feed + "*";
-    await page.route(path, route => route.fulfill({ json: { items: posts, nextCursor: null } }));
-    const loaded = page.waitForResponse(path);
-    await page.goto("/feed/" + feed);
-    await loaded;
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const card = page.locator("article").first();
+    await page.route("**/api/feed/" + feed + "*", route => route.fulfill({
+      json: { items: posts, nextCursor: null },
+      headers: { "X-Reading-User-Id": owner.userId, "X-Server-Time": new Date().toISOString() },
+    }));
     try {
-      await expect(page.getByText("Проверяем сессию…").first()).toBeVisible({ timeout: 2000 });
-      await expect(card).toHaveCount(0);
+      await page.goto("/feed/" + feed);
+      await expect(page.locator("article").first()).toBeInViewport();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await expect.poll(() => events().filter(e => e.postId === posts[0].id).map(e => e.kind)).toEqual(["seen"]);
     } finally {
       pending.resolve();
     }
-    await expect(card).toBeInViewport();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await expect.poll(() => events().filter(e => e.postId === posts[0].id).map(e => e.kind)).toEqual(["seen"]);
   });
 }
 
-test("ответ ленты позволяет пролистнуть карточку до ответа о сессии", async ({ page }) => {
+test("публичная лента без владельца открывается до проверки сессии и остаётся доступной при сбое", async ({ page }) => {
   const events = await capture(page);
   const pending = Promise.withResolvers<void>();
   await page.route("**/api/identity/session", async route => {
     await pending.promise;
-    await route.fulfill({ json: owner });
+    await route.abort();
   });
-  await page.route("**/api/feed/fresh*", route => route.fulfill({
-    json: { items: posts, nextCursor: null },
-    headers: { "X-Reading-User-Id": owner.userId, "X-Server-Time": new Date().toISOString() },
-  }));
+  await page.clock.install();
+  const failure = page.waitForEvent("requestfailed", request => request.url().endsWith("/api/identity/session"));
   try {
     await page.goto("/feed/fresh");
     await expect(page.locator("article").first()).toBeInViewport();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await expect.poll(() => events().filter(e => e.postId === posts[0].id).map(e => e.kind)).toEqual(["seen"]);
+    await expect(page.getByText("Проверяем сессию…")).toHaveCount(0);
   } finally {
     pending.resolve();
   }
-});
-
-test("после ошибки сессии можно повторить проверку и получить просмотр", async ({ page }) => {
-  const events = await capture(page);
-  await page.route("**/api/identity/session", route => route.abort());
-  await page.goto("/feed/fresh");
-  await expect(page.getByText("Не удалось проверить сессию.").first()).toBeVisible();
-  await page.route("**/api/identity/session", route => route.fulfill({ json: owner }));
-  await page.getByRole("button", { name: "Повторить проверку" }).click();
-  await expect.poll(() => events().some(e => e.kind === "viewed")).toBeTruthy();
+  await failure;
+  await page.clock.runFor(1500);
+  await expect(page.getByText("Не удалось проверить сессию.")).toHaveCount(0);
+  await expect(page.locator("article")).toHaveCount(posts.length);
+  expect(events()).toHaveLength(0);
 });
 
 for (const offset of [-120000, 120000]) {
@@ -243,63 +236,77 @@ for (const offset of [-120000, 120000]) {
   });
 }
 
-test("только явная ошибка часов даёт одну коррекцию всего пакета", async ({ page }) => {
+for (const status of [400, 401, 409, 503]) {
+  test("ответ " + status + " на фоновую отметку не перезагружает ленту и не вызывает повтор", async ({ page }) => {
+    let calls = 0;
+    let reads = 0;
+    let sessions = 0;
+    await page.clock.install();
+    await page.route("**/api/feed/fresh*", route => {
+      reads++;
+      return route.fulfill({ json: { items: posts, nextCursor: null } });
+    });
+    await page.route("**/api/identity/session", route => {
+      sessions++;
+      return route.fulfill({ json: owner });
+    });
+    await page.route(historyApi, route => {
+      calls++;
+      return route.fulfill({ status, json: { code: "clock_skew", serverTime: new Date().toISOString() } });
+    });
+    await page.goto("/feed/fresh");
+    const link = page.locator("article a[href^='/posts/']").first();
+    await expect(link).toBeInViewport();
+    await link.focus();
+    const counts = { reads, sessions };
+    const response = page.waitForResponse(historyApi);
+    await page.clock.runFor(1600);
+    await response;
+    await page.clock.runFor(35000);
+    await expect(link).toBeFocused();
+    expect({ reads, sessions }).toEqual(counts);
+    expect(calls).toBe(1);
+  });
+}
+
+test("зависшая отметка не задерживает переход и отправку следующей отметки", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
   const batches: Batch[] = [];
-  const serverTime = new Date(Date.now() - 120000).toISOString();
-  await page.clock.install();
-  await page.route(historyApi, route => {
+  await page.route(historyApi, async route => {
     batches.push(route.request().postDataJSON());
-    return route.fulfill({ status: 400, json: { code: "clock_skew", serverTime } });
+    if (batches.length === 1) await pending.promise;
+    await route.fulfill({ status: 204 });
   });
-  await page.goto("/feed/fresh");
-  await expect(page.locator("article").first()).toBeInViewport();
-  await page.clock.runFor(1500);
-  await expect.poll(() => batches.length).toBe(2);
-  expect(batches[0].events.length).toBeGreaterThan(1);
-  expect(batches[1].events.map(e => e.postId)).toEqual(batches[0].events.map(e => e.postId));
-  for (const event of batches[1].events)
-    expect(Math.abs(Date.parse(event.at) - Date.parse(serverTime))).toBeLessThan(5000);
-  await page.clock.runFor(35000);
-  expect(batches).toHaveLength(2);
+  await page.route("**/api/feed/hot*", route => route.fulfill({ json: { items: [posts[12]], nextCursor: null } }));
+  try {
+    await page.goto("/feed/fresh");
+    await expect.poll(() => batches.length).toBe(1);
+    await page.locator('a[href="/feed/hot"]').first().click();
+    await expect(page.locator("article")).toHaveCount(1);
+    await expect.poll(() => batches.some(b => b.events.some(e => e.postId === posts[12].id))).toBe(true);
+  } finally {
+    pending.resolve();
+  }
 });
 
-test("обычная ошибка валидации не запускает повтор", async ({ page }) => {
-  let calls = 0;
+test("после навигации и восстановления сети потерянные отметки не отправляются снова", async ({ page }) => {
   await page.clock.install();
-  await page.route(historyApi, route => {
-    calls++;
-    return route.fulfill({ status: 400, json: {} });
-  });
-  await openPost(page);
-  await expect.poll(() => calls).toBe(1);
-  await page.clock.runFor(35000);
-  expect(calls).toBe(1);
-});
-
-test("вкладка повторяет исходный пакет после перехода и 10 секунд без связи", async ({ page }) => {
-  await page.clock.install();
-  const batches: Batch[] = [];
+  let requests = 0;
   let online = false;
   await page.route(historyApi, route => {
-    batches.push(route.request().postDataJSON());
+    requests++;
     return online ? route.fulfill({ status: 204 }) : route.abort();
   });
   await page.route("**/api/feed/hot*", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.goto("/feed/fresh");
   await expect(page.locator("article").first()).toBeInViewport();
   await page.clock.runFor(1500);
-  await expect.poll(() => batches.length).toBeGreaterThan(0);
+  await expect.poll(() => requests).toBe(1);
   await page.locator('a[href="/feed/hot"]').first().click();
   await expect(page.getByText("Новых публикаций нет")).toBeVisible();
-  for (const delay of [1000, 2000, 4000, 3000]) {
-    await page.clock.runFor(delay);
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-  }
-  const offline = batches.length;
   online = true;
-  await page.clock.runFor(31000);
-  await expect.poll(() => batches.length).toBe(offline + 1);
-  expect(batches.at(-1)).toEqual(batches[0]);
+  await page.clock.runFor(35000);
+  expect(requests).toBe(1);
 });
 
 test("при смене владельца между порциями лента не смешивает карточки", async ({ page }) => {
@@ -323,7 +330,7 @@ test("при смене владельца между порциями лент�
   expect(events().some(event => event.postId === posts[1].id)).toBeFalsy();
 });
 
-test("при выходе во время сбоя старая очередь прекращает повторы", async ({ page }) => {
+test("выход после потери связи не переносит просмотр в следующую сессию", async ({ page }) => {
   await page.clock.install();
   let requests = 0;
   await page.route(historyApi, route => {

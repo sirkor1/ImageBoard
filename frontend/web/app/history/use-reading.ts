@@ -11,7 +11,7 @@ export function useOpenedPost(userId: string | undefined, postId: string) {
       openedId.current = postId;
       document.removeEventListener("visibilitychange", opened);
       signals.record(postId, "viewed");
-      void signals.flush();
+      signals.flush();
     }
     document.addEventListener("visibilitychange", opened);
     // Отложенный запуск позволяет отменить пробное монтирование React до отправки.
@@ -78,7 +78,7 @@ export function useCardHistory(section: RefObject<HTMLElement | null>, userId: s
 
     function visibility() {
       measure();
-      if (document.visibilityState !== "visible") void signals.flush();
+      if (document.visibilityState !== "visible") signals.flush();
       else {
         observer.disconnect();
         root?.querySelectorAll("[data-reading-id]").forEach(element => observer.observe(element));
@@ -97,7 +97,7 @@ export function useCardHistory(section: RefObject<HTMLElement | null>, userId: s
       window.removeEventListener("resize", measure);
       window.removeEventListener("pagehide", signals.flush);
       document.removeEventListener("visibilitychange", visibility);
-      void signals.flush();
+      signals.flush();
     };
   }, [section, userId]);
 

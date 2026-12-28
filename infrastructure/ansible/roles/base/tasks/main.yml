@@ -34,7 +34,7 @@
     dest: "{{ profile.root }}/secrets/{{ item }}"
     owner: "{{ 'ib_release' if 'application' in group_names else 'root' }}"
     mode: '0600'
-  loop: "{{ secret_files[group_names | first] }}"
+  loop: "{{ secret_files[group_names | first] + ['ca.pem', 'key.pem', 'cert.pem'] }}"
   vars:
     secret_files:
       application: [roles.env, api.env]

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export MON_IP=10.10.0.30 HOST_IP=10.10.0.10 SOURCE_NETWORK=trial EVENT_DIR=/tmp
+docker compose -f compose.yml config --quiet
+docker compose -f host.yml --profile forward config --quiet
+docker run --rm --network none -v "$PWD/loki.yml:/cfg.yml:ro" grafana/loki:3.5.3 -config.file=/cfg.yml -verify-config
+for file in agent collector; do
+  docker run --rm --network none -e MON_IP -v "$PWD/$file.yml:/cfg.yml:ro" otel/opentelemetry-collector-contrib:0.132.0 validate --config=/cfg.yml
+done

@@ -1,0 +1,48 @@
+- name: Выделить каталоги наблюдаемости
+  ansible.builtin.file:
+    path: "{{ profile.root }}/monitoring/{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [tls, text, events]
+- name: Установить сертификаты взаимной аутентификации
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ profile.root }}/secrets/{{ item }}"
+    dest: "{{ profile.root }}/monitoring/tls/{{ item }}"
+    owner: '10001'
+    mode: '0400'
+  loop: [ca.pem, key.pem, cert.pem]
+  diff: false
+  no_log: true
+- name: Скопировать конфигурацию
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../monitoring/{{ item }}"
+    dest: "{{ profile.root }}/monitoring/{{ item }}"
+    mode: '0644'
+  loop: [host.yml, agent.yml, compose.yml, loki.yml, collector.yml, rules.yml]
+- name: Задать цели Prometheus
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../monitoring/prometheus.yml.j2"
+    dest: "{{ profile.root }}/monitoring/prometheus.yml"
+    mode: '0644'
+  when: "'monitoring' in group_names"
+- name: Запустить экспортёры и независимую очередь
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '' if 'monitoring' in group_names else '--profile forward' }} up -d"
+  args:
+    chdir: "{{ profile.root }}/monitoring"
+  environment:
+    HOST_IP: "{{ ansible_host }}"
+    MON_IP: "{{ mon_ip }}"
+    SOURCE_NETWORK: "{{ profile.project }}-{{ 'app' if 'application' in group_names else 'db_default' }}"
+    EVENT_DIR: "{{ '/var/log/nginx' if 'application' in group_names else profile.root + '/monitoring/events' }}"
+  register: exporters
+  changed_when: "'Started' in exporters.stderr"
+- name: Поднять приёмник и хранилища только на MON
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-mon up -d"
+  args:
+    chdir: "{{ profile.root }}/monitoring"
+  environment:
+    MON_IP: "{{ mon_ip }}"
+  register: receiver
+  changed_when: "'Started' in receiver.stderr"
+  when: "'monitoring' in group_names"

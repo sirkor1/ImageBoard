@@ -1,0 +1,34 @@
+services:
+  node:
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/text"]
+    volumes:
+      - /:/host:ro,rslave
+      - ./text:/text:ro
+    ports: ["${HOST_IP:?}:9100:9100"]
+  containers:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    restart: unless-stopped
+    command: ["--store_container_labels=false", "--disable_metrics=tcp,udp,percpu"]
+    volumes:
+      - /sys:/sys:ro
+      - /:/rootfs:ro
+    ports: ["${HOST_IP:?}:8081:8080"]
+  ib-telemetry:
+    profiles: [forward]
+    image: otel/opentelemetry-collector-contrib:0.132.0
+    restart: unless-stopped
+    mem_limit: 224m
+    environment:
+      MON_IP: ${MON_IP:?}
+    command: ["--config=/etc/agent.yml"]
+    volumes:
+      - ./agent.yml:/etc/agent.yml:ro
+      - ./tls:/tls:ro
+      - ${EVENT_DIR:?}:/events:ro
+    networks: [source]
+networks:
+  source:
+    name: ${SOURCE_NETWORK:?}
+    external: true

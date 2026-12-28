@@ -3,6 +3,10 @@ services:
     image: ${API_IMAGE:?}
     restart: unless-stopped
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${APP_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_SAMPLER: always_off
+      OTEL_SERVICE_NAME: imageboard-api
       ConnectionStrings__imageboard: ${API_CONNECTION:?}
     env_file:
       - path: ${API_ENV:?}

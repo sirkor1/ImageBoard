@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
 function Get-ProjectMarkdown([string]$Directory) {
-    $excluded = '.git', '.vs', '.idea', '.worktrees', 'node_modules', '.next', 'bin', 'obj', 'artifacts', 'dist', 'vendor'
+    $excluded = '.git', '.vs', '.idea', '.worktrees', '.terraform', 'node_modules', '.next', 'bin', 'obj', 'artifacts', 'dist', 'vendor'
     foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
         if ($item.PSIsContainer) {
             if ($item.Name -notin $excluded -and -not $item.LinkType) {

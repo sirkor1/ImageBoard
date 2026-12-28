@@ -1,0 +1,17 @@
+ListenAddress {{ db_ip }}:2222
+HostKey /etc/ssh/ssh_host_ed25519_key
+PidFile /run/sshd-imageboard.pid
+UsePAM yes
+AllowUsers ib_dump@{{ mon_ip }}
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AuthorizedKeysFile /etc/imageboard-backup/authorized_keys
+DisableForwarding yes
+PermitTunnel no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+MaxSessions 1
+ForceCommand /usr/bin/sudo -n /usr/local/sbin/imageboard-dump

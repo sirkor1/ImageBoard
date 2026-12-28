@@ -1,0 +1,62 @@
+- name: Установить Nginx и клиент ACME
+  ansible.builtin.apt:
+    name: [nginx, certbot]
+    state: present
+- name: Подготовить контракт релиза
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ profile.root }}/config.json"
+    owner: ib_release
+    mode: '0600'
+- name: Предоставить выпуску только его подключения
+  ansible.builtin.file:
+    src: "{{ profile.root }}/secrets/{{ item }}"
+    dest: "{{ profile.root }}/{{ item }}"
+    state: link
+  loop: [api.env, roles.env]
+  no_log: true
+- name: Подготовить блокировку без сброса содержимого и времени модификации
+  ansible.builtin.copy:
+    dest: "{{ profile.root }}/environment.lock"
+    content: ""
+    owner: ib_release
+    mode: '0600'
+    force: false
+- name: Создать сеть один раз
+  ansible.builtin.shell: |
+    docker network inspect "{{ profile.project }}-app" >/dev/null 2>&1 && exit 0
+    docker network create "{{ profile.project }}-app"
+  register: app_network
+  changed_when: app_network.stdout != ''
+- name: Создать том ключей только при первой установке
+  ansible.builtin.command: "docker volume create {{ profile['keys'] }}"
+  args:
+    creates: "/var/lib/docker/volumes/{{ profile['keys'] }}"
+  when: initial_volume | default(false) | bool
+- name: Проверить наличие тома
+  ansible.builtin.command: "docker volume inspect {{ profile['keys'] }}"
+  changed_when: false
+  when: not ansible_check_mode
+- name: Ограничить права выделенного тома ключей
+  ansible.builtin.file:
+    path: "/var/lib/docker/volumes/{{ profile['keys'] }}/_data"
+    state: directory
+    owner: '1654'
+    group: '1654'
+    mode: '0700'
+  when: not ansible_check_mode
+- name: Установить конфигурацию после выдачи сертификата
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: "/etc/nginx/conf.d/{{ profile.project }}.conf"
+    mode: '0644'
+  notify: Reload proxy
+- name: Проверить общую конфигурацию
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  when: not ansible_check_mode
+- ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [nginx, certbot.timer]

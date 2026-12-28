@@ -1,0 +1,19 @@
+services:
+  gatling:
+    profiles: [load-test]
+    image: maven:3.9-eclipse-temurin-21
+    cpus: 1
+    mem_limit: 2g
+    restart: "no"
+    working_dir: /suite
+    volumes:
+      - ../../tests/Load:/suite:ro
+      - ${REPORT_PATH:?}:/suite/target
+    environment:
+      IMAGEBOARD_BASE_URL: https://${LOAD_DOMAIN:?}:8443
+      IMAGEBOARD_SEED: ${LOAD_SEED:?}
+      IMAGEBOARD_SHA: ${LOAD_SHA:?}
+      MAVEN_OPTS: -Xmx1200m
+    extra_hosts:
+      - "${LOAD_DOMAIN:?}=${LOAD_IP:?}"
+    command: ["mvn", "-B", "-ntp", "gatling:test", "-Dgatling.simulationClass=imageboard.tests.load.HealthSimulation"]

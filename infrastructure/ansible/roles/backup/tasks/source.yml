@@ -1,0 +1,53 @@
+- name: Установить инструменты локальной выгрузки
+  tags: [packages]
+  ansible.builtin.apt:
+    name: [age, openssh-server, sudo]
+    state: present
+- name: Передать только открытые ключи
+  ansible.builtin.copy:
+    src: "{{ secret_source }}/demo/database/{{ item }}"
+    dest: "/etc/imageboard-backup/{{ item }}"
+    owner: root
+    mode: '0644'
+  loop: [recipient, authorized_keys]
+  no_log: true
+  diff: false
+- name: Установить фиксированную команду выгрузки
+  ansible.builtin.template:
+    src: source.sh.j2
+    dest: /usr/local/sbin/imageboard-dump
+    owner: root
+    mode: '0700'
+    validate: /bin/bash -n %s
+- name: Разрешить только локальную команду без аргументов
+  ansible.builtin.copy:
+    src: ib_dump
+    dest: /etc/sudoers.d/ib_dump
+    owner: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+- name: Настроить отдельный SSH на приватном IP
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/imageboard-backup/sshd.conf
+    mode: '0600'
+  register: export_config
+- name: Установить службу выгрузки
+  ansible.builtin.copy:
+    src: imageboard-dump.service
+    dest: /etc/systemd/system/imageboard-dump.service
+    mode: '0644'
+  register: export_unit
+- name: Проверить службу и конфигурацию перед перезапуском
+  tags: [systemd]
+  when: not ansible_check_mode
+  block:
+    - ansible.builtin.command: /usr/bin/install -d -m 0755 /run/sshd
+      changed_when: false
+    - ansible.builtin.command: /usr/sbin/sshd -t -f /etc/imageboard-backup/sshd.conf
+      changed_when: false
+    - ansible.builtin.systemd_service:
+        name: imageboard-dump.service
+        state: "{{ 'restarted' if export_config.changed or export_unit.changed else 'started' }}"
+        enabled: true
+        daemon_reload: true

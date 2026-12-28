@@ -1,0 +1,82 @@
+rule_files: [rules.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{deployment_environment="demo",http_response_status_code="200"}'
+        values: '0+100x30'
+      - series: 'http_server_request_duration_seconds_count{deployment_environment="load-test",http_response_status_code="503"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HttpFailures
+        exp_alerts:
+          - exp_labels: {deployment_environment: load-test}
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="live"}'
+        values: '1+0x10'
+      - series: 'probe_success{job="ready"}'
+        values: '0+0x10'
+      - series: 'pg_up{job="database"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DatabaseUnavailable
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 3m
+        alertname: ApiNotReady
+        exp_alerts:
+          - exp_labels: {}
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="live"}'
+        values: '0+0x6 1+0x6'
+      - series: 'probe_success{job="ready"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 3m
+        alertname: ApiNotReady
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiDown
+        exp_alerts: []
+  - interval: 30s
+    input_series:
+      - series: imageboard_backup_last_run_success
+        values: '0+0x6 1+0x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BackupFailed
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 5m
+        alertname: BackupFailed
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {}
+  - interval: 1m
+    input_series:
+      - series: imageboard_backup_last_success_seconds
+        values: '0+0x1580 94860+0x3'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BackupExpired
+        exp_alerts: []
+      - eval_time: 26h16m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 26h22m
+        alertname: BackupExpired
+        exp_alerts: []

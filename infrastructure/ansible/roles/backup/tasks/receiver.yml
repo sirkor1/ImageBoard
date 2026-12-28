@@ -1,0 +1,52 @@
+- name: Установить клиент
+  tags: [packages]
+  ansible.builtin.apt:
+    name: [openssh-client, python3]
+    state: present
+- name: Разделить архивы и экспорт метрик
+  ansible.builtin.file:
+    path: "/var/lib/{{ item.dir }}"
+    state: directory
+    owner: ib_archive
+    mode: "{{ item.mode }}"
+  loop:
+    - {dir: imageboard-backup, mode: '0700'}
+    - {dir: imageboard-text, mode: '0755'}
+- name: Задать проверенный ключ хоста и отдельный ключ запроса
+  ansible.builtin.copy:
+    src: "{{ secret_source }}/demo/monitoring/{{ item }}"
+    dest: "/etc/imageboard-backup/{{ item }}"
+    owner: "{{ 'ib_archive' if item == 'pull' else 'root' }}"
+    mode: "{{ '0400' if item == 'pull' else '0644' }}"
+  loop: [pull, known_hosts]
+  no_log: true
+  diff: false
+- name: Установить клиентский профиль
+  ansible.builtin.template:
+    src: client.conf.j2
+    dest: /etc/imageboard-backup/client.conf
+    mode: '0644'
+- name: Установить приёмник
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../backup/backup.py"
+    dest: /usr/local/lib/imageboard-backup.py
+    mode: '0644'
+- name: Установить общее задание для таймера и ручного запуска
+  ansible.builtin.template:
+    src: imageboard-backup.service.j2
+    dest: /etc/systemd/system/imageboard-backup.service
+    mode: '0644'
+- name: Установить расписание
+  ansible.builtin.copy:
+    src: imageboard-backup.timer
+    dest: /etc/systemd/system/imageboard-backup.timer
+    mode: '0644'
+  register: backup_timer
+- name: Включить расписание
+  tags: [systemd]
+  ansible.builtin.systemd_service:
+    name: imageboard-backup.timer
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if backup_timer.changed else 'started' }}"
+  when: not ansible_check_mode

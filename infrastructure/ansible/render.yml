@@ -1,0 +1,48 @@
+---
+- name: Проверить шаблоны на вымышленном окружении
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    target: demo
+    profile: "{{ profiles[target] }}"
+    app_ip: "{{ hostvars[groups.application[0]].ansible_host }}"
+    db_ip: "{{ hostvars[groups.database[0]].ansible_host }}"
+    mon_ip: "{{ hostvars[groups.monitoring[0]].ansible_host }}"
+    telegram_chat: "12345"
+    telegram_token: "00000000:example"
+  tasks:
+    - name: Подготовить каталог испытаний
+      ansible.builtin.file:
+        state: directory
+        path: "{{ output }}/provisioning/alerting"
+        mode: '0755'
+    - name: Сформировать файлы без секретов
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ output }}/{{ item.dest }}"
+        mode: '0644'
+      loop:
+        - {src: ../monitoring/prometheus.yml.j2, dest: prometheus.yml}
+        - {src: ../monitoring/grafana/alerts.yml.j2, dest: provisioning/alerting/alerts.yml}
+        - {src: roles/application/templates/config.json.j2, dest: config.json}
+        - {src: roles/application/templates/site.conf.j2, dest: site.conf}
+        - {src: roles/backup/templates/source.sh.j2, dest: source.sh}
+        - {src: roles/backup/templates/sshd.conf.j2, dest: sshd.conf}
+        - {src: roles/backup/templates/client.conf.j2, dest: client.conf}
+        - {src: roles/backup/templates/imageboard-backup.service.j2, dest: imageboard-backup.service}
+    - ansible.builtin.copy:
+        src: ../monitoring/grafana/provisioning/
+        dest: "{{ output }}/provisioning/"
+        directory_mode: '0755'
+        mode: '0644'
+    - ansible.builtin.copy:
+        src: ../monitoring/rules.yml
+        dest: "{{ output }}/rules.yml"
+        mode: '0644'
+    - name: Проверить UID, том и цели MON
+      ansible.builtin.assert:
+        that:
+          - (lookup('file', output + '/config.json') | from_json)['keys'] == 'ib-demo-keys'
+          - (lookup('file', output + '/provisioning/alerting/alerts.yml') | from_yaml).groups[0].rules[0].uid == 'ib-incident'
+          - "'node:9100' in lookup('file', output + '/prometheus.yml')"

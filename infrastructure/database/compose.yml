@@ -1,0 +1,37 @@
+services:
+  database:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?}
+      POSTGRES_PASSWORD_FILE: /run/ib/postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=peer
+    entrypoint: ["/bin/bash", "/opt/ib/start.sh"]
+    volumes:
+      - data:/var/lib/postgresql
+      - ./start.sh:/opt/ib/start.sh:ro
+      - ./dump.sh:/opt/ib/dump.sh:ro
+      - ./init.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+      - ./access.sh:/docker-entrypoint-initdb.d/20-access.sh:ro
+      - ./secrets:/input:ro
+    tmpfs: [/run/ib]
+    ports: ["${DB_IP:?}:${DB_PORT:?}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+  exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: database:5432/${DB_NAME:?}?sslmode=require
+      DATA_SOURCE_USER: ib_exporter
+      DATA_SOURCE_PASS_FILE: /run/exporter
+    volumes:
+      - ./exporter:/run/exporter:ro
+    ports: ["${DB_IP:?}:${EXPORTER_PORT:?}:9187"]
+volumes:
+  data:
+    external: true
+    name: ${DB_VOLUME:?}

@@ -1,0 +1,57 @@
+"""Проверка HTTPS внутри сети loopback одноразового контейнера с Nginx."""
+import http.server
+import ssl
+import subprocess
+import threading
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from test_application import render
+
+marker = "fixture-private-139"
+headers = {"Cookie": "session=" + marker, "X-Expected-User-Id": "42",
+           "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01"}
+
+
+class Probe(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if all(self.headers.get(k) == v for k, v in headers.items()) else 400)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def check():
+    cert = Path("/tmp/proxy")
+    cert.mkdir()
+    subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
+                    "-keyout", "privkey.pem", "-out", "fullchain.pem", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=IP:127.0.0.1"], cwd=cert, check=True, stderr=subprocess.PIPE)
+    config = render("site.conf", "demo").replace("/etc/letsencrypt/live/demo.example.org", str(cert))
+    config = config.replace("10.10.0.10:", "127.0.0.1:")
+    Path("/etc/nginx/sites-enabled/default").unlink(missing_ok=True)
+    Path("/etc/nginx/conf.d/trial.conf").write_text(config)
+    subprocess.run(["nginx", "-t"], check=True)
+    subprocess.run(["nginx"], check=True)
+    tls = ssl.create_default_context(cafile=str(cert / "fullchain.pem"))
+    request = Request("https://127.0.0.1/api/posts/by-tag?key=" + marker, headers=headers)
+    with http.server.HTTPServer(("127.0.0.1", 13000), Probe) as server:
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        with urlopen(request, context=tls, timeout=5) as response:
+            assert response.status == 200 and "no-store" in response.headers["Cache-Control"]
+        thread.join(timeout=5)
+    try:
+        urlopen(request, context=tls, timeout=5)
+        raise AssertionError("Ожидался отказ upstream")
+    except HTTPError as error:
+        assert error.code == 502 and "no-store" in error.headers["Cache-Control"]
+    for log in Path("/var/log/nginx").glob("*.log"):
+        assert marker not in log.read_text()
+    print("OK: TLS, headers, private cache, 200/502, marker absent")
+
+
+if __name__ == "__main__":
+    check()

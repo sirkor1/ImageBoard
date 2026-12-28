@@ -1,0 +1,70 @@
+- name: Установить пакеты на Ubuntu 24.04
+  ansible.builtin.apt:
+    name: [ca-certificates, chrony, unattended-upgrades, docker.io, docker-compose-v2, python3, gh, git, wireguard-tools]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  when: operation == 'bootstrap'
+- name: Устанавливать обновления только в согласованное окно
+  ansible.builtin.apt:
+    upgrade: safe
+    update_cache: true
+  when: operation == 'maintain' and maintenance_window | default(false) | bool
+- name: Отделить учётную запись выпуска
+  ansible.builtin.user:
+    name: ib_release
+    groups: docker
+    append: true
+    password_lock: true
+    shell: /bin/bash
+  when: "'application' in group_names"
+- name: Создать каталоги владельца
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ 'ib_release' if 'application' in group_names else 'root' }}"
+    mode: '0700'
+  loop:
+    - "{{ profile.root }}"
+    - "{{ profile.root }}/state"
+    - "{{ profile.root }}/secrets"
+- name: Перенести только разрешённые файлы с защищённого контроллера
+  ansible.builtin.copy:
+    src: "{{ secret_source }}/{{ target }}/{{ group_names | first }}/{{ item }}"
+    dest: "{{ profile.root }}/secrets/{{ item }}"
+    owner: "{{ 'ib_release' if 'application' in group_names else 'root' }}"
+    mode: '0600'
+  loop: "{{ secret_files[group_names | first] + ['ca.pem', 'key.pem', 'cert.pem'] }}"
+  vars:
+    secret_files:
+      application: [roles.env, api.env]
+      database: [roles.env, postgres, exporter, backup, server.crt, server.key]
+      monitoring: [grafana, telegram]
+  no_log: true
+  diff: false
+- name: Ограничить локальные журналы контейнеров выделенного узла
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: '0644'
+    force: false
+    content: |
+      {"log-driver":"local","log-opts":{"max-size":"10m","max-file":"3"}}
+  register: log_policy
+- name: Включить службы при загрузке
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [docker, chrony, unattended-upgrades]
+- name: Проверить наличие Docker Compose
+  ansible.builtin.command: docker compose version --short
+  changed_when: false
+  register: compose_version
+  when: not ansible_check_mode
+  failed_when: compose_version.rc != 0 or compose_version.stdout | regex_replace('^v','') is version('2.30.0', '<')
+- ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot
+- name: Показать необходимые ручные действия
+  ansible.builtin.debug:
+    msg: "Перезагрузка ОС нужна={{ reboot.stat.exists }}. Новые настройки Docker={{ log_policy.changed }}."

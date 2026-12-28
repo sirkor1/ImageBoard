@@ -1,0 +1,27 @@
+groups:
+  - name: imageboard
+    rules:
+      - alert: ApiDown
+        expr: min(probe_success{job="live"}) == 0
+        for: 2m
+      - alert: ApiNotReady
+        expr: (min(probe_success{job="ready"}) == 0) and (min(probe_success{job="live"}) == 1)
+        for: 2m
+      - alert: DatabaseUnavailable
+        expr: min(pg_up{job="database"}) == 0
+        for: 2m
+      - alert: HttpFailures
+        expr: sum by (deployment_environment) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum by (deployment_environment) (rate(http_server_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+      - alert: DiskReserve
+        expr: min by(instance)(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}) < 10000000000
+        for: 5m
+      - alert: MetricsMissing
+        expr: up == 0 or absent(up{job="database"}) or absent(probe_success{job="live"}) or absent(probe_success{job="ready"})
+        for: 3m
+      - alert: BackupFailed
+        expr: imageboard_backup_last_run_success == 0
+        for: 2m
+      - alert: BackupExpired
+        expr: (time() - imageboard_backup_last_success_seconds > 93600) or absent(imageboard_backup_last_success_seconds)
+        for: 15m

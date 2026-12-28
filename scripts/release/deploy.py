@@ -47,7 +47,8 @@ def api_connection(root):
 
 def compose(root, data, *args, **kwargs):
     config = read(root / "config.json")
-    env = dict(os.environ, API_CONNECTION=api_connection(root), APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
+    endpoint = "http://ib-telemetry:4318" if config.get("telemetry") is True else ""
+    env = dict(os.environ, APP_OTLP_ENDPOINT=endpoint, API_CONNECTION=api_connection(root), APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
                API_ENV=str(root / "api.env"), WEB_PORT=str(config["webPort"]),
                API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
                WEB_IMAGE=data["images"]["web"])

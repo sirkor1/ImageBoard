@@ -1,0 +1,67 @@
+services:
+  prometheus:
+    labels:
+      ib.config: "${PROMETHEUS_REVISION:?}"
+    networks: [default, scrape]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=8000000000B
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules.yml:/etc/prometheus/rules.yml:ro
+      - metrics:/prometheus
+  loki:
+    labels:
+      ib.config: "${LOKI_REVISION:?}"
+    image: grafana/loki:3.5.3
+    restart: unless-stopped
+    command: -config.file=/etc/loki/config.yml
+    volumes:
+      - ./loki.yml:/etc/loki/config.yml:ro
+      - logs:/loki
+  collector:
+    labels:
+      ib.config: "${COLLECTOR_REVISION:?}"
+    image: otel/opentelemetry-collector-contrib:0.132.0
+    restart: unless-stopped
+    command: ["--config=/etc/collector.yml"]
+    mem_limit: 512m
+    volumes:
+      - ./collector.yml:/etc/collector.yml:ro
+      - ./tls:/tls:ro
+    ports: ["${MON_IP:?}:4318:4318"]
+  blackbox:
+    labels:
+      ib.config: "${BLACKBOX_REVISION:?}"
+    image: prom/blackbox-exporter:v0.27.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox.yml"]
+    volumes:
+      - ./blackbox.yml:/etc/blackbox.yml:ro
+  grafana:
+    labels:
+      ib.config: "${GRAFANA_REVISION:?}"
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    ports: ["${MON_IP:?}:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/grafana-password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./grafana-password:/run/grafana-password:ro
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/imageboard:ro
+      - grafana:/var/lib/grafana
+volumes:
+  grafana:
+  logs:
+  metrics:
+networks:
+  scrape:
+    external: true
+    name: ${SCRAPE_NETWORK:?}

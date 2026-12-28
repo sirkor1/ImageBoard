@@ -1,0 +1,95 @@
+- name: Выделить каталоги наблюдаемости
+  ansible.builtin.file:
+    path: "{{ profile.root }}/monitoring/{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [tls, text, events]
+- name: Установить сертификаты взаимной аутентификации
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ profile.root }}/secrets/{{ item }}"
+    dest: "{{ profile.root }}/monitoring/tls/{{ item }}"
+    owner: '10001'
+    mode: '0400'
+  loop: [ca.pem, key.pem, cert.pem]
+  diff: false
+  no_log: true
+- name: Скопировать конфигурацию
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../monitoring/{{ item }}"
+    dest: "{{ profile.root }}/monitoring/{{ item }}"
+    mode: '0644'
+  loop: [host.yml, agent.yml, compose.yml, loki.yml, collector.yml, rules.yml, blackbox.yml]
+- name: Задать цели Prometheus
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../monitoring/prometheus.yml.j2"
+    dest: "{{ profile.root }}/monitoring/prometheus.yml"
+    mode: '0644'
+  when: "'monitoring' in group_names"
+- name: Запустить экспортёры и независимую очередь
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '' if 'monitoring' in group_names else '--profile forward' }} up -d {{ 'ib-telemetry' if target == 'load-test' else '' }}"
+  args:
+    chdir: "{{ profile.root }}/monitoring"
+  environment:
+    AGENT_REVISION: "{{ (lookup('file', playbook_dir + '/../monitoring/agent.yml') + secret_revision) | hash('sha256') }}"
+    SCRAPE_NETWORK: "{{ profile.project }}-scrape"
+    HOST_IP: "{{ ansible_host }}"
+    TEXT_DIR: "{{ '/var/lib/imageboard-text' if 'monitoring' in group_names else './text' }}"
+    MON_IP: "{{ mon_ip }}"
+    SOURCE_NETWORK: "{{ profile.project }}-{{ 'app' if 'application' in group_names else 'db_default' }}"
+    EVENT_DIR: "{{ '/var/log/nginx' if 'application' in group_names else profile.root + '/monitoring/events' }}"
+    EVENT_FILE: "{{ profile.project + '.log' if 'application' in group_names else 'ib-*.log' }}"
+    DEPLOYMENT_ENVIRONMENT: "{{ target }}"
+  register: exporters
+  changed_when: "'Started' in exporters.stderr"
+- name: Настроить Grafana
+  when: "'monitoring' in group_names"
+  block:
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitoring/grafana/provisioning/"
+        dest: "{{ profile.root }}/monitoring/provisioning/"
+        mode: '0644'
+        directory_mode: '0755'
+    - ansible.builtin.file:
+        path: "{{ profile.root }}/monitoring/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [provisioning/alerting, dashboards]
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitoring/grafana/overview.json"
+        dest: "{{ profile.root }}/monitoring/dashboards/overview.json"
+        mode: '0644'
+    - ansible.builtin.copy:
+        remote_src: true
+        src: "{{ profile.root }}/secrets/grafana"
+        dest: "{{ profile.root }}/monitoring/grafana-password"
+        owner: '472'
+        mode: '0400'
+      no_log: true
+      diff: false
+    - ansible.builtin.template:
+        src: "{{ playbook_dir }}/../monitoring/grafana/alerts.yml.j2"
+        dest: "{{ profile.root }}/monitoring/provisioning/alerting/alerts.yml"
+        owner: '472'
+        mode: '0400'
+      vars:
+        telegram_token: "{{ lookup('file', secret_source + '/' + target + '/monitoring/telegram') }}"
+      no_log: true
+      diff: false
+- name: Поднять приёмник и хранилища только на MON
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-mon up -d"
+  args:
+    chdir: "{{ profile.root }}/monitoring"
+  environment:
+    MON_IP: "{{ mon_ip }}"
+    SCRAPE_NETWORK: "{{ profile.project }}-scrape"
+    COLLECTOR_REVISION: "{{ (lookup('file', mon_dir + '/collector.yml') + secret_revision) | hash('sha256') }}"
+    PROMETHEUS_REVISION: "{{ (lookup('template', mon_dir + '/prometheus.yml.j2') + lookup('file', mon_dir + '/rules.yml')) | hash('sha256') }}"
+    BLACKBOX_REVISION: "{{ lookup('file', mon_dir + '/blackbox.yml') | hash('sha256') }}"
+    LOKI_REVISION: "{{ lookup('file', mon_dir + '/loki.yml') | hash('sha256') }}"
+    GRAFANA_REVISION: "{{ (lookup('file', mon_dir + '/grafana/alerts.yml.j2') + lookup('file', mon_dir + '/grafana/overview.json') + lookup('file', mon_dir + '/grafana/provisioning/dashboards/provider.yml') + lookup('file', mon_dir + '/grafana/provisioning/datasources/sources.yml') + secret_revision + (telegram_chat | string)) | hash('sha256') }}"
+  vars:
+    mon_dir: "{{ playbook_dir }}/../monitoring"
+  register: receiver
+  changed_when: "'Started' in receiver.stderr"
+  when: "'monitoring' in group_names"

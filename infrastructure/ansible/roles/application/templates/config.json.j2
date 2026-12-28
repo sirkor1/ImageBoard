@@ -1,0 +1,9 @@
+{
+  "telemetry": true,
+  "network": "{{ profile.project }}-app",
+  "keys": "{{ profile['keys'] }}",
+  "project": "{{ profile.project }}-app",
+  "apiPort": {{ profile.api_port }},
+  "webPort": {{ profile.web_port }},
+  "login": "https://{{ profile.domain }}{% if target == 'load-test' %}:8443{% endif %}/login"
+}

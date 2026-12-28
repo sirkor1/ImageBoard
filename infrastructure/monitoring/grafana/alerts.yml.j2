@@ -1,0 +1,51 @@
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: ib-telegram
+    receivers:
+      - uid: ib-chat
+        type: telegram
+        disableResolveMessage: false
+        settings:
+          bottoken: {{ telegram_token | to_json }}
+          chatid: {{ telegram_chat | to_json }}
+          message: '{{ "{{ .Status }} ImageBoard {{ range .Alerts }}{{ .Labels.incident }} {{ with .Labels.deployment_environment }}{{ . }} {{ end }}{{ end }}" }}'
+policies:
+  - orgId: 1
+    receiver: ib-telegram
+    group_by: [incident, deployment_environment]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+groups:
+  - orgId: 1
+    name: imageboard
+    folder: ImageBoard
+    interval: 1m
+    rules:
+      - uid: ib-incident
+        title: Состояние стенда
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        data:
+          - refId: A
+            datasourceUid: ib-prom
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: 'max by(incident, deployment_environment) (label_replace(ALERTS{alertstate="firing"}, "incident", "$1", "alertname", "(.*)"))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+                  type: query

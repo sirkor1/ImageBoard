@@ -1,0 +1,20 @@
+{
+  "sha": null,
+  "seed": null,
+  "scenario": "health",
+  "warmupSeconds": null,
+  "stages": [],
+  "targetRps": null,
+  "actualRps": null,
+  "p50Ms": null,
+  "p95Ms": null,
+  "p99Ms": null,
+  "errorRate": null,
+  "cpuSteal": null,
+  "memoryBytes": null,
+  "diskFreeBytes": null,
+  "dbLocks": null,
+  "generatorCpu": null,
+  "missingSamples": null,
+  "credible": false
+}

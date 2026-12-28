@@ -1,0 +1,58 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+  filelog:
+    include: ["/events/${env:EVENT_FILE}"]
+    start_at: end
+    include_file_name: false
+    resource:
+      service.name: host-events
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+  transform:
+    error_mode: propagate
+    log_statements:
+      - context: resource
+        statements:
+          - keep_keys(attributes, ["service.name"])
+          - set(attributes["deployment.environment.name"], "${env:DEPLOYMENT_ENVIRONMENT}")
+      - context: log
+        statements:
+          - keep_keys(attributes, ["event.name", "EventId", "EventName"])
+          - set(body, "service event")
+    metric_statements:
+      - context: datapoint
+        statements:
+          - keep_keys(attributes, ["operation", "outcome", "reason", "http.response.status_code", "http.request.method"])
+          - set(attributes["deployment_environment"], "${env:DEPLOYMENT_ENVIRONMENT}")
+  batch:
+    timeout: 2s
+    send_batch_size: 128
+    send_batch_max_size: 128
+exporters:
+  otlphttp:
+    endpoint: https://${env:MON_IP}:4318
+    tls:
+      cert_file: /tls/cert.pem
+      key_file: /tls/key.pem
+      ca_file: /tls/ca.pem
+    sending_queue:
+      queue_size: 128
+      num_consumers: 2
+    retry_on_failure:
+      max_elapsed_time: 60s
+service:
+  pipelines:
+    logs:
+      receivers: [otlp, filelog]
+      processors: [memory_limiter, transform, batch]
+      exporters: [otlphttp]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform, batch]
+      exporters: [otlphttp]

@@ -1,0 +1,89 @@
+name: Infrastructure
+on:
+  pull_request:
+    paths:
+      - 'infrastructure/**'
+      - '.github/workflows/infrastructure.yml'
+      - 'scripts/release/**'
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [demo, load-test]
+        required: true
+      role:
+        type: choice
+        options: [application, database, monitoring]
+        required: true
+      operation:
+        type: choice
+        options: [address, bootstrap, restrict, maintain, database, application, monitoring, backup]
+        required: true
+      plan:
+        type: string
+        description: Оставить пустым для плана или указать согласованную контрольную сумму
+        required: false
+
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Инвентарь, роли, шаблоны и локальный HTTPS
+        run: |
+          docker build -t ib-ansible:139 infrastructure/ansible
+          docker run --rm --network none -v "$PWD:/work:ro" ib-ansible:139 sh check.sh
+          mkdir -p artifacts/infra
+          docker run --rm --network none -v "$PWD:/work:ro" -v "$PWD/artifacts/infra:/render" ib-ansible:139 ansible-playbook -i inventory.yml render.yml -e output=/render
+          docker run --rm --network none -v "$PWD/artifacts/infra:/cfg:ro" -w /cfg --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config prometheus.yml
+          docker build -t ib-proxy:139 -f infrastructure/ansible/proxy.Dockerfile infrastructure/ansible
+          docker run --rm --network none -v "$PWD:/work:ro" ib-proxy:139
+      - name: Проверка копирования без доступа к стенду
+        run: |
+          docker build -t ib-backup:139 infrastructure/backup
+          docker run --rm --network none -v "$PWD:/work:ro" ib-backup:139 python -B -m unittest -v
+      - name: Проверка наблюдаемости
+        run: sh infrastructure/monitoring/check.sh
+      - name: Проверка PostgreSQL на одноразовом томе
+        run: |
+          docker build -t ib-migrator:trial -f infrastructure/release/migrator.Dockerfile .
+          python3 -B infrastructure/database/trial.py ib-migrator:trial
+
+  control:
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138'
+    concurrency:
+      group: imageboard-staging
+      cancel-in-progress: false
+    runs-on:
+      group: imageboard-infrastructure
+      labels: infra-staging
+    environment: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Сверить ревизию и применить только подтверждённый план
+        env:
+          TARGET: ${{ inputs.target }}
+          ROLE: ${{ inputs.role }}
+          OPERATION: ${{ inputs.operation }}
+          PLAN: ${{ inputs.plan }}
+          APPROVED_CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+          ANSIBLE_NOCOLOR: '1'
+          ANSIBLE_STDOUT_CALLBACK: default
+          ANSIBLE_DISPLAY_OK_HOSTS: 'true'
+          ANSIBLE_DISPLAY_SKIPPED_HOSTS: 'true'
+        run: |
+          export PATH="/srv/ib-control/venv/bin:$PATH"
+          test -f /srv/imageboard/staging/environment.lock
+          flock -n /srv/imageboard/staging/environment.lock /srv/ib-control/venv/bin/python -B infrastructure/ansible/control.py

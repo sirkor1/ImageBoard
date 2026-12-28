@@ -1,0 +1,48 @@
+all:
+  vars:
+    ansible_user: ib_infra
+    vpn_interface: wg0
+    private_subnet: 10.10.0.0/24
+    profiles:
+      demo:
+        release: staging
+        root: /srv/imageboard/staging
+        project: ib-demo
+        database: imageboard_demo
+        db_volume: ib-demo-db
+        keys: ib-demo-keys
+        secrets: /run/secrets/ib-demo
+        domain: demo.example.org
+        api_port: 18080
+        web_port: 13000
+        db_port: 5432
+        exporter_port: 9187
+      load-test:
+        release: load-test
+        root: /srv/imageboard/load-test
+        project: ib-load
+        database: imageboard_load
+        db_volume: ib-load-db
+        keys: ib-load-keys
+        secrets: /run/secrets/ib-load
+        domain: load.example.org
+        api_port: 28080
+        web_port: 23000
+        db_port: 15432
+        exporter_port: 19187
+  children:
+    application:
+      hosts:
+        APP-01:
+          ansible_host: 10.10.0.10
+          private_interface: ens6
+    database:
+      hosts:
+        DB-01:
+          ansible_host: 10.10.0.20
+          private_interface: ens6
+    monitoring:
+      hosts:
+        MON-01:
+          ansible_host: 10.10.0.30
+          private_interface: ens6

@@ -1,0 +1,33 @@
+---
+- name: Проверить входы до подключения
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Проверить единственный источник конфигурации
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/inventory.py"
+          - "{{ ansible_inventory_sources | first }}"
+          - "{{ target }}"
+      check_mode: false
+      changed_when: false
+
+- name: Настроить только выбранные хосты
+  hosts: application:database:monitoring
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    profile: "{{ profiles[target] }}"
+    app_ip: "{{ hostvars[groups.application[0]].ansible_host }}"
+    db_ip: "{{ hostvars[groups.database[0]].ansible_host }}"
+    mon_ip: "{{ hostvars[groups.monitoring[0]].ansible_host }}"
+  pre_tasks:
+    - name: Запретить подключение к хостам без решения DVP-138
+      ansible.builtin.assert:
+        that:
+          - target in ['demo', 'load-test']
+          - change_approved | default(false) | bool
+          - not profile.domain.endswith('.example.org')
+  tasks: []

@@ -1,0 +1,48 @@
+name: Run Tests
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Набор проверок
+        type: choice
+        options: [all, verify, sql, docs, web, java]
+        default: all
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: inputs.suite != 'java'
+    uses: ./.github/workflows/imageboard-ci.yml
+    with:
+      sha: ${{ inputs.sha || github.sha }}
+      group: ${{ inputs.suite || 'all' }}
+  java:
+    if: "!inputs.suite || inputs.suite == 'all' || inputs.suite == 'java'"
+    uses: ./.github/workflows/java-http-checks.yml
+    with:
+      sha: ${{ inputs.sha || github.sha }}
+  report:
+    needs: [checks, java]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SHA: ${{ inputs.sha || github.sha }}
+          SUITE: ${{ inputs.suite || 'all' }}
+          CHECKS: ${{ needs.checks.result }}
+          JAVA: ${{ needs.java.result }}
+        run: |
+          echo "$SHA — $SUITE · [Отчёты]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts)" >> "$GITHUB_STEP_SUMMARY"
+          case "$SUITE" in
+            all) test "$CHECKS:$JAVA" = success:success ;;
+            java) test "$JAVA" = success ;;
+            verify|sql|docs|web) test "$CHECKS" = success ;;
+            *) exit 1 ;;
+          esac

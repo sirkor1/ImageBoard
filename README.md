@@ -87,6 +87,8 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 
 ## Проверки
 
+[Run Tests и выпуск из main](docs/specifications/0024-release.md) описывают выбор группы, результаты и условия остановки.
+
 [GitHub Actions](.github/workflows/imageboard-ci.yml) запускает проверки на каждый запрос на слияние. Для [проверки Web](frontend/web/README.md#автоматические-проверки) нужны Node.js 24 и Chromium из Playwright. Для остальных шагов локально нужны .NET SDK 10, Go, PowerShell 7, goose CLI и запущенный Docker в режиме Linux-контейнеров. Тесты применяют миграции в PostgreSQL через Testcontainers и запускают API в памяти.
 
 ```powershell

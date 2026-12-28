@@ -29,9 +29,10 @@ mvn -B -ntp -f tests/EndToEnd/pom.xml test
 
 Положи классы `*Test.java` в [пакет тестов](src/test/java/imageboard/tests/e2e/). Сверяй HTTP-проверки с [OpenAPI](../../contracts/openapi/) и создавай собственные тестовые данные для каждого сценария.
 
-Для сценариев с Playwright используй `@Tag("browser")`. Этот набор запускается отдельно от быстрых HTTP-проверок. После добавления первого браузерного сценария запусти веб-клиент, установи Chromium и запусти браузерные тесты:
+Для сценариев с Playwright используй `@Tag("browser")`. Этот набор запускается отдельно от быстрых HTTP-проверок. [AccountBrowserTest](src/test/java/imageboard/tests/e2e/AccountBrowserTest.java) выполняет два прохода регистрации, входа, проверки сессии после обновления и выхода. Каждый проход создаёт новую синтетическую запись. Применяй только на отдельной тестовой БД. [Стенд кандидата](../../docs/specifications/0024-release.md) создаёт её автоматически. Для ручной проверки подними Aspire и укажи адрес ресурса web, затем установи Chromium и запусти набор.
 
 ```powershell
+$env:IMAGEBOARD_WEB_URL = 'http://127.0.0.1:3100'
 mvn -B -ntp -f tests/EndToEnd/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.0:java "-Dexec.mainClass=com.microsoft.playwright.CLI" "-Dexec.classpathScope=test" "-Dexec.args=install chromium"
 mvn -B -ntp -f tests/EndToEnd/pom.xml "-Dgroups=browser" "-DexcludedGroups=" test
 ```

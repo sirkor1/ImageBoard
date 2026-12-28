@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: imageboard
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "imageboard"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  migrator:
+    image: ${MIGRATOR_IMAGE:?}
+    environment:
+      IMAGEBOARD_MIGRATOR_DSN: postgres://postgres:${DB_PASSWORD}@db/imageboard?sslmode=disable
+      IMAGEBOARD_LOCAL_API_PASSWORD: ${API_PASSWORD:?}
+  api:
+    image: ${API_IMAGE:?}
+    ports: ["127.0.0.1::8080"]
+    environment:
+      ConnectionStrings__imageboard: Host=db;Database=imageboard;Username=imageboard_api;Password=${API_PASSWORD}
+  web:
+    image: ${WEB_IMAGE:?}
+    ports: ["127.0.0.1::3000"]

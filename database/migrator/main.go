@@ -22,15 +22,32 @@ import (
 // Одна блокировка на базу для goose и подготовки локальной роли API.
 const migrationLockID int64 = 4_962_560_059
 
+var modules = []struct{ name, schema string }{
+	{"Identity", "identity"},
+	{"Users", "users"},
+	{"Communities", "communities"},
+	{"Posts", "posts"},
+	{"Comments", "comments"},
+	{"Voting", "voting"},
+	{"Moderation", "moderation"},
+	{"ReadingHistory", "reading_history"},
+}
+
 func main() {
 	root := flag.String("root", "../..", "корень репозитория или каталога поставки с SQL")
-	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation или reading_history")
+	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation, reading_history, release или history")
 	flag.Parse()
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(signals, 5*time.Minute)
 	defer cancel()
+	if *phase == "history" || *phase == "release" {
+		if err := release(ctx, *root, *phase == "history"); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(ctx, *root, *phase); err != nil {
 		log.Fatal(err)
 	}
@@ -46,7 +63,16 @@ func run(ctx context.Context, root, phase string) error {
 	}
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
+	if err := apply(ctx, root, phase, db); err != nil {
+		return err
+	}
+	if password := os.Getenv("IMAGEBOARD_LOCAL_API_PASSWORD"); password != "" && phase != "bootstrap" {
+		return provisionLocalApi(ctx, db, password, phase)
+	}
+	return nil
+}
 
+func apply(ctx context.Context, root, phase string, db *sql.DB) error {
 	if phase == "all" || phase == "bootstrap" {
 		if err := migrate(ctx, db, os.DirFS(filepath.Join(root, "database/bootstrap")), "public.goose_db_version"); err != nil {
 			return err
@@ -58,16 +84,7 @@ func run(ctx context.Context, root, phase string) error {
 	if err := checkForeignKeys(ctx, db); err != nil {
 		return err
 	}
-	for _, module := range []struct{ name, schema string }{
-		{"Identity", "identity"},
-		{"Users", "users"},
-		{"Communities", "communities"},
-		{"Posts", "posts"},
-		{"Comments", "comments"},
-		{"Voting", "voting"},
-		{"Moderation", "moderation"},
-		{"ReadingHistory", "reading_history"},
-	} {
+	for _, module := range modules {
 		if phase != "all" && phase != module.schema {
 			continue
 		}
@@ -79,9 +96,7 @@ func run(ctx context.Context, root, phase string) error {
 	if err := checkForeignKeys(ctx, db); err != nil {
 		return err
 	}
-	if password := os.Getenv("IMAGEBOARD_LOCAL_API_PASSWORD"); password != "" {
-		return provisionLocalApi(ctx, db, password, phase)
-	}
+
 	return nil
 }
 

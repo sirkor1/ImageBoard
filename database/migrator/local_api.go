@@ -29,6 +29,10 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if _, err := tx.ExecContext(ctx, statement); err != nil {
 		return fmt.Errorf("не удалось настроить локальную роль API")
 	}
+	return grantApi(ctx, tx, phase)
+}
+
+func grantApi(ctx context.Context, tx *sql.Tx, phase string) error {
 	if phase == "all" || phase == "identity" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA identity TO imageboard_api;

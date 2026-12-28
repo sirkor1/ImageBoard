@@ -1,0 +1,123 @@
+"""Повтор публикации по локальному подтверждению, с повторной проверкой контейнеров."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from urllib.request import Request, urlopen
+
+from candidate import PREFIX, VERSION, require_main
+from schema import current, read, save
+
+
+class GitHub:
+    def __init__(self):
+        self.repo = os.environ["GITHUB_REPOSITORY"]
+
+    def request(self, path, method="GET", body=None, upload=False):
+        host = "uploads.github.com" if upload else "api.github.com"
+        url = f"https://{host}/repos/{self.repo}/{path}"
+        headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                   "Accept": "application/vnd.github+json", "Content-Type": "application/json"}
+        if body is not None and not upload:
+            body = json.dumps(body).encode()
+        with urlopen(Request(url, data=body, headers=headers, method=method), timeout=30) as reply:
+            return json.load(reply)
+
+    def ref(self, name):
+        for ref in self.request("git/matching-refs/" + name):
+            if ref["ref"] == "refs/" + name:
+                return ref["object"]["sha"]
+        return None
+
+    def tag_version(self, version, sha):
+        self.request("git/refs", "POST", {"ref": "refs/tags/" + version, "sha": sha})
+
+    def release(self, version):
+        page = 1
+        while True:
+            batch = self.request(f"releases?per_page=100&page={page}")
+            for release in batch:
+                if release["tag_name"] == version:
+                    return release
+            if len(batch) < 100:
+                return None
+            page += 1
+
+    def create(self, data, notes):
+        return self.request("releases", "POST", dict(tag_name=data["version"], name=data["version"],
+                            target_commitish=data["sha"], body=notes, draft=True))
+
+    def upload(self, release, path):
+        return self.request(f"releases/{release['id']}/assets?name={path.name}", "POST",
+                            path.read_bytes(), upload=True)
+
+    def finish(self, release):
+        self.request(f"releases/{release['id']}", "PATCH", {"draft": False})
+
+
+def publish(api, folder):
+    data = read(folder / "manifest.json")
+    version, sha = data["version"], data["sha"]
+    proof = read(folder / "verification.json")
+    if proof["result"] != "verified" or not re.fullmatch(VERSION, version):
+        raise ValueError("Нет успешной проверки")
+    if api.ref("heads/" + PREFIX + version) != sha:
+        raise ValueError("Резерв версии не совпадает с SHA")
+    tag = api.ref("tags/" + version)
+    if tag is None:
+        api.tag_version(version, sha)
+    elif tag != sha:
+        raise ValueError("Конфликт тега")
+    notes = (folder / "notes.md").read_text(encoding="utf-8").strip()
+    notes += f"\n\nПроверки API и Web пройдены. [Прогон]({data['run']})."
+    release = api.release(version) or api.create(data, notes)
+    if (release.get("body") or "").replace("\r\n", "\n").strip() != notes:
+        raise ValueError("Конфликт заметок")
+    assets = {asset["name"]: asset for asset in release["assets"]}
+    for name in ("manifest.json", "verification.json"):
+        path = folder / name
+        asset = assets.get(name)
+        if not asset and release["draft"]:
+            asset = api.upload(release, path)
+        if not asset or asset.get("digest") != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError("Конфликт файла " + name)
+    if api.ref("tags/" + version) != sha:
+        raise ValueError("Тег изменился")
+    if release["draft"]:
+        api.finish(release)
+    return data
+
+
+def complete(root, version):
+    if not re.fullmatch(VERSION, version):
+        raise ValueError("Недопустимая версия")
+    state = root / "state"
+    folder = state / "verified" / version
+    if (state / "uncertain.json").exists():
+        raise ValueError("Нужна сверка схемы")
+    data = read(folder / "manifest.json")
+    if data["version"] != version or read(state / "current.json") != data:
+        raise ValueError("Работающая версия изменилась")
+    from deploy import confirm
+    proof = read(folder / "verification.json")
+    ids = {k: proof["actual"][k]["id"] for k in ("api", "web")}
+    confirm(root, data, ids)
+    # После Migrate Up новая схема может остаться под прежними контейнерами.
+    if current(root, data["images"]["migrator"]) != data["schema"]:
+        raise ValueError("После проверки изменилась схема БД")
+    data = publish(GitHub(), folder)
+    (state / "published").mkdir(exist_ok=True)
+    save(state / "published" / (version + ".json"), data)
+    print("GitHub Release", version, data["sha"])
+
+
+if __name__ == "__main__":
+    from deploy import locked
+    require_main(os.environ["GITHUB_REF"])
+    target = os.environ["TARGET"]
+    if target not in ("staging", "production"):
+        raise ValueError("Неизвестное окружение")
+    root = Path("/srv/imageboard") / target
+    with locked(root):
+        complete(root, os.environ["VERSION"])

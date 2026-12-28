@@ -1,0 +1,152 @@
+{
+  "bootstrap/20261225190000": {
+    "hash": "d11b0e9de599139181204d33ec4423b2e08d67db27383413e33a19997d4b1cad",
+    "risk": "initial",
+    "file": "20261225190000_create_identity_schema.sql"
+  },
+  "bootstrap/20261225210000": {
+    "hash": "4bc669a22f010463c57b8f8104f06db4fc48a4142514049409a9811ca45afe92",
+    "risk": "initial",
+    "file": "20261225210000_create_users_schema.sql"
+  },
+  "bootstrap/20261225214700": {
+    "hash": "692fd1b6be51567c1a1775040e8f4f114c83dcd2fc3643d73ce84fc5f6e35ada",
+    "risk": "initial",
+    "file": "20261225214700_create_communities_schema.sql"
+  },
+  "bootstrap/20261226073500": {
+    "hash": "393caa6306be4164f39d37ecd77eaa5641fd869106575a2f6ff0aebd6cbfd9ff",
+    "risk": "initial",
+    "file": "20261226073500_create_posts_schema.sql"
+  },
+  "bootstrap/20261226191300": {
+    "hash": "c2141e296a116fd2c6c07118d3db60f2537087372b502e2ef0c5c18ef8ddf55f",
+    "risk": "initial",
+    "file": "20261226191300_create_comments_schema.sql"
+  },
+  "bootstrap/20261227174822": {
+    "hash": "3f9514ea55908c298172b73c3e8a865408551655014ad36f5a7c71498ff70126",
+    "risk": "initial",
+    "file": "20261227174822_create_voting_schema.sql"
+  },
+  "bootstrap/20261227201200": {
+    "hash": "c06e86016e2d48e75e8ada06c88dd2990441bf7857af5e08531298dc2a6aa05a",
+    "risk": "initial",
+    "file": "20261227201200_create_moderation_schema.sql"
+  },
+  "bootstrap/20261228033700": {
+    "hash": "bb1497dd6b77a1de0d5a98a85a985960682737414d3240ed9d9aeaf8a609fa13",
+    "risk": "initial",
+    "file": "20261228033700_create_reading_history_schema.sql"
+  },
+  "comments/20261226191300": {
+    "hash": "96a5865d753494a93b8b9ad2d0b0e8dc50bcb0c12e4b58a5bc083d7b61852731",
+    "risk": "initial",
+    "file": "20261226191300_create_comments.sql"
+  },
+  "comments/20261227154910": {
+    "hash": "04a82130efa775813ee8a7c7fe64188d3948905bfd44d0177c5bda35d3e28a32",
+    "risk": "initial",
+    "file": "20261227154910_index_parent_replies.sql"
+  },
+  "comments/20261227164519": {
+    "hash": "aa64c7601964cc93ae1731d69aa722199f43f4a62280d946ae914eb371cad6b4",
+    "risk": "initial",
+    "file": "20261227164519_add_comment_depth_status.sql"
+  },
+  "comments/20261228033700": {
+    "hash": "31504d827e76b210ce3d6d06fc290d2b367f0824d68ca1f5247c2121913b2036",
+    "risk": "initial",
+    "file": "20261228033700_pending_views.sql"
+  },
+  "communities/20261225214700": {
+    "hash": "b9d527957e816cf68b36854eca2acb704106604d1cff7611abd07212865420b8",
+    "risk": "initial",
+    "file": "20261225214700_create_communities.sql"
+  },
+  "communities/20261226001400": {
+    "hash": "c57c3f43e50ab050e9447cc3aab9e7c74d2955060080a8bfc8272d4874aecad5",
+    "risk": "initial",
+    "file": "20261226001400_allow_community_members.sql"
+  },
+  "communities/20261227160630": {
+    "hash": "464935ba53fc2f220667dfa8e3bdc7603c98d73db2506760b5d6ab038434470a",
+    "risk": "initial",
+    "file": "20261227160630_index_memberships_by_user.sql"
+  },
+  "identity/20261225190000": {
+    "hash": "4e323b72464808fa401e63722811397edf10e9f1c8a7e373a61cbd23f9124bfa",
+    "risk": "initial",
+    "file": "20261225190000_create_accounts.sql"
+  },
+  "identity/20261225204000": {
+    "hash": "c7e08fe71b483c0a48e9240f5d6846aa866a7771ae9c8c6f117cd9220fc8f377",
+    "risk": "initial",
+    "file": "20261225204000_create_sessions.sql"
+  },
+  "moderation/20261227201200": {
+    "hash": "3f03f9e2863e3d1dc55e74b4dbde74b9d87de95115c8f04646e23a5abe8ec595",
+    "risk": "initial",
+    "file": "20261227201200_create_reports.sql"
+  },
+  "moderation/20261227204900": {
+    "hash": "a753c77ecf9f32cb4c9c5c465f30cd92fd8391e50175cae61de30eca549b32ad",
+    "risk": "initial",
+    "file": "20261227204900_create_decisions.sql"
+  },
+  "posts/20261226073500": {
+    "hash": "a884261598a6ef69f2bbdfde1ec92dbcbdd5dc220949e984d33e09d971e74984",
+    "risk": "initial",
+    "file": "20261226073500_create_posts.sql"
+  },
+  "posts/20261226075400": {
+    "hash": "1af64b15e380994f78b689e3dbdade25ad77b9efcd9d2228747ec415ed95fc57",
+    "risk": "initial",
+    "file": "20261226075400_allow_personal_posts.sql"
+  },
+  "posts/20261226081500": {
+    "hash": "fa25f7e6d2cf62a7974a01104867aaf51cb3e8eac4a464391ec28679bfb225aa",
+    "risk": "initial",
+    "file": "20261226081500_index_author_posts.sql"
+  },
+  "posts/20261226085000": {
+    "hash": "32e1dc1dea1d2e7d00307a8231c6dae483b8ae07175e11ac9a4fb836e8b89384",
+    "risk": "initial",
+    "file": "20261226085000_fresh_feed.sql"
+  },
+  "posts/20261227213400": {
+    "hash": "57fa45e8241fdf61a66ac08cedde5d795b2d0fb326d087b5c2724b2c8a892506",
+    "risk": "initial",
+    "file": "20261227213400_index_community_posts.sql"
+  },
+  "posts/20261227223000": {
+    "hash": "b341e33a7529e3664014164703f87677dcd7514df088d3941f93546d33579ca0",
+    "risk": "initial",
+    "file": "20261227223000_post_tags.sql"
+  },
+  "reading_history/20261228033700": {
+    "hash": "dc3963ba2aa50559ad842adc4d163bea9cae8bd1bce25cc5d53ba5959252e04a",
+    "risk": "initial",
+    "file": "20261228033700_create_marks.sql"
+  },
+  "users/20261225210000": {
+    "hash": "fb8152bcde39a4776029252e366b92bb5e4c715005879c83218e205088eeca52",
+    "risk": "initial",
+    "file": "20261225210000_create_profiles.sql"
+  },
+  "users/20261227224000": {
+    "hash": "ff03fa65363586efa92ce84f32ea6553a75582a64ba95b0c91e43e7ed0708c69",
+    "risk": "initial",
+    "file": "20261227224000_ignored_tags.sql"
+  },
+  "voting/20261227174822": {
+    "hash": "b7d191ac5fd669cf40834c0aec952d5136c253c59f6cb6cac43833ffd7171876",
+    "risk": "initial",
+    "file": "20261227174822_create_votes.sql"
+  },
+  "voting/20261228033700": {
+    "hash": "a06e7f916c3b80c5c3e79c312624cf76c313e1c39e8cbac192f2172c9da6f431",
+    "risk": "initial",
+    "file": "20261228033700_pending_views.sql"
+  }
+}

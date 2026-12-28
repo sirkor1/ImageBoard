@@ -2,21 +2,30 @@ name: ImageBoard CI
 
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+      group:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'verify'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
-
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         env:
@@ -28,7 +37,37 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore ImageBoard.slnx
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: database/migrator/go.mod
+          cache-dependency-path: database/migrator/go.sum
+      - name: Build the solution
+        run: dotnet build ImageBoard.slnx --configuration Release --no-restore
+      - name: Architecture and integration tests
+        run: |
+          for group in Architecture Integration; do
+            dotnet test "tests/$group" -c Release --no-build --logger trx --results-directory "artifacts/$group"
+            python3 scripts/release/reports.py "$group" artifacts/"$group"/*.trx
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: dotnet-results
+          path: artifacts/*/*.trx
+          if-no-files-found: error
 
+  sql:
+    if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'sql'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -43,20 +82,27 @@ jobs:
           $env:PATH = (Join-Path (go env GOPATH) bin) + [IO.Path]::PathSeparator + $env:PATH
           ./scripts/check-migrations.ps1 -BaseRef HEAD^1
 
-      - name: Build the solution
-        run: dotnet build ImageBoard.slnx --configuration Release --no-restore
-
-      - name: Run architecture and integration tests
-        run: dotnet test ImageBoard.slnx --configuration Release --no-build --logger "console;verbosity=normal"
-
+  docs:
+    if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
       - name: Check Markdown links
         shell: pwsh
         run: ./scripts/check-docs.ps1
+      - run: python3 -B -m unittest discover -s scripts/release -v
 
   web:
+    if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'web'
     name: Web
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: frontend/web
@@ -66,6 +112,7 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js 24
@@ -81,6 +128,19 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - name: Functional tests (desktop and mobile)
-        run: npm test -- --workers=2
+        run: npm test -- --workers=2 | tee functional.log
+        shell: bash
       - name: Production HTML and navigation
-        run: npm run test:production
+        run: npm run test:production | tee production.log
+        shell: bash
+
+      - name: Test counts
+        run: grep 'выполнено' functional.log production.log | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: web-results
+          path: |
+            frontend/web/functional.log
+            frontend/web/production.log
+          if-no-files-found: error

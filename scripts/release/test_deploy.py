@@ -1,0 +1,65 @@
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from deploy import confirm, locked, install, preflight
+from schema import read, save
+from test_images import sample
+
+
+class Deploy(unittest.TestCase):
+    def test_real_environment_must_check_external_https_even_on_retry(self):
+        data = dict(sample(), version="v0.1.0")
+        with tempfile.TemporaryDirectory() as folder, patch("deploy.wait_http") as wait, \
+                patch("deploy.actual", return_value={}), patch("deploy.subprocess.run") as run, \
+                patch("deploy.compose"), patch("deploy.verify"):
+            for name in ("staging", "production"):
+                root = Path(folder) / name
+                root.mkdir()
+                for login in ("http://127.0.0.1:3000/login", "https://localhost/login",
+                              "https://127.0.0.1/login", "https://example.org/other#/login"):
+                    with self.subTest(environment=name, login=login):
+                        save(root / "config.json", {"login": login, "apiPort": 8080,
+                                                    "network": "test", "keys": "test-keys"})
+                        with self.assertRaisesRegex(ValueError, "адрес входа"):
+                            preflight(root, data, "ghcr.io/example/imageboard")
+                        with self.assertRaisesRegex(ValueError, "адрес входа"):
+                            confirm(root, data, {})
+            wait.assert_not_called()
+            run.assert_not_called()
+
+    def test_lock_excludes_other_operation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with locked(root), self.assertRaises(OSError), locked(root):
+                self.fail("Две операции получили блокировку")
+
+    def test_migration_failure_preserves_working_manifest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "state").mkdir()
+            live = {"version": "v0.1.0"}
+            save(root / "state/current.json", live)
+            data = dict(sample(), version="v0.2.0")
+            with patch("deploy.migrate", side_effect=ValueError), patch("deploy.replace") as replace:
+                with self.assertRaises(ValueError):
+                    install(root, data)
+                replace.assert_not_called()
+            self.assertEqual(live, read(root / "state/previous.json"))
+            self.assertEqual(live, read(root / "state/current.json"))
+
+    def test_database_settings_have_one_owner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            from deploy import api_connection
+            root = Path(folder)
+            (root / "roles.env").write_text(
+                "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:example@db.internal/imageboard?sslmode=verify-full")
+            (root / "api.env").write_text("PGPASSWORD=example")
+            connection = api_connection(root)
+            self.assertIn("Host=db.internal;", connection)
+            self.assertIn("Username=imageboard_api;", connection)
+            self.assertNotIn("example", connection)
+            (root / "api.env").write_text("ConnectionStrings__imageboard=Host=other")
+            with self.assertRaises(ValueError):
+                api_connection(root)

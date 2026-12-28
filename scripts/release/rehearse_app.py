@@ -7,6 +7,7 @@ import sys
 
 from deploy import actual, compose, deploy, locked
 from rehearse import docker, sandbox
+from rollback import rollback
 from schema import catalog, read, save
 
 
@@ -42,7 +43,11 @@ def exercise(first, second, repository):
         sql("""SET ROLE imageboard_api;
             INSERT INTO identity.accounts(id,username,normalized_username,password_hash)
                 VALUES (gen_random_uuid(),'fixture','FIXTURE','synthetic');""")
+        archive = root / "state/published"
+        archive.mkdir()
+        save(archive / (first["version"] + ".json"), first)
         deploy(root, second, repository)
+        save(archive / (second["version"] + ".json"), second)
         assert sql("SET ROLE imageboard_api; SELECT count(*) FROM identity.accounts") == "1"
         assert read(root / "state/previous.json") == first
         config = read(root / "config.json")
@@ -61,7 +66,12 @@ def exercise(first, second, repository):
         finally:
             save(root / "config.json", config)
             docker("stop", "-t", "1", blocker)
-        print("OK: install, update, conflict, preserved data and previous version")
+        proof = rollback(root, second["version"], repository, "local-rollback")
+        assert proof["result"] == "verified"
+        assert proof["actualVersion"] == second["version"]
+        assert sql("SET ROLE imageboard_api; SELECT count(*) FROM identity.accounts") == "1"
+        assert len(list(archive.glob("*.json"))) == 2
+        print("OK: install, update, conflict, rollback, preserved data and publication history")
 
 
 if __name__ == "__main__":

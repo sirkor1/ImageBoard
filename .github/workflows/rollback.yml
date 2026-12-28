@@ -1,0 +1,48 @@
+name: Rollback
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        description: Окружение
+        options: [staging, production]
+        required: true
+      version:
+        type: string
+        description: Версия vX.Y.Z
+        required: true
+
+permissions: {}
+concurrency:
+  group: imageboard-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$ENABLED" = true
+  apply:
+    needs: guard
+    runs-on:
+      group: imageboard-release
+      labels: ${{ format('app-{0}', inputs.environment) }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ inputs.environment }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -B scripts/release/rollback.py

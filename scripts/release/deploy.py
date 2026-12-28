@@ -12,7 +12,7 @@ import time
 from candidate import VERSION, require_main
 from images import validate, verify
 from publish import complete
-from schema import migrate, read, save
+from schema import compatible, current, migrate, read, save
 from stand import wait_http
 
 
@@ -90,23 +90,33 @@ def confirm(root, data, ids):
     return observed
 
 
-def deploy(root, data, repository):
+def deploy(root, data, repository, rollback_run=None):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
-                 run=data["run"], result="failed", operation="release", started=int(time.time()))
+                 run=rollback_run or data["run"], result="failed",
+                 operation="rollback" if rollback_run else "release", started=int(time.time()))
     print("Начало", event["operation"], root.name, event["source"], event["target"], flush=True)
     try:
-        ids = preflight(root, data, repository)
+        ids = preflight(root, data, repository, rollback=bool(rollback_run))
         event["before"] = actual(root, data)
         attempt = state / "attempt.json"
         if not previous and event["before"] and not attempt.exists():
             raise ValueError("Контейнеры без манифеста")
-        save(attempt, data)
-        install(root, data)
+        if rollback_run:
+            latest = read(attempt)
+            validate(latest, repository)
+            live_schema = current(root, latest["images"]["migrator"])
+            if not compatible(data["schema"], live_schema):
+                raise ValueError("Схема несовместима с выбранной версией")
+            replace(root, data)
+        else:
+            save(attempt, data)
+            install(root, data)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
         event["result"] = "verified"
+        event["actualVersion"] = data["version"]
     finally:
         if "actual" not in event:
             try:

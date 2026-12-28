@@ -11,6 +11,12 @@ internal sealed class VotingEngagements(VotingDbContext database) : IPostEngagem
             WHERE user_id = {userId} ORDER BY post_id LIMIT {limit}
             """).ToArrayAsync(cancellationToken);
 
+    public Task<Guid[]> FilterAsync(Guid userId, Guid[] candidates, CancellationToken cancellationToken) =>
+        database.Database.SqlQuery<Guid>($"""
+            SELECT post_id AS "Value" FROM voting.pending_views
+            WHERE user_id = {userId} AND post_id = ANY({candidates})
+            """).ToArrayAsync(cancellationToken);
+
     public Task AcknowledgeAsync(Guid userId, PostEngagement[] batch, CancellationToken cancellationToken)
     {
         var ids = batch.Select(e => e.PostId).ToArray();

@@ -11,11 +11,10 @@ using Microsoft.Extensions.Logging;
 namespace ImageBoard.Modules.ReadingHistory.Features;
 
 internal sealed class ReadingHistoryService(ReadingHistoryDbContext database, IPublicPosts posts,
-    IEnumerable<IPostEngagements> sources, TimeProvider clock, IDataProtectionProvider protection,
+    IEnumerable<IPostEngagements> sources, PendingEngagements pending, TimeProvider clock, IDataProtectionProvider protection,
     OperationObserver observer, ILogger<ReadingHistoryService> logger) : IReadingHistory, ISeenPosts
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.ReadingHistory.v1");
-    private Guid? importedFor;
 
     public async Task<bool> RecordAsync(Guid userId, Guid expectedUserId, ReadingSignal[] signals, CancellationToken token)
     {
@@ -42,9 +41,10 @@ internal sealed class ReadingHistoryService(ReadingHistoryDbContext database, IP
     public async Task<IReadOnlySet<Guid>> FilterAsync(Guid userId, Guid[] candidates, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(HistoryOperation.Filter.TelemetryName());
-        await ImportAsync(userId, cancellationToken);
-        var seen = await database.Marks.Where(m => m.UserId == userId && candidates.Contains(m.PostId))
-            .Select(m => m.PostId).ToHashSetAsync(cancellationToken);
+        // Сначала проверяем владельцев. Исчезнувшая у них отметка уже зафиксирована в marks.
+        var seen = await pending.FilterAsync(userId, candidates, cancellationToken);
+        seen.UnionWith(await database.Marks.Where(m => m.UserId == userId && candidates.Contains(m.PostId))
+            .Select(m => m.PostId).ToArrayAsync(cancellationToken));
         operation.Success();
         return seen;
     }
@@ -112,10 +112,8 @@ internal sealed class ReadingHistoryService(ReadingHistoryDbContext database, IP
         }
     }
 
-    private async Task ImportAsync(Guid userId, CancellationToken token)
+    internal async Task ImportAsync(Guid userId, CancellationToken token)
     {
-        // Один раз на запрос, даже если Feed добирает страницу несколькими порциями.
-        if (importedFor == userId) return;
         const int limit = 128;
         using var operation = observer.Start(HistoryOperation.Import.TelemetryName());
         try
@@ -129,12 +127,11 @@ internal sealed class ReadingHistoryService(ReadingHistoryDbContext database, IP
                     await database.MergeAsync(userId, batch.Select(e => e.PostId).ToArray(),
                         batch.Select(e => (DateTimeOffset?)e.ViewedAt).ToArray(), token);
                     await source.AcknowledgeAsync(userId, batch, token);
-                    TelemetryGuard.Write(logger, static log => log.Imported());
+                    TelemetryGuard.Write((logger, batch.Length), static entry => entry.logger.Imported(entry.Length));
                     if (batch.Length < limit) break;
                 }
             }
 
-            importedFor = userId;
             operation.Success();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

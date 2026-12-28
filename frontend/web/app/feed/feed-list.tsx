@@ -35,14 +35,15 @@ function parseFeed(value: unknown, topic: boolean): PostPage<FeedItem> | null {
   return { items: value.items, next: `?cursor=${cursor}`, tag };
 }
 
-const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
+const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity, register }: {
   post: FeedItem;
+  register: ReturnType<typeof useCardHistory>;
   inCommunity: boolean;
   linkProps: ReturnType<typeof usePostPages<FeedItem>>["linkProps"];
 }) {
   return (
     <li>
-      <article data-reading-id={post.id}>
+      <article data-reading-id={post.id} ref={register}>
         <header className="byline">
           <Initial name={authorLabel(post.author.displayName)} />
           <div>
@@ -64,8 +65,7 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
 type ListProps = { url: string; tag?: string; communityId?: string; confirmed?: boolean };
 
 export function FeedList(props: ListProps) {
-  const { session } = useSession();
-  return <Entries {...props} viewerId={typeof session === "object" ? session?.userId : undefined} />;
+  return <Entries {...props} />;
 }
 
 export function ReadingHistory() {
@@ -81,21 +81,23 @@ export function ReadingHistory() {
   return <Entries key={session.userId} url="/api/reading-history" owner={session.userId} refresh={refresh} />;
 }
 
-function Entries({ url, communityId, tag, confirmed = true, viewerId: sessionId, owner, refresh }: ListProps & {
-  viewerId?: string; owner?: string; refresh?: () => void;
+function Entries({ url, communityId, tag, confirmed = true, owner, refresh }: ListProps & {
+  owner?: string; refresh?: () => void;
 }) {
   const votes = useVoteStore("post");
   const parse = useCallback((value: unknown) => {
     if (!communityId) return parseFeed(value, !!tag);
     return parsePostPage(value, (item): item is FeedItem =>
-      isFeedItem(item) && item.community?.id.toLowerCase() === communityId.toLowerCase());
+      isFeedItem(item) && item.community?.id.toLowerCase() === communityId.toLowerCase(), true);
   }, [communityId, tag]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
-    usePostPages(url, parse, owner);
-  const viewerId = page.readerId === undefined ? sessionId : page.readerId ?? undefined;
+    usePostPages(url, parse, owner, !owner && !tag);
   const showPosts = confirmed && state !== "loading" && state !== "failed" && state !== "missing" &&
     state !== "sessionChanged";
-  useCardHistory(section, showPosts ? viewerId : undefined, page.items.length);
+  const { session, signal } = useSession(!owner && (!!tag || (showPosts && page.readerId === undefined)));
+  const sessionId = typeof session === "object" && !signal?.aborted ? session?.userId ?? null : undefined;
+  const viewerId = page.readerId === undefined ? sessionId : page.readerId;
+  const register = useCardHistory(showPosts && !owner ? viewerId ?? undefined : undefined);
   useEffect(() => {
     if (tag || owner) return;
     const unsubscribe = onSessionChange(restart);
@@ -125,7 +127,8 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId: sessionId,
 
   const list = (
     <ol className="entries">
-      {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps} inCommunity={!!communityId} />)}
+      {page.items.map(post => <FeedRow key={post.id} post={post} linkProps={linkProps}
+        inCommunity={!!communityId} register={register} />)}
     </ol>
   );
   return (
@@ -147,11 +150,13 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId: sessionId,
         </>
       )}
       {showPosts && (page.items.length === 0
-        ? historyLink ? <><Message kind="empty">Новых публикаций нет</Message>{historyLink}</>
+        ? page.next ? <Message>В этой части ленты нет новых постов. Можно продолжить поиск.</Message>
+          : historyLink ? <><Message kind="empty">Новых публикаций нет</Message>{historyLink}</>
           : <Message kind="empty">{owner ? "За последние 30 дней нет просмотренных постов." :
             tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
-        : !owner && !tag && page.items.some(post => post.tags?.length)
-          ? <TagPreferences viewerId={viewerId} onSaved={restartFeed}>{list}</TagPreferences>
+        : !owner && !tag
+          ? <TagPreferences viewerId={page.items.some(post => post.tags?.length) ? viewerId : null}
+              onSaved={restartFeed}>{list}</TagPreferences>
           : list)}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (

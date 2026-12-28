@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace ImageBoard.Modules.Feed.Features;
 
 internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPostScores scores, HotSnapshots snapshots,
-    IDataProtectionProvider protection, OperationObserver observer, ILogger<HotFeed> logger) : IHotFeed
+    IDataProtectionProvider protection, OperationObserver observer, ILogger<HotFeed> logger, FeedMetrics metrics) : IHotFeed
 {
     private readonly IDataProtector protector = protection.CreateProtector("ImageBoard.Feed.Hot.v1");
 
@@ -73,9 +73,14 @@ internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPo
         var items = new List<PostPreview>(size);
         var batchSize = size + 1;
         var continuation = position;
-        while (position < snapshot.PostIds.Length)
+        var scanned = 0;
+        var batches = 0;
+        var limit = exclusions.Personalized ? FeedExclusions.ScanLimit : int.MaxValue;
+        while (position < snapshot.PostIds.Length && scanned < limit)
         {
-            var count = Math.Min(batchSize, snapshot.PostIds.Length - position);
+            var count = Math.Min(batchSize, Math.Min(snapshot.PostIds.Length - position, limit - scanned));
+            scanned += count;
+            batches++;
             var ids = snapshot.PostIds[position..(position + count)];
             var seen = await exclusions.SeenAsync(ids, cancellationToken);
             var remaining = ids.Where(id => !seen.Contains(id)).ToArray();
@@ -95,8 +100,7 @@ internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPo
                     {
                         // Проверка наличия следующей карточки не сдвигает курсор через игнорируемые темы.
                         // На следующей странице читатель уже мог снять игнор.
-                        var next = new HotCursor(snapshot.Id, continuation);
-                        return new(items, protector.Protect(JsonSerializer.Serialize(next)));
+                        return Complete(continuation);
                     }
 
                     items.Add(post);
@@ -110,6 +114,14 @@ internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPo
             batchSize = 256;
         }
 
-        return new(items, null);
+        return Complete(position < snapshot.PostIds.Length ? position : null);
+
+        FeedPage Complete(int? next)
+        {
+            if (exclusions.Personalized) metrics.RecordScan("hot", scanned, batches, items.Count == 0);
+            return new(items, next is int index
+                ? protector.Protect(JsonSerializer.Serialize(new HotCursor(snapshot.Id, index)))
+                : null);
+        }
     }
 }

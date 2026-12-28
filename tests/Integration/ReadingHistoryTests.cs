@@ -104,7 +104,7 @@ public sealed class ReadingHistoryTests : IAsyncLifetime
         var comment = await CreateAsync($"/api/posts/{ids['D']}/comments", new { text = "Ответ" });
         await SqlAsync("REVOKE INSERT ON reading_history.marks FROM imageboard_api");
         fixture.Telemetry.Clear();
-        Assert.Equal(HttpStatusCode.InternalServerError, (await Reader.GetAsync(Fresh)).StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, (await Reader.GetAsync(History)).StatusCode);
         fixture.Telemetry.AssertOperations("reading_history.import", "failed");
         await SqlAsync("GRANT INSERT ON reading_history.marks TO imageboard_api");
         await PageAsync(Reader, History, "D");
@@ -218,7 +218,7 @@ public sealed class ReadingHistoryTests : IAsyncLifetime
         {
             fixture.Telemetry.Clear();
             var cursor = await PageAsync(Reader, path + "?limit=2", "AB");
-            fixture.Telemetry.AssertOperations("reading_history.import", "success");
+            fixture.Telemetry.AssertOperations("reading_history.import");
             fixture.Telemetry.AssertOperations("posts.previews", "success");
             Assert.InRange(fixture.Telemetry.Spans.Count(span => span.DisplayName == "postgresql.command"), 1, 45);
             Assert.Null(await PageAsync(Reader, path + "?cursor=" + cursor, "CDE"));
@@ -226,6 +226,68 @@ public sealed class ReadingHistoryTests : IAsyncLifetime
         fixture.Telemetry.Clear();
         await PageAsync(Reader, $"/api/posts/community/{community}", "ABCD");
         fixture.Telemetry.AssertOperations("posts.previews", "success");
+    }
+
+    [Fact]
+    public async Task FeedExcludesPendingActionsWhileHistoryWritesAreBlocked()
+    {
+        await CreateAsync($"/api/posts/{ids['D']}/comments", new { text = "Ответ" });
+        await SqlAsync($"""
+            INSERT INTO voting.pending_views (user_id, post_id, viewed_at)
+            SELECT '{user}', ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, now()
+            FROM generate_series(1, 150) n;
+            INSERT INTO voting.pending_views (user_id, post_id, viewed_at) VALUES ('{user}', '{ids['A']}', now());
+            """);
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("LOCK TABLE reading_history.marks IN SHARE MODE", connection);
+        await command.ExecuteNonQueryAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        foreach (var path in new[] { Fresh, Hot, $"/api/posts/community/{community}" })
+        {
+            using var response = await Reader.GetAsync(path, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
+            Assert.Equal((path == Fresh || path == Hot ? "BCE" : "BC").Select(c => ids[c]),
+                json.GetProperty("items").EnumerateArray().Select(p => p.GetProperty("id").GetGuid()));
+        }
+        await transaction.RollbackAsync();
+        // Перенос работает без обращения к личной странице истории.
+        command.CommandText = $"SELECT count(*) FROM reading_history.marks WHERE user_id = '{user}'";
+        while ((long)(await command.ExecuteScalarAsync(timeout.Token))! < 152)
+            await Task.Delay(20, timeout.Token);
+        await PageAsync(Reader, Fresh, "BCE");
+    }
+
+    [Fact]
+    public async Task ScanStopsAfter4096CandidatesAndResumesWithoutLosingPosts()
+    {
+        await SqlAsync($"""
+            WITH added AS (
+                INSERT INTO posts.posts (id, author_id, community_id, text, published_at, is_hidden)
+                SELECT gen_random_uuid(), '{user}', '{community}', 'Skipped', now(), false FROM generate_series(1, 4096)
+                RETURNING id
+            )
+            INSERT INTO reading_history.marks (user_id, post_id) SELECT '{user}', id FROM added
+            """);
+        foreach (var path in new[] { Fresh, Hot, $"/api/posts/community/{community}" })
+        {
+            fixture.Telemetry.Clear();
+            var cursor = await PageAsync(Reader, path, "");
+            Assert.NotEmpty(cursor!);
+            fixture.Telemetry.AssertOperations("posts.previews");
+            var count = Assert.Single(fixture.Telemetry.Points, point => point.Name == "imageboard.feed.candidates");
+            Assert.Equal(4096, count.Value);
+            Assert.Equal("empty", count.Tags["result"]);
+            var batches = Assert.Single(fixture.Telemetry.Points, point => point.Name == "imageboard.feed.batches");
+            Assert.Equal(path == Hot ? 17 : 5, batches.Value);
+            Assert.Null(await PageAsync(Reader, path + "?cursor=" + cursor, path == Fresh || path == Hot ? "ABCDE" : "ABCD"));
+            if (path == Fresh || path == Hot) continue;
+            Assert.Equal(HttpStatusCode.BadRequest, (await Reader.GetAsync(path + "?cursor=bad")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest,
+                (await Reader.GetAsync($"/api/posts/community/{Guid.NewGuid()}?cursor=" + cursor)).StatusCode);
+        }
     }
 
     private object Event(char label, DateTimeOffset at, string kind = "viewed") => new { postId = ids[label], kind, at };

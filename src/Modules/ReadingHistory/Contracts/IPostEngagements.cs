@@ -4,5 +4,6 @@ namespace ImageBoard.Modules.ReadingHistory.Contracts;
 public interface IPostEngagements
 {
     Task<PostEngagement[]> ReadAsync(Guid userId, int limit, CancellationToken cancellationToken);
+    Task<Guid[]> FilterAsync(Guid userId, Guid[] candidates, CancellationToken cancellationToken);
     Task AcknowledgeAsync(Guid userId, PostEngagement[] batch, CancellationToken cancellationToken);
 }

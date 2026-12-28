@@ -347,3 +347,130 @@ test("выход после потери связи не переносит пр
   await page.clock.runFor(35000);
   expect(requests).toBe(before);
 });
+
+test("два запроса на вкладку, лишние пакеты пропадают и ошибка освобождает место", async ({ page }) => {
+  await page.clock.install();
+  const blocked = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const sent: string[] = [];
+  await page.route(historyApi, async route => {
+    const index = sent.length;
+    sent.push(route.request().postDataJSON().events[0].postId);
+    if (blocked[index]) await blocked[index].promise;
+    if (index === 0) await route.abort();
+    else await route.fulfill({ status: 204 });
+  });
+  let index = 0;
+  await page.route("**/api/feed/*", route => route.fulfill({
+    json: { items: [posts[index]], nextCursor: null }, headers: { "X-Reading-User-Id": owner.userId },
+  }));
+  async function visit(i: number) {
+    index = i;
+    const url = i % 2 ? "/feed/hot" : "/feed/fresh";
+    if (!i) await page.goto(url);
+    else await page.locator('a[href="' + url + '"]').first().click();
+    await expect(page.locator("article")).toHaveAttribute("data-reading-id", posts[i].id);
+    await page.clock.runFor(1300);
+  }
+  try {
+    await visit(0);
+    await expect.poll(() => sent.length).toBe(1);
+    await visit(1);
+    await expect.poll(() => sent.length).toBe(2);
+    await visit(2);
+    const failed = page.waitForEvent("requestfailed", request => request.url().endsWith("/api/reading-history"));
+    blocked[0].resolve();
+    await failed;
+    await visit(3);
+    await expect.poll(() => sent.length).toBeGreaterThanOrEqual(3);
+    blocked[1].resolve();
+    await page.clock.runFor(15000);
+    expect(sent).toEqual([posts[0].id, posts[1].id, posts[3].id]);
+  } finally {
+    blocked.forEach(item => item.resolve());
+  }
+});
+
+test("догрузка наблюдает только новые карточки и обходится без GET сессии", async ({ page }) => {
+  await page.route("**/api/me/ignored-tags", route => route.fulfill({ json: [] }));
+  await page.addInitScript(() => {
+    const observe = IntersectionObserver.prototype.observe;
+    IntersectionObserver.prototype.observe = function (node) {
+      if (node instanceof HTMLElement && node.dataset.readingId)
+        node.dataset.observed = String(Number(node.dataset.observed ?? 0) + 1);
+      observe.call(this, node);
+    };
+  });
+  let sessions = 0;
+  await page.route("**/api/identity/session", route => {
+    sessions++;
+    return route.fulfill({ json: owner });
+  });
+  await capture(page);
+  await page.route("**/api/feed/fresh*", route => {
+    const more = route.request().url().includes("cursor=");
+    return route.fulfill({
+      headers: { "X-Reading-User-Id": owner.userId },
+      json: {
+        items: more ? posts.slice(10).map(item => ({ ...item, tags: ["тема"] })) : posts.slice(0, 10),
+        nextCursor: more ? null : "more",
+      },
+    });
+  });
+  await page.goto("/feed/fresh");
+  const cards = page.locator("article");
+  await expect(cards.first()).toHaveAttribute("data-observed", /\d+/);
+  const first = await cards.first().elementHandle();
+  const initial = await cards.first().getAttribute("data-observed");
+  await page.getByRole("button", { name: "Показать ещё" }).click();
+  await expect(cards).toHaveCount(14);
+  await expect(cards.last()).toHaveAttribute("data-observed", /\d+/);
+  expect(await first.evaluate(el => el.isConnected)).toBe(true);
+  expect(await cards.first().getAttribute("data-observed")).toBe(initial);
+  expect(sessions).toBe(0);
+});
+
+test("пустая порция с продолжением не завершает поиск и не создаёт бесконечный цикл", async ({ page }) => {
+  const cursors: string[] = [];
+  await capture(page);
+  await page.route("**/api/feed/fresh*", route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (cursor) cursors.push(cursor);
+    const nextCursor = cursor === "p2" ? "p3" : cursor === "p1" ? "p2" : "p1";
+    return route.fulfill({
+      headers: { "X-Reading-User-Id": owner.userId },
+      json: cursor === "p3" ? { items: [posts[0]], nextCursor: null } : { items: [], nextCursor },
+    });
+  });
+  await page.goto("/feed/fresh");
+  const more = page.getByRole("button", { name: "Показать ещё" });
+  await expect(more).toBeVisible();
+  expect(cursors).toEqual(["p1", "p2"]);
+  await expect(page.getByText("Новых публикаций нет")).toHaveCount(0);
+  await more.press("Enter");
+  await expect(page.getByRole("link", { name: posts[0].preview })).toBeFocused();
+  await expect(page.getByText("Конец ленты")).toBeVisible();
+  expect(cursors).toEqual(["p1", "p2", "p3"]);
+  await page.reload();
+  await expect(page.getByRole("link", { name: posts[0].preview })).toBeVisible();
+  expect(cursors).toEqual(["p1", "p2", "p3", "p1", "p2", "p3"]);
+});
+
+test("сообщество продолжает пустую порцию по защищённому курсору", async ({ page }) => {
+  const community = { id: "44bd7c17-028e-430f-ad03-3741750bafbf", name: "Чтение" };
+  const path = "/communities/" + community.id;
+  await page.route("**/api" + path, route => route.fulfill({ json: { ...community, rules: "Правила" } }));
+  await page.route("**/api" + path + "/membership", route => route.fulfill({ status: 401 }));
+  await capture(page);
+  await page.route("**/api/posts/community/*", route => {
+    const query = new URL(route.request().url()).search;
+    if (query && query !== "?cursor=protected") return route.fulfill({ status: 400 });
+    return route.fulfill({
+      headers: { "X-Reading-User-Id": owner.userId },
+      json: query ? { items: [{ ...posts[0], community }], hasMore: false }
+        : { items: [], hasMore: true, nextCursor: "protected" },
+    });
+  });
+  await page.goto(path);
+  await expect(page.getByRole("link", { name: posts[0].preview })).toBeVisible();
+  await expect(page.getByText("Конец ленты")).toBeVisible();
+});

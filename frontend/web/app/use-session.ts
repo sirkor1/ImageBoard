@@ -31,7 +31,7 @@ export async function readSession(signal: AbortSignal): Promise<Result> {
   return "failed";
 }
 
-export function useSession() {
+export function useSession(enabled = true) {
   const [state, setState] = useState<State>({ session: "loading" });
   const active = useRef<AbortController | null>(null);
 
@@ -52,15 +52,16 @@ export function useSession() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const request = new AbortController();
     active.current = request;
     void readSession(request.signal).then(result => {
       if (!request.signal.aborted) update(result, request.signal);
     });
     return () => request.abort();
-  }, [attempt, update]);
+  }, [attempt, enabled, update]);
 
-  useEffect(() => onSessionChange(refresh), [refresh]);
+  useEffect(() => enabled ? onSessionChange(refresh) : undefined, [enabled, refresh]);
 
   return { ...state, refresh, update };
 }

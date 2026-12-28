@@ -9,6 +9,8 @@ namespace ImageBoard.Modules.Feed.Features;
 internal sealed partial class FeedExclusions(ICurrentUser currentUser, IIgnoredTags tags, ISeenPosts history,
     FeedMetrics metrics, ILogger<FeedExclusions> logger)
 {
+    internal const int ScanLimit = 4096;
+
     public bool Personalized => currentUser.UserId.HasValue;
 
     public async Task<IReadOnlySet<Guid>> SeenAsync(Guid[] ids, CancellationToken token) =>

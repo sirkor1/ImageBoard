@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { readingSignals } from "./reading-signals";
 
 export function useOpenedPost(userId: string | undefined, postId: string) {
@@ -25,11 +25,25 @@ export function useOpenedPost(userId: string | undefined, postId: string) {
 
 type Card = { element: HTMLElement; id: string; timer?: number; viewed: boolean; scroll: number };
 
-export function useCardHistory(section: RefObject<HTMLElement | null>, userId: string | undefined, count: number) {
-  const active = useRef<IntersectionObserver | null>(null);
+export function useCardHistory(userId: string | undefined) {
+  const nodes = useRef(new Set<HTMLElement>());
+  const active = useRef<{ observer: IntersectionObserver; visible: Map<Element, Card> } | null>(null);
+  const register = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    nodes.current.add(element);
+    active.current?.observer.observe(element);
+    return () => {
+      nodes.current.delete(element);
+      const current = active.current;
+      if (!current) return;
+      current.observer.unobserve(element);
+      window.clearTimeout(current.visible.get(element)?.timer);
+      current.visible.delete(element);
+    };
+  }, []);
+
   useEffect(() => {
-    const root = section.current;
-    if (!userId || !root) return;
+    if (!userId) return;
     const signals = readingSignals(userId);
     const visible = new Map<Element, Card>();
 
@@ -74,14 +88,15 @@ export function useCardHistory(section: RefObject<HTMLElement | null>, userId: s
         if (card) update(card);
       }
     }, { threshold: [0, 0.001, 0.5] });
-    active.current = observer;
+    active.current = { observer, visible };
+    nodes.current.forEach(element => observer.observe(element));
 
     function visibility() {
       measure();
       if (document.visibilityState !== "visible") signals.flush();
       else {
         observer.disconnect();
-        root?.querySelectorAll("[data-reading-id]").forEach(element => observer.observe(element));
+        nodes.current.forEach(element => observer.observe(element));
       }
     }
 
@@ -99,10 +114,6 @@ export function useCardHistory(section: RefObject<HTMLElement | null>, userId: s
       document.removeEventListener("visibilitychange", visibility);
       signals.flush();
     };
-  }, [section, userId]);
-
-  useEffect(() => {
-    if (count && active.current)
-      section.current?.querySelectorAll("[data-reading-id]").forEach(element => active.current?.observe(element));
-  }, [count, section, userId]);
+  }, [userId]);
+  return register;
 }

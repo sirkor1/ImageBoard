@@ -16,6 +16,7 @@
 - name: Настроить только выбранные хосты
   hosts: application:database:monitoring
   gather_facts: false
+  become: true
   serial: 1
   any_errors_fatal: true
   vars:
@@ -30,4 +31,6 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
-  tasks: []
+  roles:
+    - role: network
+      when: operation in ['address', 'restrict']

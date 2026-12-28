@@ -1,0 +1,30 @@
+# Заменяем только собственную таблицу, до DNAT портов Docker.
+table inet imageboard {}
+flush table inet imageboard
+table inet imageboard {
+ chain inbound {
+  type filter hook prerouting priority -110; policy accept;
+  fib daddr type != local return
+  iifname "lo" accept
+  ct state established,related accept
+  meta l4proto ipv6-icmp accept
+  ip protocol icmp accept
+  udp sport 67 udp dport 68 accept
+  udp dport 51820 accept
+  iifname "{{ vpn_interface }}" tcp dport 22 accept
+{% if "application" in group_names %}
+  tcp dport { 80, 443 } accept
+  iifname "{{ private_interface }}" ip saddr {{ mon_ip }} ip daddr {{ app_ip }} tcp dport { 8443, 18081 } accept
+{% elif "database" in group_names %}
+{% for p in profiles.values() %}
+  iifname "{{ private_interface }}" ip saddr {{ app_ip }} ip daddr {{ db_ip }} tcp dport {{ p.db_port }} accept
+  iifname "{{ private_interface }}" ip saddr {{ mon_ip }} ip daddr {{ db_ip }} tcp dport {{ p.exporter_port }} accept
+{% endfor %}
+{% else %}
+  iifname "{{ vpn_interface }}" tcp dport 3000 accept
+  iifname "{{ private_interface }}" ip saddr { {{ app_ip }}, {{ db_ip }} } ip daddr {{ mon_ip }} tcp dport 4318 accept
+{% endif %}
+  iifname "{{ private_interface }}" ip saddr {{ mon_ip }} tcp dport { 9100, 8081 } accept
+  drop
+ }
+}

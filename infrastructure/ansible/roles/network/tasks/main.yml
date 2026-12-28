@@ -1,0 +1,67 @@
+- name: Подготовить адрес приватного интерфейса Ubuntu с networkd
+  when: operation == 'address'
+  block:
+    - name: Проверить имя интерфейса
+      ansible.builtin.stat:
+        path: "/sys/class/net/{{ private_interface }}"
+      register: nic
+    - ansible.builtin.assert:
+        that:
+          - nic.stat.exists
+          - private_nic_verified | default(false) | bool
+    - name: Задать адрес без изменения маршрута по умолчанию
+      ansible.builtin.copy:
+        dest: "/etc/systemd/network/05-imageboard.network"
+        mode: '0644'
+        content: |
+          [Match]
+          Name={{ private_interface }}
+          [Network]
+          Address={{ ansible_host }}/24
+          DHCP=no
+          IPv6AcceptRA=no
+      notify: Reload address
+
+- name: Ограничить доступ после проверки VPN
+  when: operation == 'restrict'
+  block:
+    - ansible.builtin.assert:
+        that:
+          - second_vpn_session | default(false) | bool
+          - console_verified | default(false) | bool
+    - ansible.builtin.command: "ip link show up dev {{ vpn_interface }}"
+      changed_when: false
+      check_mode: false
+      register: vpn
+      failed_when: vpn.rc != 0 or vpn.stdout == ''
+    - ansible.builtin.apt:
+        name: nftables
+        state: present
+    - name: Проверить набор правил перед установкой
+      ansible.builtin.template:
+        src: access.nft.j2
+        dest: /etc/imageboard.nft
+        mode: '0600'
+        validate: /usr/sbin/nft --check --file %s
+      notify: Load rules
+    - ansible.builtin.copy:
+        dest: /etc/systemd/system/imageboard-access.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=ImageBoard ingress
+          Before=docker.service
+          After=nftables.service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f /etc/imageboard.nft
+          ExecReload=/usr/sbin/nft -f /etc/imageboard.nft
+          [Install]
+          WantedBy=multi-user.target
+      register: access_unit
+    - ansible.builtin.systemd_service:
+        name: imageboard-access
+        state: started
+        enabled: true
+        daemon_reload: "{{ access_unit.changed }}"

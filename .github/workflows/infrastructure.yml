@@ -80,6 +80,9 @@ jobs:
           APPROVED_CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
           ANSIBLE_HOST_KEY_CHECKING: 'True'
           ANSIBLE_NOCOLOR: '1'
+          ANSIBLE_STDOUT_CALLBACK: default
+          ANSIBLE_DISPLAY_OK_HOSTS: 'true'
+          ANSIBLE_DISPLAY_SKIPPED_HOSTS: 'true'
         run: |
           export PATH="/srv/ib-control/venv/bin:$PATH"
           test -f /srv/imageboard/staging/environment.lock

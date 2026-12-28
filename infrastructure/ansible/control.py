@@ -62,6 +62,31 @@ def confirm(data, approved):
     return bool(approved)
 
 
+def planned_changes(report, host):
+    """Сверяем все результаты цикла с итогом Ansible, не выводя значения item."""
+    recap = re.search(r"(?m)^" + re.escape(host) + r"\s+: ok=[1-9]\d*\s+changed=(\d+)\b", report)
+    if not recap:
+        raise ValueError("Выбранный узел не проверен")
+    changes = []
+    task = None
+    status = re.compile(r"^(ok|changed|skipping): \[" + re.escape(host) + r"\]")
+    for line in report.splitlines():
+        header = re.match(r"^(?:TASK|RUNNING HANDLER) \[(.+)\] \*+", line)
+        if header:
+            task = {"task": header[1], "positions": []}
+            position = 0
+        result = status.match(line)
+        if result and task:
+            position += 1
+            if result[1] == "changed":
+                if not task["positions"]:
+                    changes.append(task)
+                task["positions"].append(position)
+    if len(changes) != int(recap[1]):
+        raise ValueError("План не совпадает с итогом Ansible")
+    return changes
+
+
 def main():
     target, role, operation = (os.environ[key] for key in ("TARGET", "ROLE", "OPERATION"))
     scope(role, operation, target)
@@ -83,7 +108,8 @@ def main():
         raise ValueError("Лишние настройки")
     vault = CONTROL / "secrets" / target / role
     # Привязка плана к версии источника без включения значений в отчёт.
-    revision = (vault / "revision").read_text().strip()
+    revision_path = vault / "revision"
+    revision = revision_path.read_text().strip()
     if not revision:
         raise ValueError("Отсутствует версия хранилища секретов")
     data["inputs"] = fingerprint([source, options, revision])
@@ -103,12 +129,14 @@ def main():
                           "application": "configure proxy, network and key volume",
                           "maintain": "maintain packages and secrets"}[operation]
     report = run(cmd + ["--check"]).decode()
-    if not re.search(r"(?m)^" + re.escape(host) + r"\s+: ok=[1-9]", report):
-        raise ValueError("Выбранный узел не проверен")
-    data["changes"] = re.findall(r"(?m)^TASK \[([^\]]+)\][^\n]*\nchanged:", report)
+    data["changes"] = planned_changes(report, host)
     if confirm(data, approval):
         if "services" in data and snapshot(inventory, host) != data["services"]:
             raise ValueError("Состояние контейнеров изменилось")
+        current = [yaml.safe_load(inventory.read_text()), json.loads(settings.read_text()),
+                   revision_path.read_text().strip()]
+        if fingerprint(current) != data["inputs"]:
+            raise ValueError("Настройки изменились после проверки, нужен новый план")
         run(cmd)
         print("Применение завершено", operation, host)
 

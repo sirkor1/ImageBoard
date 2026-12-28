@@ -21,3 +21,16 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope(role, action)
         scope("application", "bootstrap")
+
+    def test_compose_drift(self):
+        from control import services
+        state = {"container": "app-db-1", "state": "running", "id": "abc", "image": "postgres:18"}
+        snapshot = services([state])
+        with self.assertRaises(ValueError):
+            require_plan(fingerprint(snapshot), services([dict(state, state="exited")]))
+        self.assertNotIn("secret", str(services([dict(state, command="secret")])))
+
+    def test_load_cannot_target_central_monitoring(self):
+        with self.assertRaises(ValueError):
+            scope("monitoring", "monitoring", "load-test")
+        scope("application", "monitoring", "load-test")

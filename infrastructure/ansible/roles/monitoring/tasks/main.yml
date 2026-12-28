@@ -27,10 +27,12 @@
     mode: '0644'
   when: "'monitoring' in group_names"
 - name: Запустить экспортёры и независимую очередь
-  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '' if 'monitoring' in group_names else '--profile forward' }} up -d"
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '' if 'monitoring' in group_names else '--profile forward' }} up -d {{ 'ib-telemetry' if target == 'load-test' else '' }}"
   args:
     chdir: "{{ profile.root }}/monitoring"
   environment:
+    AGENT_REVISION: "{{ (lookup('file', playbook_dir + '/../monitoring/agent.yml') + secret_revision) | hash('sha256') }}"
+    SCRAPE_NETWORK: "{{ profile.project }}-scrape"
     HOST_IP: "{{ ansible_host }}"
     MON_IP: "{{ mon_ip }}"
     SOURCE_NETWORK: "{{ profile.project }}-{{ 'app' if 'application' in group_names else 'db_default' }}"
@@ -77,6 +79,14 @@
     chdir: "{{ profile.root }}/monitoring"
   environment:
     MON_IP: "{{ mon_ip }}"
+    SCRAPE_NETWORK: "{{ profile.project }}-scrape"
+    COLLECTOR_REVISION: "{{ (lookup('file', mon_dir + '/collector.yml') + secret_revision) | hash('sha256') }}"
+    PROMETHEUS_REVISION: "{{ (lookup('template', mon_dir + '/prometheus.yml.j2') + lookup('file', mon_dir + '/rules.yml')) | hash('sha256') }}"
+    BLACKBOX_REVISION: "{{ lookup('file', mon_dir + '/blackbox.yml') | hash('sha256') }}"
+    LOKI_REVISION: "{{ lookup('file', mon_dir + '/loki.yml') | hash('sha256') }}"
+    GRAFANA_REVISION: "{{ (lookup('file', mon_dir + '/grafana/alerts.yml.j2') + lookup('file', mon_dir + '/grafana/overview.json') + lookup('file', mon_dir + '/grafana/provisioning/dashboards/provider.yml') + lookup('file', mon_dir + '/grafana/provisioning/datasources/sources.yml') + secret_revision + (telegram_chat | string)) | hash('sha256') }}"
+  vars:
+    mon_dir: "{{ playbook_dir }}/../monitoring"
   register: receiver
   changed_when: "'Started' in receiver.stderr"
   when: "'monitoring' in group_names"

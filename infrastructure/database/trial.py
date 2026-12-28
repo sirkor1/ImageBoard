@@ -81,6 +81,13 @@ def trial(image):
                            'export PGPASSWORD="$(cat /run/ib/backup)" PGSSLMODE=require; '
                            'exec pg_dump -h 127.0.0.1 -U ib_backup -w -Fc -d "$POSTGRES_DB"')
             assert dump.startswith(b"PGDMP")
+            env["PGPASSWORD"] = (source / "backup").read_text()
+            # Та же роль с соседнего контейнера должна быть отвергнута pg_hba.
+            denied = subprocess.run(["docker", "run", "--rm", "--network", name + "_default",
+                                     "-e", "PGPASSWORD", "-e", "PGSSLMODE=require", "postgres:18",
+                                     "psql", "-h", "database", "-U", "ib_backup", "-d", env["DB_NAME"],
+                                     "-c", "select 1"], env=env, capture_output=True, timeout=20)
+            assert denied.returncode != 0 and b"pg_hba.conf rejects" in denied.stderr, "Удалённый вход backup не отклонён"
             started = time.monotonic()
             compose("down", "--timeout", "4")
             docker("volume", "create", recovered)

@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+export AGENT_REVISION=test PROMETHEUS_REVISION=test GRAFANA_REVISION=test COLLECTOR_REVISION=test
+export BLACKBOX_REVISION=test LOKI_REVISION=test SCRAPE_NETWORK=trial-metrics
 export MON_IP=10.10.0.30 HOST_IP=10.10.0.10 SOURCE_NETWORK=trial EVENT_DIR=/tmp
 docker compose -f compose.yml config --quiet
 docker compose -f host.yml --profile forward config --quiet

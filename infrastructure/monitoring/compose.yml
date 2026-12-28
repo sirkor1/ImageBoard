@@ -1,5 +1,8 @@
 services:
   prometheus:
+    labels:
+      ib.config: "${PROMETHEUS_REVISION:?}"
+    networks: [default, scrape]
     image: prom/prometheus:v3.5.0
     restart: unless-stopped
     command:
@@ -12,6 +15,8 @@ services:
       - ./rules.yml:/etc/prometheus/rules.yml:ro
       - metrics:/prometheus
   loki:
+    labels:
+      ib.config: "${LOKI_REVISION:?}"
     image: grafana/loki:3.5.3
     restart: unless-stopped
     command: -config.file=/etc/loki/config.yml
@@ -19,6 +24,8 @@ services:
       - ./loki.yml:/etc/loki/config.yml:ro
       - logs:/loki
   collector:
+    labels:
+      ib.config: "${COLLECTOR_REVISION:?}"
     image: otel/opentelemetry-collector-contrib:0.132.0
     restart: unless-stopped
     command: ["--config=/etc/collector.yml"]
@@ -28,12 +35,16 @@ services:
       - ./tls:/tls:ro
     ports: ["${MON_IP:?}:4318:4318"]
   blackbox:
+    labels:
+      ib.config: "${BLACKBOX_REVISION:?}"
     image: prom/blackbox-exporter:v0.27.0
     restart: unless-stopped
     command: ["--config.file=/etc/blackbox.yml"]
     volumes:
       - ./blackbox.yml:/etc/blackbox.yml:ro
   grafana:
+    labels:
+      ib.config: "${GRAFANA_REVISION:?}"
     image: grafana/grafana:12.1.0
     restart: unless-stopped
     ports: ["${MON_IP:?}:3000:3000"]
@@ -50,3 +61,7 @@ volumes:
   grafana:
   logs:
   metrics:
+networks:
+  scrape:
+    external: true
+    name: ${SCRAPE_NETWORK:?}

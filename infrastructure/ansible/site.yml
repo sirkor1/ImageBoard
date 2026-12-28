@@ -41,4 +41,4 @@
     - role: application
       when: operation == 'application' and 'application' in group_names
     - role: monitoring
-      when: operation == 'monitoring' and target == 'demo'
+      when: operation == 'monitoring'

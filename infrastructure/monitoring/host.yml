@@ -1,5 +1,6 @@
 services:
   node:
+    networks: [scrape]
     image: prom/node-exporter:v1.9.1
     restart: unless-stopped
     command: ["--path.rootfs=/host", "--collector.textfile.directory=/text"]
@@ -8,6 +9,7 @@ services:
       - ./text:/text:ro
     ports: ["${HOST_IP:?}:9100:9100"]
   containers:
+    networks: [scrape]
     image: gcr.io/cadvisor/cadvisor:v0.52.1
     restart: unless-stopped
     command: ["--store_container_labels=false", "--disable_metrics=tcp,udp,percpu"]
@@ -16,6 +18,8 @@ services:
       - /:/rootfs:ro
     ports: ["${HOST_IP:?}:8081:8080"]
   ib-telemetry:
+    labels:
+      ib.config: "${AGENT_REVISION:?}"
     profiles: [forward]
     image: otel/opentelemetry-collector-contrib:0.132.0
     restart: unless-stopped
@@ -29,6 +33,8 @@ services:
       - ${EVENT_DIR:?}:/events:ro
     networks: [source]
 networks:
+  scrape:
+    name: ${SCRAPE_NETWORK:?}
   source:
     name: ${SOURCE_NETWORK:?}
     external: true

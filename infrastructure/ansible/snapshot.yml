@@ -1,0 +1,25 @@
+---
+- name: Сверить состояние Docker до подтверждения
+  hosts: application:database:monitoring
+  gather_facts: false
+  tasks:
+    - name: Получить только имя, состояние, ID и образ контейнера
+      become: true
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --all
+          - --no-trunc
+          - --format
+          - !unsafe '{"container":"{{.Names}}","state":"{{.State}}","id":"{{.ID}}","image":"{{.Image}}"}'
+      register: snapshot
+      changed_when: false
+      no_log: true
+    - name: Сохранить снимок в закрытом временном каталоге контроллера
+      delegate_to: localhost
+      ansible.builtin.copy:
+        dest: "{{ snapshot_path }}"
+        content: "{{ snapshot.stdout_lines | map('from_json') | list | to_json }}"
+        mode: '0600'
+      no_log: true

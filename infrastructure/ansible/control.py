@@ -24,12 +24,27 @@ def require_plan(approval, data):
         raise ValueError("План изменился, требуется повтор проверки")
 
 
-def scope(role, action):
+def scope(role, action, target="demo"):
+    if action == "monitoring" and target == "load-test" and role != "application":
+        raise ValueError("У load-test отдельная очередь только на APP")
     common = {"address", "restrict", "bootstrap", "maintain", "monitoring"}
     if (role, action) == ("storage", "storage"):
         return
     if role not in GROUPS or not (action in common or action == role):
         raise ValueError("Некорректная пара роли и операции")
+
+
+def services(rows):
+    return sorted(({k: row[k] for k in ("container", "state", "id", "image")}
+                   for row in rows), key=lambda row: row["container"])
+
+
+def snapshot(inventory, host):
+    with tempfile.TemporaryDirectory(dir=CONTROL) as tmp:
+        path = Path(tmp) / "services.json"
+        run(["ansible-playbook", "-i", str(inventory), "snapshot.yml", "--limit", host,
+             "-e", json.dumps({"snapshot_path": str(path)})])
+        return services(json.loads(path.read_text()))
 
 
 def check_actions(plan):
@@ -78,7 +93,7 @@ def storage(data, approval):
 
 def main():
     target, role, operation = (os.environ[key] for key in ("TARGET", "ROLE", "OPERATION"))
-    scope(role, operation)
+    scope(role, operation, target)
     sha = run(["git", "rev-parse", "HEAD"]).decode().strip()
     if (sha != os.environ["GITHUB_SHA"] or os.environ["GITHUB_REF"] != "refs/heads/main"
             or os.environ.get("APPROVED_CHANGE") != "DVP-138" or target not in ("demo", "load-test")):
@@ -106,15 +121,23 @@ def main():
     if not revision:
         raise ValueError("Отсутствует версия хранилища секретов")
     data["inputs"] = fingerprint([source, options, revision])
-    options.update(target=target, operation=operation, change_approved=True,
+    options.update(target=target, operation=operation, change_approved=True, secret_revision=revision,
                    secret_source=str(CONTROL / "secrets"))
     cmd = ["ansible-playbook", "-i", str(inventory), "site.yml", "--limit", "localhost," + host,
            "-e", json.dumps(options)]
+    if operation in ("application", "database", "monitoring", "maintain"):
+        data["services"] = snapshot(inventory, host)
+        data["intent"] = {"database": "compose up database exporter",
+                          "monitoring": "compose up monitoring and exporters" if target == "demo" else "compose up ib-telemetry",
+                          "application": "configure proxy, network and key volume",
+                          "maintain": "maintain packages and secrets"}[operation]
     report = run(cmd + ["--check"]).decode()
     if not re.search(r"(?m)^" + re.escape(host) + r"\s+: ok=[1-9]", report):
         raise ValueError("Выбранный узел не проверен")
     data["changes"] = re.findall(r"(?m)^TASK \[([^\]]+)\][^\n]*\nchanged:", report)
     if confirm(data, approval):
+        if "services" in data and snapshot(inventory, host) != data["services"]:
+            raise ValueError("Состояние контейнеров изменилось")
         run(cmd)
         print("Применение завершено", operation, host)
 

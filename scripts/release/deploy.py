@@ -68,13 +68,22 @@ def actual(root, data):
     return result
 
 
+def checked_config(root):
+    config = read(root / "config.json")
+    login = config["login"]
+    # HTTP разрешён только на одноразовом локальном стенде.
+    local = root.name not in ("staging", "production") and re.fullmatch(
+        r"http://127\.0\.0\.1:[0-9]+/login", login)
+    if not local and not re.fullmatch(r"https://(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]+(?::[0-9]+)?/login", login):
+        raise ValueError("Проверьте внешний адрес входа HTTPS")
+    return config
+
+
 def preflight(root, data, repository, rollback=False):
     if not re.fullmatch(VERSION, data["version"]):
         raise ValueError("Недопустимая версия")
     validate(data, repository)
-    config = read(root / "config.json")
-    if not config["login"].startswith(("https://", "http://127.0.0.1:")) or not config["login"].endswith("/login"):
-        raise ValueError("Проверьте адрес входа")
+    config = checked_config(root)
     for kind, field in (("network", "network"), ("volume", "keys")):
         subprocess.run(["docker", kind, "inspect", config[field]], check=True,
                        stdout=subprocess.DEVNULL, timeout=15)
@@ -96,7 +105,7 @@ def install(root, data):
 
 
 def confirm(root, data, ids):
-    config = read(root / "config.json")
+    config = checked_config(root)
     for route in ("live", "ready"):
         wait_http(f"http://127.0.0.1:{config['apiPort']}/health/{route}", healthy=True)
     wait_http(config["login"])

@@ -101,6 +101,29 @@ class Publish(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "сверка схемы"):
                 complete(root, version)
 
+    def test_changed_schema_blocks_retry_even_if_old_containers_still_healthy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            version = "v0.1.0"
+            verified = root / "state/verified" / version
+            verified.mkdir(parents=True)
+            data = dict(sample(), version=version, schema={"users/1": {"risk": "initial"}})
+            save(verified / "manifest.json", data)
+            save(root / "state/current.json", data)
+            save(verified / "verification.json", {"result": "verified", "actual": {
+                "api": {"id": "a"}, "web": {"id": "w"}}})
+            newer = dict(data["schema"], **{"users/2": {"risk": "breaking"}})
+            save(root / "state/schema.json", newer)
+            with patch("deploy.confirm"), patch("schema.migrator", return_value=list(newer)), \
+                    patch("publish.GitHub"), patch("publish.publish", return_value=data) as post:
+                with self.assertRaisesRegex(ValueError, "схем"):
+                    complete(root, version)
+                post.assert_not_called()
+                save(root / "state/schema.json", data["schema"])
+                with patch("schema.migrator", return_value=list(data["schema"])):
+                    complete(root, version)
+                post.assert_called_once()
+
     def test_real_503_never_confirms_health(self):
         class Unavailable(BaseHTTPRequestHandler):
             def do_GET(self):

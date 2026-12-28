@@ -7,7 +7,7 @@ import re
 from urllib.request import Request, urlopen
 
 from candidate import PREFIX, VERSION, require_main
-from schema import read, save
+from schema import current, read, save
 
 
 class GitHub:
@@ -96,12 +96,16 @@ def complete(root, version):
     folder = state / "verified" / version
     if (state / "uncertain.json").exists():
         raise ValueError("Нужна сверка схемы")
-    if read(state / "current.json") != read(folder / "manifest.json"):
+    data = read(folder / "manifest.json")
+    if data["version"] != version or read(state / "current.json") != data:
         raise ValueError("Работающая версия изменилась")
     from deploy import confirm
     proof = read(folder / "verification.json")
     ids = {k: proof["actual"][k]["id"] for k in ("api", "web")}
-    confirm(root, read(folder / "manifest.json"), ids)
+    confirm(root, data, ids)
+    # После Migrate Up новая схема может остаться под прежними контейнерами.
+    if current(root, data["images"]["migrator"]) != data["schema"]:
+        raise ValueError("После проверки изменилась схема БД")
     data = publish(GitHub(), folder)
     (state / "published").mkdir(exist_ok=True)
     save(state / "published" / (version + ".json"), data)

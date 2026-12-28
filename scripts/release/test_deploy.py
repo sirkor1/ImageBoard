@@ -3,12 +3,32 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from deploy import locked, install
+from deploy import confirm, locked, install, preflight
 from schema import read, save
 from test_images import sample
 
 
 class Deploy(unittest.TestCase):
+    def test_real_environment_must_check_external_https_even_on_retry(self):
+        data = dict(sample(), version="v0.1.0")
+        with tempfile.TemporaryDirectory() as folder, patch("deploy.wait_http") as wait, \
+                patch("deploy.actual", return_value={}), patch("deploy.subprocess.run") as run, \
+                patch("deploy.compose"), patch("deploy.verify"):
+            for name in ("staging", "production"):
+                root = Path(folder) / name
+                root.mkdir()
+                for login in ("http://127.0.0.1:3000/login", "https://localhost/login",
+                              "https://127.0.0.1/login", "https://example.org/other#/login"):
+                    with self.subTest(environment=name, login=login):
+                        save(root / "config.json", {"login": login, "apiPort": 8080,
+                                                    "network": "test", "keys": "test-keys"})
+                        with self.assertRaisesRegex(ValueError, "адрес входа"):
+                            preflight(root, data, "ghcr.io/example/imageboard")
+                        with self.assertRaisesRegex(ValueError, "адрес входа"):
+                            confirm(root, data, {})
+            wait.assert_not_called()
+            run.assert_not_called()
+
     def test_lock_excludes_other_operation(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

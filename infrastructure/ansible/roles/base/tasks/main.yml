@@ -38,7 +38,7 @@
   vars:
     secret_files:
       application: [roles.env, api.env]
-      database: [roles.env, postgres, exporter, backup]
+      database: [roles.env, postgres, exporter, backup, server.crt, server.key]
       monitoring: [grafana, telegram]
   no_log: true
   diff: false

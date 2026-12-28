@@ -36,3 +36,5 @@
       when: operation in ['address', 'restrict']
     - role: base
       when: operation in ['bootstrap', 'maintain']
+    - role: database
+      when: operation == 'database' and 'database' in group_names

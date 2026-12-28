@@ -1,0 +1,41 @@
+- name: Установить проект БД
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../database/{{ item }}"
+    dest: "{{ profile.root }}/{{ item }}"
+    mode: '0644'
+  loop: [compose.yml, init.sql, start.sh, access.sh, measure.sql]
+- name: Подготовить файл экспортёра
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ profile.root }}/secrets/exporter"
+    dest: "{{ profile.root }}/exporter"
+    owner: '65534'
+    mode: '0400'
+  no_log: true
+  diff: false
+- name: Установить проверку свободного места
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/disk.py"
+    dest: "{{ profile.root }}/disk.py"
+    mode: '0600'
+- name: Проверить место до изменения БД
+  ansible.builtin.command:
+    argv: [python3, "{{ profile.root }}/disk.py", /var/lib/docker, "{{ peak_bytes | mandatory }}"]
+  changed_when: false
+- name: Создать постоянный том только при первоначальной установке
+  ansible.builtin.command: "docker volume create {{ profile.db_volume }}"
+  args:
+    creates: "/var/lib/docker/volumes/{{ profile.db_volume }}"
+  when: initial_volume | default(false) | bool
+- name: Применить Compose без SQL выпуска
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-db up -d --wait --wait-timeout 120"
+  args:
+    chdir: "{{ profile.root }}"
+  environment:
+    DB_NAME: "{{ profile.database }}"
+    DB_VOLUME: "{{ profile.db_volume }}"
+    DB_IP: "{{ db_ip }}"
+    DB_PORT: "{{ profile.db_port }}"
+    EXPORTER_PORT: "{{ profile.exporter_port }}"
+  register: db_apply
+  changed_when: "'Created' in db_apply.stderr or 'Started' in db_apply.stderr"

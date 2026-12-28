@@ -1,0 +1,82 @@
+"""Одноразовая локальная БД. Тест использует только свой проект и синтетические данные."""
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return str(sock.getsockname()[1])
+
+
+def trial(image):
+    name = "trial-" + secrets.token_hex(6)
+    volume = name + "-data"
+    env = dict(os.environ, DB_IP="127.0.0.1", DB_NAME="imageboard_test", DB_PORT=port(),
+               EXPORTER_PORT=port(), DB_VOLUME=volume)
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        source = root / "secrets"
+        source.mkdir()
+        for file in ("compose.yml", "start.sh", "access.sh", "init.sql"):
+            shutil.copyfile(ROOT / file, root / file)
+        for key in ("postgres", "exporter", "backup"):
+            (source / key).write_text(secrets.token_hex(24))
+        shutil.copyfile(source / "exporter", root / "exporter")
+        subprocess.run(["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
+                        "-keyout", "server.key", "-out", "server.crt", "-days", "1",
+                        "-subj", "/CN=database"], check=True, cwd=source, stderr=subprocess.DEVNULL)
+        phases = {k.split("/")[0] for k in json.loads((ROOT.parent / "release/migrations.json").read_text())}
+        roles = {"ib_" + phase: secrets.token_hex(24) for phase in phases}
+        roles["imageboard_api"] = secrets.token_hex(24)
+        (source / "roles.env").write_text("".join(f"{k}={v}\n" for k,v in roles.items()), newline="\n")
+
+        def docker(*args, data=None):
+            return subprocess.run(["docker", *args], cwd=root, env=env, check=True,
+                                  stdout=subprocess.PIPE, input=data, timeout=150).stdout
+
+        def compose(*args, data=None):
+            return docker("compose", "-p", name, "-f", "compose.yml", *args, data=data)
+
+        def sql(query):
+            return compose("exec", "-T", "-u", "postgres", "database", "psql", "-qXAt",
+                           "-v", "ON_ERROR_STOP=1", "-d", env["DB_NAME"], data=query.encode()).decode().strip()
+
+        def migrate(mode):
+            keys = []
+            for phase in phases:
+                user = "ib_" + phase
+                key = "IMAGEBOARD_DSN_" + phase.upper()
+                env[key] = f"postgres://{user}:{roles[user]}@database/imageboard_test?sslmode=require"
+                keys.extend(["-e", key])
+            return docker("run", "--rm", "--network", name + "_default", *keys, image, "-phase", mode)
+
+        docker("volume", "create", volume)
+        try:
+            compose("up", "-d", "--wait", "--wait-timeout", "90")
+            migrate("release")
+            assert len(json.loads(migrate("history"))) == 30
+            assert sql("select pg_has_role('ib_backup','pg_read_all_data','member') and "
+                       "pg_has_role('ib_exporter','pg_monitor','member')") == "t"
+            assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
+            sql("set role imageboard_api; insert into identity.accounts(id,username,normalized_username,password_hash)"
+                " values (gen_random_uuid(),'fixture','FIXTURE','synthetic');")
+            compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "database")
+            assert sql("set role imageboard_api; select count(*) from identity.accounts") == "1"
+            print("OK: roles, SQL, persistence. Size, index, WAL, temp:", sql((ROOT/"measure.sql").read_text()))
+        finally:
+            compose("down", "--timeout", "4")
+            docker("volume", "rm", volume)
+
+
+if __name__ == "__main__":
+    trial(sys.argv[1])

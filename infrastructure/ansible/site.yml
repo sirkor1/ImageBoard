@@ -38,3 +38,5 @@
       when: operation in ['bootstrap', 'maintain']
     - role: database
       when: operation == 'database' and 'database' in group_names
+    - role: application
+      when: operation == 'application' and 'application' in group_names

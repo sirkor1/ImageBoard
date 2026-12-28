@@ -1,0 +1,42 @@
+log_format ib_{{ profile.release | replace('-', '_') }} '$status $request_time';
+server {
+{% if target == 'demo' %}
+    listen 443 ssl;
+{% else %}
+    listen {{ app_ip }}:8443 ssl;
+    allow {{ mon_ip }};
+    deny all;
+{% endif %}
+    server_name {{ profile.domain }};
+    ssl_certificate /etc/letsencrypt/live/{{ profile.domain }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ profile.domain }}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log /var/log/nginx/{{ profile.project }}.log ib_{{ profile.release | replace('-', '_') }};
+    error_log /dev/null crit;
+    location / {
+        proxy_pass http://127.0.0.1:{{ profile.web_port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Expected-User-Id $http_x_expected_user_id;
+        proxy_set_header traceparent $http_traceparent;
+        proxy_cache off;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+    }
+}
+{% if target == 'demo' %}
+server {
+    listen {{ app_ip }}:18081;
+    server_name _;
+    allow {{ mon_ip }};
+    deny all;
+    access_log off;
+    error_log /dev/null crit;
+    location = /health/live { proxy_pass http://127.0.0.1:{{ profile.api_port }}/health/live; }
+    location = /health/ready { proxy_pass http://127.0.0.1:{{ profile.api_port }}/health/ready; }
+    location / { return 404; }
+}
+{% endif %}

@@ -6,10 +6,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import shutil
 import time
 
 from candidate import VERSION, require_main
 from images import validate, verify
+from publish import complete
 from schema import migrate, read, save
 from stand import wait_http
 
@@ -93,12 +95,14 @@ def deploy(root, data, repository):
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
                  run=data["run"], result="failed", operation="release", started=int(time.time()))
-    print(json.dumps(event))
+    print("Начало", event["operation"], root.name, event["source"], event["target"], flush=True)
     try:
         ids = preflight(root, data, repository)
         event["before"] = actual(root, data)
-        if not previous and event["before"]:
+        attempt = state / "attempt.json"
+        if not previous and event["before"] and not attempt.exists():
             raise ValueError("Контейнеры без манифеста")
+        save(attempt, data)
         install(root, data)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
@@ -113,6 +117,7 @@ def deploy(root, data, repository):
         with (state / "events.jsonl").open("a", encoding="utf-8") as log:
             print(json.dumps(event), file=log)
         print(json.dumps(event))
+    return event
 
 
 if __name__ == "__main__":
@@ -125,4 +130,12 @@ if __name__ == "__main__":
         data = read(Path("candidate/manifest.json"))
         if data["sha"] != os.environ["GITHUB_SHA"]:
             raise ValueError("Неверная ревизия кандидата")
-        deploy(root, data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())
+        folder = root / "state/verified" / data["version"]
+        if not re.fullmatch(VERSION, data["version"]) or folder.exists():
+            raise ValueError("Версия уже проверена или недопустима")
+        proof = deploy(root, data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())
+        folder.mkdir(parents=True)
+        for file in ("manifest.json", "notes.md"):
+            shutil.copyfile(Path("candidate") / file, folder / file)
+        save(folder / "verification.json", proof)
+        complete(root, data["version"])

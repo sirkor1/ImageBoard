@@ -1,0 +1,116 @@
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import remote
+from deploy import locked
+from schema import catalog
+from test_images import sample
+
+
+def request(**changes):
+    data = dict(operation="deploy", target="staging", sha="a"*40, run="123", attempt="1",
+                checksum="b"*64, token="example", artifact="candidate-" + "a"*40 + "-1")
+    return dict(data, **changes)
+
+
+def encoded(data):
+    return io.BytesIO(json.dumps(data).encode() + b"\n")
+
+
+class Remote(unittest.TestCase):
+    def test_scope_binds_peer_command_and_request(self):
+        data = request()
+        self.assertEqual(remote.parse("staging", "imageboard", encoded(data)), data)
+        for fields in (dict(target="production"), dict(sha="a"*39), dict(run="1/abc"),
+                       dict(artifact="../notes.md"), dict(extra="x"), dict(token=""),
+                       dict(operation="apply"), dict(checksum="a"*63)):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                remote.parse("staging", "imageboard", encoded(request(**fields)))
+        for role, command in (("other", "imageboard"), ("infra-plan", "imageboard"),
+                              ("staging", "bash"), ("staging", "")):
+            with self.assertRaises(ValueError):
+                remote.parse(role, command, encoded(data))
+        for value in (b"{}\n{}", b"x"*65537, b"[]\n"):
+            with self.assertRaises(ValueError):
+                remote.parse("staging", "imageboard", io.BytesIO(value))
+
+    def test_rollback_publish_and_infra_are_disjoint(self):
+        common = dict(sha="a"*40, run="42", attempt="1")
+        for op in ("rollback", "publish"):
+            msg = dict(common, operation=op, target="production", version="v0.1.0")
+            if op == "publish":
+                msg["token"] = "example"
+            self.assertEqual(remote.parse("production", "imageboard", encoded(msg)), msg)
+            with self.assertRaises(ValueError):
+                remote.parse("production", "imageboard", encoded(dict(msg, version="../bad")))
+        msg = dict(common, operation="infrastructure", target="demo", role="database",
+                   action="backup", plan="")
+        self.assertEqual(remote.parse("infra-plan", "imageboard", encoded(msg)), msg)
+        with self.assertRaises(ValueError):
+            remote.parse("infra-apply", "imageboard", encoded(msg))
+        msg["plan"] = "b"*64
+        self.assertEqual(remote.parse("infra-apply", "imageboard", encoded(msg)), msg)
+        for scope in ["infra-plan", "staging"]:
+            with self.assertRaises(ValueError):
+                remote.parse(scope, "imageboard", encoded(msg))
+
+    def test_only_active_main_dispatch_of_the_right_workflow(self):
+        run = dict(head_sha="a"*40, head_branch="main", event="workflow_dispatch",
+                   path=".github/workflows/create-release.yml", run_attempt=1, status="in_progress")
+        remote.check_run(request(), run)
+        for change in (dict(head_sha="b"*40), dict(head_branch="other"), dict(event="pull_request"),
+                       dict(path=".github/workflows/rollback.yml"), dict(run_attempt=2),
+                       dict(status="completed")):
+            with self.assertRaises(ValueError):
+                remote.check_run(request(), dict(run, **change))
+
+    def test_environment_requires_review_no_bypass_and_only_main(self):
+        env = dict(can_admins_bypass=False, protection_rules=[
+            dict(type="required_reviewers", reviewers=[{"type": "User"}])],
+            deployment_branch_policy={"custom_branch_policies": True})
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        remote.check_policy(env, branch)
+        for override in [dict(can_admins_bypass=True), dict(protection_rules=[]),
+                         dict(deployment_branch_policy=None), dict(protection_rules=[
+                             dict(type="required_reviewers", reviewers=[])])]:
+            with self.assertRaises(ValueError):
+                remote.check_policy(dict(env, **override), branch)
+        for change in (dict(total_count=2), dict(branch_policies=[dict(name="main", type="tag")]),
+                       dict(branch_policies=[dict(name="*")])):
+            with self.assertRaises(ValueError):
+                remote.check_policy(env, dict(branch, **change))
+
+    def test_check_exact_candidate_before_install(self):
+        data = dict(sample(), version="v1.0.0", run="https://github.com/sirkor1/ImageBoard/actions/runs/123",
+                    schema=catalog())
+        data["images"] = {k: v.replace("example/", "sirkor1/") for k, v in data["images"].items()}
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps(data))
+            notes = root / "notes.md"
+            notes.write_bytes(b"notes")
+            listing = "".join(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
+                              for f in [manifest, notes])
+            msg = request(checksum=hashlib.sha256(listing.encode()).hexdigest())
+            self.assertEqual(remote.candidate(root, msg), data)
+            for change in (dict(sha="f"*40), dict(run="43")):
+                with self.assertRaises(ValueError):
+                    remote.candidate(root, dict(msg, **change))
+            notes.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                remote.candidate(root, msg)
+
+    @unittest.skipIf(os.name == "nt", "flock используется на Linux")
+    def test_control_and_release_contend_on_staging(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "staging").mkdir()
+            with locked(root / "staging"), self.assertRaises(BlockingIOError):
+                with remote.operation_lock(root, "infra-apply"):
+                    self.fail("Одновременный доступ к стенду")

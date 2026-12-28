@@ -23,14 +23,15 @@ jobs:
     steps:
       - env:
           ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$ENABLED" = true
+          test "$CHANGE" = DVP-138
   apply:
     needs: guard
-    runs-on:
-      group: imageboard-release
-      labels: ${{ format('app-{0}', inputs.environment) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
     environment: ${{ inputs.environment }}
     timeout-minutes: 30
     permissions:
@@ -45,4 +46,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - run: python3 -B scripts/release/rollback.py
+      - uses: ./.github/actions/wireguard
+        with:
+          scope: ${{ inputs.environment }}
+          operation: rollback
+          endpoint: ${{ vars.WG_ENDPOINT }}
+          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
+          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}

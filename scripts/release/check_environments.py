@@ -1,0 +1,29 @@
+"""Проверка общедоступных политик GitHub без ключей оператора или VPS."""
+import argparse
+from urllib.error import HTTPError
+
+from remote import check_environment
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--production", action="store_true", help="проверить также отдельный production")
+    scopes = ["staging", "infra-plan", "infra-apply"]
+    if parser.parse_args().production:
+        scopes.append("production")
+    failed = False
+    for scope in scopes:
+        try:
+            check_environment(scope)
+            print(scope, "— разрешена только main, включено подтверждение без обхода")
+            continue
+        except HTTPError as exc:
+            print(scope, "— HTTP", exc.code)
+        except (ValueError, KeyError, OSError) as exc:
+            print(scope, "—", type(exc).__name__)
+        failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

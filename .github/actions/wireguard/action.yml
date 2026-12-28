@@ -1,0 +1,44 @@
+name: ImageBoard WireGuard
+description: Подключение только к ограниченной команде APP-01
+inputs:
+  scope:
+    description: Защищённое окружение
+    required: true
+  operation:
+    description: Операция из списка разрешённых
+    required: true
+  endpoint:
+    description: Публичный IPv4 APP
+    required: true
+  server:
+    description: Открытый ключ WireGuard сервера
+    required: true
+  host:
+    description: Открытый ключ хоста SSH с префиксом ssh-ed25519
+    required: true
+  wg-key:
+    description: Закрытый ключ WireGuard окружения
+    required: true
+  ssh-key:
+    description: Закрытый ключ SSH окружения
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Подготовить одноразовый клиент
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends wireguard-tools openssh-client
+    - name: Подключиться к APP через VPN
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+        OPERATION: ${{ inputs.operation }}
+        WG_ENDPOINT: ${{ inputs.endpoint }}
+        WG_SERVER_PUBLIC_KEY: ${{ inputs.server }}
+        SSH_HOST_PUBLIC_KEY: ${{ inputs.host }}
+        WIREGUARD_PRIVATE_KEY: ${{ inputs.wg-key }}
+        DEPLOY_SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
+        GH_TOKEN: ${{ (inputs.operation == 'deploy' || inputs.operation == 'publish') && github.token || '' }}
+      run: python3 -B infrastructure/access/runner.py

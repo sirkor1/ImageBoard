@@ -20,8 +20,17 @@
     dest: "{{ profile.root }}/environment.lock"
     content: ""
     owner: ib_release
-    mode: '0600'
+    group: ib_control
+    mode: '0660'
     force: false
+- name: Предоставить контроллеру доступ только к блокировке
+  ansible.builtin.file:
+    path: "{{ profile.root }}/environment.lock"
+    state: file
+    owner: ib_release
+    group: ib_control
+    mode: '0660'
+  when: not ansible_check_mode
 - name: Создать сеть один раз
   ansible.builtin.shell: |
     docker network inspect "{{ profile.project }}-app" >/dev/null 2>&1 && exit 0

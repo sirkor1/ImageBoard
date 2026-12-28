@@ -4,6 +4,11 @@ flush table inet imageboard
 table inet imageboard {
  chain inbound {
   type filter hook prerouting priority -110; policy accept;
+  # Сначала запрещаем пересылку, включая маршрут через APP к DB и MON.
+{% if "application" in group_names %}
+  iifname "{{ vpn_interface }}" ip saddr 10.20.0.3-10.20.0.6 ip daddr 10.20.0.1 tcp dport 22 accept
+{% endif %}
+  ip saddr 10.20.0.3-10.20.0.6 drop
   fib daddr type != local return
   iifname "lo" accept
   ct state established,related accept

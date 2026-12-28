@@ -1,4 +1,4 @@
-"""Выполняется на выделенном исполнителе APP-01. БД и мониторинг вне проекта."""
+"""Выполняется на узле APP-01. БД и мониторинг вне проекта."""
 from contextlib import contextmanager
 import json
 import os
@@ -157,6 +157,19 @@ def deploy(root, data, repository, rollback_run=None):
     return event
 
 
+def release(root, directory, data, repository, api=None):
+    """Вызывающий удерживает блокировку от проверки кандидата до публикации."""
+    folder = root / "state/verified" / data["version"]
+    if not re.fullmatch(VERSION, data["version"]) or folder.exists():
+        raise ValueError("Версия уже проверена или недопустима")
+    proof = deploy(root, data, repository)
+    folder.mkdir(parents=True)
+    for file in ("manifest.json", "notes.md"):
+        shutil.copyfile(directory / file, folder / file)
+    save(folder / "verification.json", proof)
+    complete(root, data["version"], api)
+
+
 if __name__ == "__main__":
     require_main(os.environ["GITHUB_REF"])
     target = sys.argv[1]
@@ -167,12 +180,4 @@ if __name__ == "__main__":
         data = read(Path("candidate/manifest.json"))
         if data["sha"] != os.environ["GITHUB_SHA"]:
             raise ValueError("Неверная ревизия кандидата")
-        folder = root / "state/verified" / data["version"]
-        if not re.fullmatch(VERSION, data["version"]) or folder.exists():
-            raise ValueError("Версия уже проверена или недопустима")
-        proof = deploy(root, data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())
-        folder.mkdir(parents=True)
-        for file in ("manifest.json", "notes.md"):
-            shutil.copyfile(Path("candidate") / file, folder / file)
-        save(folder / "verification.json", proof)
-        complete(root, data["version"])
+        release(root, Path("candidate"), data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())

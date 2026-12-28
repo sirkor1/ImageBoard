@@ -1,0 +1,29 @@
+x-common: &common
+  image: ib-access:151
+  cap_add: [NET_ADMIN]
+  networks: [trial]
+  volumes:
+    - ../..:/work:ro
+    - keys:/keys
+
+services:
+  app:
+    <<: *common
+    command: ["bash", "infrastructure/access/check-vpn.sh", "server"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/ready"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+  runner:
+    <<: *common
+    depends_on:
+      app:
+        condition: service_healthy
+    command: ["bash", "infrastructure/access/check-vpn.sh", "client"]
+
+networks:
+  trial:
+    internal: true
+volumes:
+  keys:

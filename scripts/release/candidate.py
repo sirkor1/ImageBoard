@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from images import validate
+from schema import catalog
 
 VERSION = r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
 PREFIX = "release-candidates/"
@@ -61,7 +62,7 @@ def record(repo, sha, version, base):
         raise ValueError("Манифест не соответствует плану")
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{sha}" if base else sha)
     url = f"https://github.com/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-    data.update(version=version, previousRelease=base, run=url, reports=url + "#artifacts")
+    data.update(version=version, schema=catalog(), previousRelease=base, run=url, reports=url + "#artifacts")
     notes = f"{os.environ.get('NOTE', '')}\n\n{changes(subjects, repo)}\n\n[Проверки]({url}) · [Отчёты]({url}#artifacts)"
     Path("candidate").mkdir()
     Path("candidate/manifest.json").write_text(json.dumps(data, indent=2), encoding="utf-8")

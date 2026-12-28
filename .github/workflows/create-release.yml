@@ -86,6 +86,8 @@ jobs:
           path: |
             artifacts/stand/
             tests/EndToEnd/target/surefire-reports/TEST-*.xml
+      - name: Rehearse Migrate Up with separate roles
+        run: python3 -B scripts/release/rehearse.py images.json
       - name: Reserve checked version
         env:
           VERSION: ${{ needs.plan.outputs.version }}

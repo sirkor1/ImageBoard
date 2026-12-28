@@ -59,6 +59,8 @@ test("HTTP/1.1 оставляет соединение для действия �
   } finally {
     server.close();
     server.closeAllConnections();
+    // Предзагрузка ссылок аккаунта может продолжаться после появления кнопки выхода.
+    await page.unrouteAll({ behavior: "wait" });
   }
 });
 

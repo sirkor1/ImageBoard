@@ -15,3 +15,19 @@ scrape_configs:
   - job_name: api
     static_configs:
       - targets: ["collector:8889"]
+  - job_name: live
+    metrics_path: /probe
+    params: {module: [health]}
+    static_configs:
+      - targets: ["http://{{ app_ip }}:18081/health/live"]
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {target_label: __address__, replacement: "blackbox:9115"}
+  - job_name: ready
+    metrics_path: /probe
+    params: {module: [health]}
+    static_configs:
+      - targets: ["http://{{ app_ip }}:18081/health/ready"]
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {target_label: __address__, replacement: "blackbox:9115"}

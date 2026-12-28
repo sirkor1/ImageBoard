@@ -8,3 +8,5 @@ docker run --rm --network none -v "$PWD/loki.yml:/cfg.yml:ro" grafana/loki:3.5.3
 for file in agent collector; do
   docker run --rm --network none -e MON_IP -v "$PWD/$file.yml:/cfg.yml:ro" otel/opentelemetry-collector-contrib:0.132.0 validate --config=/cfg.yml
 done
+docker run --rm --network none -v "$PWD:/cfg:ro" -w /cfg --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules rules.test.yml
+docker run --rm --network none -v "$PWD/blackbox.yml:/etc/blackbox.yml:ro" prom/blackbox-exporter:v0.27.0 --config.file=/etc/blackbox.yml --config.check

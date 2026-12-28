@@ -19,7 +19,7 @@
     src: "{{ playbook_dir }}/../monitoring/{{ item }}"
     dest: "{{ profile.root }}/monitoring/{{ item }}"
     mode: '0644'
-  loop: [host.yml, agent.yml, compose.yml, loki.yml, collector.yml, rules.yml]
+  loop: [host.yml, agent.yml, compose.yml, loki.yml, collector.yml, rules.yml, blackbox.yml]
 - name: Задать цели Prometheus
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../monitoring/prometheus.yml.j2"
@@ -37,6 +37,40 @@
     EVENT_DIR: "{{ '/var/log/nginx' if 'application' in group_names else profile.root + '/monitoring/events' }}"
   register: exporters
   changed_when: "'Started' in exporters.stderr"
+- name: Настроить Grafana
+  when: "'monitoring' in group_names"
+  block:
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitoring/grafana/provisioning/"
+        dest: "{{ profile.root }}/monitoring/provisioning/"
+        mode: '0644'
+        directory_mode: '0755'
+    - ansible.builtin.file:
+        path: "{{ profile.root }}/monitoring/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [provisioning/alerting, dashboards]
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitoring/grafana/overview.json"
+        dest: "{{ profile.root }}/monitoring/dashboards/overview.json"
+        mode: '0644'
+    - ansible.builtin.copy:
+        remote_src: true
+        src: "{{ profile.root }}/secrets/grafana"
+        dest: "{{ profile.root }}/monitoring/grafana-password"
+        owner: '472'
+        mode: '0400'
+      no_log: true
+      diff: false
+    - ansible.builtin.template:
+        src: "{{ playbook_dir }}/../monitoring/grafana/alerts.yml.j2"
+        dest: "{{ profile.root }}/monitoring/provisioning/alerting/alerts.yml"
+        owner: '472'
+        mode: '0400'
+      vars:
+        telegram_token: "{{ lookup('file', secret_source + '/' + target + '/monitoring/telegram') }}"
+      no_log: true
+      diff: false
 - name: Поднять приёмник и хранилища только на MON
   ansible.builtin.command: "docker compose -p {{ profile.project }}-mon up -d"
   args:

@@ -1,0 +1,40 @@
+rule_files: [rules.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="live"}'
+        values: '1+0x10'
+      - series: 'probe_success{job="ready"}'
+        values: '0+0x10'
+      - series: 'pg_up{job="database"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DatabaseUnavailable
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 3m
+        alertname: ApiNotReady
+        exp_alerts:
+          - exp_labels: {}
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="live"}'
+        values: '0+0x6 1+0x6'
+      - series: 'probe_success{job="ready"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 3m
+        alertname: ApiNotReady
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiDown
+        exp_alerts: []

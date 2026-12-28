@@ -27,6 +27,26 @@ services:
       - ./collector.yml:/etc/collector.yml:ro
       - ./tls:/tls:ro
     ports: ["${MON_IP:?}:4318:4318"]
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox.yml"]
+    volumes:
+      - ./blackbox.yml:/etc/blackbox.yml:ro
+  grafana:
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    ports: ["${MON_IP:?}:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/grafana-password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./grafana-password:/run/grafana-password:ro
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/imageboard:ro
+      - grafana:/var/lib/grafana
 volumes:
+  grafana:
   logs:
   metrics:

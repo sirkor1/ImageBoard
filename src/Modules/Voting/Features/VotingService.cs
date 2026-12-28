@@ -12,20 +12,21 @@ internal sealed class VotingService(
     VotingDbContext database,
     IPublicPosts posts,
     IPublicComments comments,
+    TimeProvider clock,
     OperationObserver observer,
     ILogger<VotingService> logger) : IVotingService
 {
     internal async Task<int> ApplyAsync(IReadOnlyCollection<VoteInput> votes, CancellationToken cancellationToken)
     {
-        var allowed = new List<VoteInput>(votes.Count);
+        var allowed = new List<(VoteInput Vote, Guid PostId)>(votes.Count);
         foreach (var group in votes.GroupBy(vote => vote.Kind))
         {
             var ids = group.Select(vote => vote.Id).Distinct().ToArray();
             var visible = await VisibleAsync(group.Key, ids, cancellationToken);
             foreach (var vote in group)
             {
-                if (visible.Contains(vote.Id))
-                    allowed.Add(vote);
+                if (visible.TryGetValue(vote.Id, out var postId))
+                    allowed.Add((vote, postId));
                 else
                     TelemetryGuard.Write(logger, static log => log.VoteRejected(VoteRejection.NotFound.TelemetryName()));
             }
@@ -33,7 +34,7 @@ internal sealed class VotingService(
 
         if (allowed.Count > 0)
         {
-            var changed = await database.ApplyAsync(allowed, cancellationToken);
+            var changed = await database.ApplyAsync(allowed, clock.GetUtcNow(), cancellationToken);
             if (changed > 0)
                 TelemetryGuard.Write((logger, changed), static entry => entry.logger.VoteChanged(entry.changed));
         }
@@ -44,7 +45,7 @@ internal sealed class VotingService(
     {
         using var operation = observer.Start(VoteOperation.Summary.TelemetryName());
         var visible = await VisibleAsync(kind, ids, cancellationToken);
-        var targets = ids.Distinct().Where(visible.Contains).ToArray();
+        var targets = ids.Distinct().Where(visible.ContainsKey).ToArray();
         // Сумма и личный выбор читаются в одном снимке PostgreSQL.
         var scores = await database.Scores.Where(row => row.Kind == kind && targets.Contains(row.TargetId))
             .Select(row => new VoteSummary(row.TargetId, row.Score, database.Votes
@@ -56,11 +57,11 @@ internal sealed class VotingService(
         return result;
     }
 
-    private Task<IReadOnlySet<Guid>> VisibleAsync(string kind, Guid[] ids, CancellationToken cancellationToken) =>
+    private async Task<IReadOnlyDictionary<Guid, Guid>> VisibleAsync(string kind, Guid[] ids, CancellationToken cancellationToken) =>
         kind switch
         {
-            "post" => posts.FilterReadableAsync(ids, cancellationToken),
-            "comment" => comments.FilterActiveAsync(ids, cancellationToken),
+            "post" => (await posts.FilterReadableAsync(ids, cancellationToken)).ToDictionary(id => id),
+            "comment" => await comments.ActivePostIdsAsync(ids, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 }

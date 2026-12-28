@@ -64,7 +64,14 @@ internal sealed partial class CommentService(
         database.Comments.Add(comment);
         try
         {
+            await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
             await database.SaveChangesAsync(cancellationToken);
+            await database.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO comments.pending_views AS v (user_id, post_id, viewed_at)
+                VALUES ({authorId}, {postId}, {comment.CreatedAt})
+                ON CONFLICT (user_id, post_id) DO UPDATE SET viewed_at = greatest(v.viewed_at, EXCLUDED.viewed_at)
+                """, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException error) when (error.InnerException is PostgresException
             { SqlState: PostgresErrorCodes.ForeignKeyViolation, ConstraintName: "fk_comments_parent" })
@@ -102,13 +109,13 @@ internal sealed partial class CommentService(
         return postId;
     }
 
-    public async Task<IReadOnlySet<Guid>> FilterActiveAsync(Guid[] ids, CancellationToken cancellationToken)
+    public async Task<IReadOnlyDictionary<Guid, Guid>> ActivePostIdsAsync(Guid[] ids, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(CommentOperation.FilterActive.TelemetryName());
         var rows = await database.Comments.Where(row => ids.Contains(row.Id) && row.Status == CommentStatus.Active)
             .Select(row => new { row.Id, row.PostId }).ToArrayAsync(cancellationToken);
         var visible = await posts.FilterReadableAsync(rows.Select(row => row.PostId).Distinct().ToArray(), cancellationToken);
-        var result = rows.Where(row => visible.Contains(row.PostId)).Select(row => row.Id).ToHashSet();
+        var result = rows.Where(row => visible.Contains(row.PostId)).ToDictionary(row => row.Id, row => row.PostId);
         operation.Success();
         return result;
     }

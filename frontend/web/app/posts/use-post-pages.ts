@@ -3,9 +3,10 @@ import { validTags } from "../tags/tag-key";
 import { isUuid } from "../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../communities/community";
 import { useRefreshOnReturn } from "./use-post-read";
+import { synchronizeTime } from "../server-time";
 
 export type Preview = { id: string; tags?: string[]; preview: string; publishedAt: string; community: CommunitySummary | null };
-export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string; tag?: string };
+export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string; tag?: string; readerId?: string | null };
 
 export function isPreview(post: unknown): post is Preview {
   return typeof post === "object" && post !== null && "id" in post && isUuid(post.id) &&
@@ -15,11 +16,17 @@ export function isPreview(post: unknown): post is Preview {
     "community" in post && (post.community === null || isCommunitySummary(post.community));
 }
 
-export function parsePostPage<T extends Preview>(value: unknown, isItem: (item: unknown) => item is T): PostPage<T> | null {
+export function parsePostPage<T extends Preview>(
+  value: unknown, isItem: (item: unknown) => item is T, community = false,
+): PostPage<T> | null {
   if (typeof value !== "object" || !value ||
     !("hasMore" in value) || typeof value.hasMore !== "boolean" ||
     !("items" in value) || !Array.isArray(value.items) || !value.items.every(isItem)) return null;
 
+  if (community && "nextCursor" in value) {
+    if (!value.hasMore || typeof value.nextCursor !== "string" || !/^[A-Za-z0-9_-]+$/.test(value.nextCursor)) return null;
+    return { items: value.items, next: "?cursor=" + value.nextCursor };
+  }
   if (!value.hasMore) return { items: value.items, next: null };
   const last = value.items.at(-1);
   if (!last) return null;
@@ -50,7 +57,7 @@ function takePrivateTarget(userId: string, key: unknown) {
 }
 
 export function usePostPages<T extends { id: string }>(
-  url: string, parse: (body: unknown) => PostPage<T> | null, expectedUserId?: string,
+  url: string, parse: (body: unknown) => PostPage<T> | null, expectedUserId?: string, allowScan = false,
 ) {
   const [page, setPage] = useState<PostPage<T>>({ items: [], next: null });
   const [state, setState] = useState<ListState>("loading");
@@ -75,10 +82,13 @@ export function usePostPages<T extends { id: string }>(
     const items = previous ? [...previous.items] : [];
     const ids = new Set(items.map(item => item.id.toLowerCase()));
     const target = previous ? depth.current + 1 : depth.current;
+    const restoreDepth = !previous && depth.current > 1;
+    let extra = 0;
     let loaded = previous ? depth.current : 0;
     let query: string | null = previous?.next ?? "";
     let scopeVersion = previous?.scopeVersion;
     let tag = previous?.tag;
+    let readerId = previous?.readerId;
 
     function discardPrivatePages() {
       depth.current = 1;
@@ -100,13 +110,13 @@ export function usePostPages<T extends { id: string }>(
       }
       if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
       if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
-      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion, tag });
+      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion, tag, readerId });
       setState(result);
     }
 
     try {
       // При возврате читаем заново и границы, и содержимое уже открытых страниц.
-      while (query !== null && loaded < target) {
+      while (query !== null && loaded < target + extra) {
         const response: Response = await fetch(url + (url.includes("?") ? query.replace(/^\?/, "&") : query), {
           cache: "no-store", signal: request.signal,
           headers: expectedUserId ? { "X-Expected-User-Id": expectedUserId } : undefined,
@@ -124,9 +134,18 @@ export function usePostPages<T extends { id: string }>(
         if (expectedUserId && loaded && response.status === 200 && (!next || next.scopeVersion !== scopeVersion)) {
           return discardPrivatePages();
         }
-        if (!next || next.next === query || (next.next && !next.items.length) || (loaded && tag !== next.tag)) {
+        if (!next || next.next === query || (!allowScan && next.next && !next.items.length) || (loaded && tag !== next.tag)) {
           return showLoaded("appendFailed");
         }
+        // В персональной ленте владелец известен из того же ответа, что и карточки.
+        const reader = response.headers.get("X-Reading-User-Id");
+        const current = reader === "guest" ? null : isUuid(reader) ? reader.toLowerCase() : undefined;
+        if (loaded && readerId !== current) {
+          setPage({ items: [], next: null });
+          return setState("sessionChanged");
+        }
+        readerId = current;
+        if (readerId) synchronizeTime(response.headers.get("X-Server-Time"));
         for (const item of next.items) {
           const key = item.id.toLowerCase();
           if (ids.has(key)) return showLoaded("appendFailed");
@@ -137,6 +156,9 @@ export function usePostPages<T extends { id: string }>(
         tag = next.tag;
         query = next.next;
         loaded++;
+        // Пустая промежуточная порция не означает конец. Ограничиваем и автоматическую догрузку.
+        // При возврате воспроизводим уже открытые порции, включая переходы по кнопке.
+        if (!restoreDepth && query && !next.items.length && extra < 2) extra++;
       }
       showLoaded("ready");
     } catch {
@@ -147,7 +169,7 @@ export function usePostPages<T extends { id: string }>(
         if (!request.signal.aborted) restoring.current = undefined;
       }
     }
-  }, [url, parse, expectedUserId]);
+  }, [url, parse, expectedUserId, allowScan]);
 
   const refresh = useCallback(() => {
     const active = document.activeElement;

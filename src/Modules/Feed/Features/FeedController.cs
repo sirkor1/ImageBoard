@@ -1,3 +1,5 @@
+using System.Globalization;
+using ImageBoard.Modules.Identity.Contracts;
 using ImageBoard.Modules.Posts.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -8,8 +10,15 @@ namespace ImageBoard.Modules.Feed.Features;
 [ApiController]
 [Route("api/feed")]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBase
+public sealed class FeedController(IFreshFeed feed, IHotFeed hot, ICurrentUser user, TimeProvider clock) : ControllerBase
 {
+    // Только персонализируемые ответы. Подборка по тегу остаётся публичной.
+    private void SetReader()
+    {
+        Response.Headers["X-Reading-User-Id"] = user.UserId?.ToString("D") ?? "guest";
+        Response.Headers["X-Server-Time"] = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+    }
+
     // Identity пропускает проверку cookie при AllowAnonymous. Она нужна во всех лентах, кроме темы.
     [HttpGet("fresh", Name = "GetFreshFeed")]
     [EndpointSummary("Получить страницу ленты «Свежее»")]
@@ -19,6 +28,7 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
     public async Task<ActionResult<FeedPage>> GetFreshAsync(CancellationToken cancellationToken)
     {
         var page = await feed.ReadAsync(Parameter("cursor"), Parameter("limit"), cancellationToken);
+        if (page is not null) SetReader();
         return page is null
             ? Problem(statusCode: StatusCodes.Status400BadRequest, title: "Некорректный курсор или размер страницы.")
             : Ok(page);
@@ -51,7 +61,15 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
         PostCursor? before = null;
         var times = Request.Query[nameof(beforePublishedAt)];
         var ids = Request.Query[nameof(beforeId)];
-        if ((times.Count != 0 || ids.Count != 0) &&
+        if (Parameter("cursor") is { } cursor)
+        {
+            if (times.Count != 0 || ids.Count != 0 || (before = feed.DecodeCommunityCursor(communityId, cursor)) is null)
+            {
+                ModelState.AddModelError("cursor", "Некорректное продолжение списка сообщества.");
+                return ValidationProblem(ModelState);
+            }
+        }
+        else if ((times.Count != 0 || ids.Count != 0) &&
             (times.Count != 1 || ids.Count != 1 || !PostCursor.TryParse(beforePublishedAt, beforeId, out before)))
         {
             ModelState.AddModelError(string.Empty, "Укажите время с часовым поясом и ID последнего поста по одному разу.");
@@ -59,6 +77,7 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
         }
 
         var result = await feed.ReadCommunityAsync(communityId, before, cancellationToken);
+        if (result is not null) SetReader();
         return result is null ? NotFound() : Ok(result);
     }
 
@@ -71,6 +90,7 @@ public sealed class FeedController(IFreshFeed feed, IHotFeed hot) : ControllerBa
     public async Task<ActionResult<FeedPage>> GetHotAsync(CancellationToken cancellationToken)
     {
         var result = await hot.ReadAsync(Parameter("cursor"), Parameter("limit"), cancellationToken);
+        if (result.Rejection is null) SetReader();
         return result.Rejection switch
         {
             null => Ok(result.Page),

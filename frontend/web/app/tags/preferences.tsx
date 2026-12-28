@@ -24,11 +24,11 @@ export const usePreferences = () => useContext(Context);
 
 type Props = { children: ReactNode; onSaved?: () => void };
 
-export function TagPreferences({ viewerId, ...props }: Props & { viewerId?: string }) {
-  return viewerId ? <KnownViewer {...props} userId={viewerId} /> : <SessionViewer {...props} />;
+export function TagPreferences({ viewerId, ...props }: Props & { viewerId?: string | null }) {
+  return viewerId !== undefined ? <KnownViewer {...props} userId={viewerId} /> : <SessionViewer {...props} />;
 }
 
-function KnownViewer({ userId, ...props }: Props & { userId: string }) {
+function KnownViewer({ userId, ...props }: Props & { userId: string | null }) {
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt(value => value + 1), []);
   return <PreferencesProvider {...props} userId={userId} attempt={attempt} refresh={refresh} />;

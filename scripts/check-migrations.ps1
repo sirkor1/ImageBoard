@@ -12,6 +12,7 @@ $histories = @(
     'src/Modules/Comments/Persistence/Migrations'
     'src/Modules/Voting/Persistence/Migrations'
     'src/Modules/Moderation/Persistence/Migrations'
+    'src/Modules/ReadingHistory/Persistence/Migrations'
 )
 $filenamePattern = '^([0-9]{14})_[a-z0-9_]+\.sql$'
 

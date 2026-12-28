@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onSessionChange } from "./account-changes";
+import { synchronizeTime } from "./server-time";
 import { hasContent, isUuid } from "./api-values";
 
 export const sessionUrl = "/api/identity/session";
@@ -20,14 +21,17 @@ export async function readSession(signal: AbortSignal): Promise<Result> {
   try {
     const response = await fetch(sessionUrl, { cache: "no-store", signal });
     if (response.status === 401) return null;
-    if (response.status === 200) return parseSession(await response.json()) ?? "failed";
+    if (response.status === 200) {
+      if (!signal.aborted) synchronizeTime(response.headers.get("X-Server-Time"));
+      return parseSession(await response.json()) ?? "failed";
+    }
   } catch {
     // Отменённое чтение отбрасывает вызывающий экран.
   }
   return "failed";
 }
 
-export function useSession() {
+export function useSession(enabled = true) {
   const [state, setState] = useState<State>({ session: "loading" });
   const active = useRef<AbortController | null>(null);
 
@@ -48,15 +52,16 @@ export function useSession() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const request = new AbortController();
     active.current = request;
     void readSession(request.signal).then(result => {
       if (!request.signal.aborted) update(result, request.signal);
     });
     return () => request.abort();
-  }, [attempt, update]);
+  }, [attempt, enabled, update]);
 
-  useEffect(() => onSessionChange(refresh), [refresh]);
+  useEffect(() => enabled ? onSessionChange(refresh) : undefined, [enabled, refresh]);
 
   return { ...state, refresh, update };
 }

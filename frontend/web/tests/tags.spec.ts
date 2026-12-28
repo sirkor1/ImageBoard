@@ -22,7 +22,7 @@ test("изменение в карточке обновляет ленту, вы
   const button = page.getByRole("button", { name: "Игнорировать в лентах #спойлеры" });
   await expect(button).toBeVisible();
   await button.press("Enter");
-  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await expect(page.getByText("Новых публикаций нет")).toBeVisible();
   guest = true;
   await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
   await expect(page.getByText("Развязка")).toBeVisible();

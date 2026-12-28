@@ -44,6 +44,9 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
 
         await using var connection = await OpenAsync();
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
+        foreach (var schema in new[] { "public", "reading_history", "comments", "voting" })
+            Assert.Equal(1L, await ScalarAsync<long>(connection,
+                $"SELECT count(*) FROM {schema}.goose_db_version WHERE version_id = 20261228033700 AND is_applied"));
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
         Assert.Equal(1L, await ScalarAsync<long>(connection,
             "SELECT count(*) FROM users.goose_db_version WHERE version_id = 20261225210000 AND is_applied"));
@@ -154,7 +157,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
     {
         await using var connection = await OpenAsync();
         await ExecuteAsync(connection, PriorIdentity);
-        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts", "comments", "voting", "moderation" })
+        foreach (var phase in new[] { "bootstrap", "identity", "users", "communities", "posts", "comments", "voting", "moderation", "reading_history" })
         {
             var (code, log) = await GooseTestDatabase.RunAsync(ConnectionString, phase: phase);
             Assert.True(code == 0, log);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenedPost } from "../../history/use-reading";
 import { TagPreferences } from "../../tags/preferences";
 import { PostTags } from "../../tags/post-tags";
 import { validTags } from "../../tags/tag-key";
@@ -39,6 +40,7 @@ export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
   const session = useCommentSession();
   const hidden = typeof result === "string";
+  useOpenedPost(hidden ? undefined : session.openingUserId, id);
 
   if (result === "missing") return <h1>Пост недоступен</h1>;
 

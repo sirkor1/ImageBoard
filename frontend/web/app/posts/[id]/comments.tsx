@@ -4,6 +4,7 @@ import { Button, Field, Message } from "../../../components/ui/controls";
 import { AccountLinks, useGuestPrompt } from "../../guest-access";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { invalidateSession, onSessionChange } from "../../account-changes";
+import { synchronizeTime } from "../../server-time";
 import { hasContent, isUuid } from "../../api-values";
 import { authorLabel } from "../../author-link";
 import { useVoteStore } from "../../voting/votes";
@@ -36,6 +37,7 @@ export function useCommentSession() {
     async function read() {
       try {
         const response = await fetch("/api/identity/session", { cache: "no-store", signal: request.signal });
+        if (!request.signal.aborted && response.ok) synchronizeTime(response.headers.get("X-Server-Time"));
         const user = response.status === 200 ? await response.json() : null;
         if (request.signal.aborted) return;
         if (response.status === 401) {
@@ -53,7 +55,9 @@ export function useCommentSession() {
     return () => request.abort();
   }, [attempt]);
 
-  return { userId, state, refresh };
+  // Ключ PostPanel меняется при переходе к другому посту. Обновление сессии не является открытием.
+  const openingUserId = attempt === 0 && state === "signedIn" ? userId : undefined;
+  return { userId, state, refresh, openingUserId };
 }
 
 type CommentsProps = {

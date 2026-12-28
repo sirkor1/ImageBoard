@@ -59,7 +59,8 @@ public sealed class FeedTests : IAsyncLifetime
         Assert.Equal([C, B], first.Items.Select(item => item.Id));
         Assert.False(string.IsNullOrEmpty(first.NextCursor));
         signals.AssertOperations("feed.fresh", "success");
-        signals.AssertOperations("posts.latest", "success");
+        signals.AssertOperations("posts.candidates", "success");
+        signals.AssertOperations("posts.previews", "success");
         signals.AssertOperations("users.profile.display_names", "success");
         signals.AssertOperations("identity.usernames", "success");
         signals.AssertOperations("communities.summaries", "success");

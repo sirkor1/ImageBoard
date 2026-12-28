@@ -30,7 +30,7 @@ const comments = [comment, {
 }];
 const states = {
   register: "/register", login: "/login", account: "/login",
-  feed: "/feed/fresh", hot: "/feed/hot", guest: "/", empty: "/feed/fresh", profile: `/users/${author.userId}`,
+  history: "/history", feed: "/feed/fresh", hot: "/feed/hot", guest: "/", empty: "/feed/fresh", profile: `/users/${author.userId}`,
   create: "/communities/new", community: `/communities/${community.id}`,
   topic: "/tags/прогулки", ignored: "/settings/ignored-tags",
   compose: `/posts/new?communityId=${community.id}`, invalid: "/posts/new",
@@ -58,6 +58,7 @@ for (const [name, path] of Object.entries(states)) {
       ["/api/communities/publishable", [community]],
       ["/api/feed/fresh", { items: name === "empty" ? [] : items, nextCursor: null }],
       ["/api/feed/hot", { items, nextCursor: null }],
+      ["/api/reading-history", { items, nextCursor: null }],
       [`/api/posts/author/${author.userId}`, { items, hasMore: false }],
       [`/api/posts/${post.id}`, name === "long" ? {
         ...post, community: null, text: post.text + "\n\n" + "Переулок".repeat(34) + "\n\nКонец маршрута.",
@@ -65,6 +66,8 @@ for (const [name, path] of Object.entries(states)) {
     ]);
     await page.route("**/api/**", route => {
       const { pathname: url, searchParams } = new URL(route.request().url());
+      if (url === "/api/reading-history" && route.request().method() === "POST")
+        return route.fulfill({ status: 204 });
       if (url.startsWith("/api/votes/") && url.endsWith("/summary")) {
         const ids: string[] = route.request().postDataJSON().ids;
         const items = ids.map(id => id === post.id ? { id, score: 12, choice: 1 } : { id, score: 3, choice: 0 });
@@ -98,6 +101,9 @@ for (const [name, path] of Object.entries(states)) {
         await main.getByRole("button", { name: "Скрыть комментарий" }).press("Enter");
         await expect(main.getByRole("dialog").getByRole("button", { name: "Отмена" })).toBeFocused();
         break;
+      case "history":
+        await expect(main.getByText("Конец истории")).toBeVisible();
+        break;
       case "feed":
       case "hot":
         await expect(main.getByText("Конец ленты")).toBeVisible();
@@ -107,7 +113,7 @@ for (const [name, path] of Object.entries(states)) {
         await expect(page.getByRole("dialog").getByRole("link", { name: "Войти" })).toBeFocused();
         break;
       case "empty":
-        await expect(main.getByText("Здесь пока нет постов.")).toBeVisible();
+        await expect(main.getByText("Новых публикаций нет")).toBeVisible();
         break;
       case "profile":
         await expect(main.getByText("Конец списка")).toBeVisible();
@@ -151,7 +157,7 @@ for (const [name, path] of Object.entries(states)) {
           await input.fill("Спасибо, попробую пройти в субботу.");
         }
     }
-    if (["feed", "hot", "profile", "post", "long", "reply"].includes(name)) {
+    if (["feed", "hot", "history", "profile", "post", "long", "reply"].includes(name)) {
       await expect(main.getByRole("group", { name: /Оценка/ })).toHaveCount(path.startsWith("/posts/") ? 3 : 2);
     }
     if (name === "report") {

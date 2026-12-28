@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Учётные записи и сессии ImageBoard
-  version: 1.1.0
+  version: 1.2.0
 paths:
   /api/identity/accounts:
     post:
@@ -137,6 +137,10 @@ paths:
       responses:
         '200':
           description: Текущий пользователь
+          headers:
+            X-Server-Time:
+              description: Время сервера в UTC для привязки событий клиента к серверным часам.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:

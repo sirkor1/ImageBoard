@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 3.3.0
+  version: 4.0.0
 paths:
   /api/posts:
     post:
@@ -199,15 +199,22 @@ paths:
       summary: Получить публичные посты сообщества без обязательного входа
       description: >
         От новых к старым, затем по убыванию UUID. Пропускаются скрытые посты и недоступные авторы.
-        При наличии сессии исключается любой игнорируемый тег до ограничения страницы.
+        При наличии сессии до ограничения страницы исключаются увиденные посты
+        и публикации с любым игнорируемым тегом.
         При сбое чтения настройки выдача продолжается без этого исключения.
-        При hasMore передайте publishedAt и id последней карточки по одному разу, сохранив
-        смещение и дробную часть времени. Граница исключается. Каждая страница заново проверяет доступ.
+        При hasMore и наличии nextCursor передайте его в cursor без других параметров продолжения.
+        Это граница после проверки 4096 кандидатов персональной ленты, даже если items пуст.
+        При hasMore без nextCursor передайте publishedAt и id последней карточки по одному разу,
+        сохранив смещение и дробную часть времени. Граница исключается. Доступ проверяется заново.
       parameters:
         - name: communityId
           in: path
           required: true
           schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          description: Защищённая граница текущего сообщества. Несовместима с beforeId и beforePublishedAt.
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]+$' }
         - name: beforePublishedAt
           in: query
           schema: { type: string, format: date-time }
@@ -218,6 +225,12 @@ paths:
         '200':
           description: Страница постов. У пустого сообщества items пуст и hasMore равен false.
           headers:
+            X-Reading-User-Id:
+              description: UUID читателя или guest для гостя.
+              schema: { type: string }
+            X-Server-Time:
+              description: Время сервера в UTC.
+              schema: { type: string, format: date-time }
             Cache-Control:
               schema: { type: string }
               example: no-store,no-cache
@@ -247,6 +260,10 @@ paths:
                             id: { type: string, format: uuid }
                             name: { type: string, minLength: 1, maxLength: 100 }
                   hasMore: { type: boolean }
+                  nextCursor:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]+$'
+                    description: Только для промежуточного результата при достижении лимита проверки.
               example:
                 items:
                   - id: 17f0ac13-e458-44bc-9702-0ae200011630

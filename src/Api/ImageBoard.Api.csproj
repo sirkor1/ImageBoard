@@ -12,6 +12,7 @@
     <ProjectReference Include="../Modules/Feed/ImageBoard.Modules.Feed.csproj" />
     <ProjectReference Include="../Modules/Identity/ImageBoard.Modules.Identity.csproj" />
     <ProjectReference Include="../Modules/Posts/ImageBoard.Modules.Posts.csproj" />
+    <ProjectReference Include="../Modules/ReadingHistory/ImageBoard.Modules.ReadingHistory.csproj" />
     <ProjectReference Include="../Modules/Users/ImageBoard.Modules.Users.csproj" />
     <ProjectReference Include="../Modules/Voting/ImageBoard.Modules.Voting.csproj" />
     <ProjectReference Include="../Modules/Moderation/ImageBoard.Modules.Moderation.csproj" />

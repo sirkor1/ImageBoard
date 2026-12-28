@@ -60,6 +60,12 @@
 | `posts.hide` | — | 5003 PostHidden только при изменении видимости |
 | `moderation.decide` | `invalid_input`, `account_changed`, `forbidden`, `not_found`, `decision_conflict` | 9003 ReportRejected, 9004 DecisionRecorded, 9005 DecisionApplied |
 | `moderation.decision` | `account_changed`, `forbidden`, `not_found` | 9003 ReportRejected |
+| `reading_history.record` | `account_changed` | 10001 ReadingHistoryRecorded, 10002 ReadingHistoryRejected |
+| `reading_history.read` | `invalid_cursor` | 10002 ReadingHistoryRejected |
+| `reading_history.filter` | — | Метрики и трассировка на порцию |
+| `reading_history.import` | — | 10003 ReadingHistoryImported с размером подтверждённой порции, 10004 ReadingHistoryImportDeferred при сбое фонового переноса (timeout или failed) |
+
+Для успешного персонального отбора гистограммы `imageboard.feed.candidates` и `imageboard.feed.batches` показывают число проверенных кандидатов и порций за запрос. Метки ограничены видом ленты (fresh, hot, community) и результатом (empty, items). Построение общего снимка «Горячего» измеряется отдельно от отбора.
 
 В чтении и обновлении профиля один вызов `GetUsernameAsync` даёт дочернюю операцию `identity.username`. При отсутствии учётной записи Identity и Users фиксируют каждый свой отказ `not_found`. Необработанный сбой оставляет обе операции в `incomplete` и одну запись ошибки на границе запроса. Для диагностики задержки открой в той же трассе дочерний интервал Identity и его `postgresql.command`. Длительность Users уже включает это время, суммировать интервалы нельзя. Пакетный `GetUsernamesAsync` создаёт одну операцию `identity.usernames` независимо от размера списка, без отдельных измерений на каждый UUID.
 

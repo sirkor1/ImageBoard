@@ -1,4 +1,68 @@
+import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
+
+test("HTTP/1.1 оставляет соединение для действия пользователя при зависших просмотрах", async ({ page, baseURL }) => {
+  const author = { userId: "00000000-0000-4000-8000-000000000001", displayName: "Автор" };
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    id: "00000000-0000-4000-8000-00000000001" + i, preview: "Пост " + i,
+    publishedAt: "2026-01-02T10:00:00Z", author, community: null, tags: [],
+  }));
+  let requests = 0;
+  let active = 0;
+  // Перехват через route.fulfill не занимает соединения браузера. Держим реальные POST открытыми.
+  const server = createServer((request, response) => {
+    request.resume();
+    if (request.url === "/api/reading-history" && request.method === "POST") {
+      requests++;
+      active++;
+      response.on("close", () => { active--; });
+      return;
+    }
+    if (request.url === "/api/feed/fresh") {
+      response.setHeader("X-Reading-User-Id", author.userId);
+      response.end(JSON.stringify({ items, nextCursor: null }));
+      return;
+    }
+    if (request.url === "/api/identity/session") {
+      response.end(JSON.stringify({ userId: author.userId, username: "Reader" }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Нет порта HTTP");
+    const origin = "http://127.0.0.1:" + address.port;
+    // HTML и клиентские модули берём из production-сборки, API остаётся на origin документа.
+    await page.route(url => !url.pathname.startsWith("/api/"), async route => {
+      const url = new URL(route.request().url());
+      await route.fulfill({ response: await route.fetch({ url: baseURL + url.pathname + url.search }) });
+    });
+    await page.clock.install();
+    await page.goto(origin + "/feed/fresh");
+    await page.addStyleTag({ content: "article { min-height: 110vh }" });
+    const cards = page.locator("article");
+    await expect(cards).toHaveCount(10);
+    await page.clock.runFor(250);
+    for (let i = 1; i <= 8; i++) {
+      await cards.nth(i).evaluate(element => element.scrollIntoView());
+      await page.clock.runFor(220);
+    }
+    await expect.poll(() => active).toBe(2);
+    await page.getByRole("link", { name: "Мой аккаунт" }).click();
+    await expect(page.getByRole("button", { name: "Выйти", exact: true })).toBeVisible();
+    expect(active).toBe(2);
+    await page.clock.fastForward(5500);
+    await expect.poll(() => active).toBe(0);
+    expect(requests).toBe(2);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    // Предзагрузка ссылок аккаунта может продолжаться после появления кнопки выхода.
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
 
 test("недоступность API тем даёт безопасный ответ без личного URL", async ({ request }) => {
   const marker = "private-marker-ignored";
@@ -8,6 +72,8 @@ test("недоступность API тем даёт безопасный отв
     await request.put(`/api/me/ignored-tags/${marker}`),
     await request.delete(`/api/me/ignored-tags/${marker}`),
     await request.get(`/api/posts/by-tag?tag=${marker}&cursor=${marker}`),
+    await request.get(`/api/reading-history?cursor=${marker}`),
+    await request.post("/api/reading-history", { data: { events: [] } }),
   ];
   for (const response of responses) {
     expect(response.status()).toBe(502);
@@ -17,6 +83,7 @@ test("недоступность API тем даёт безопасный отв
 });
 
 test("главная отдаёт HTML Горячего без перехода на регистрацию", async ({ page }) => {
+  await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.route("**/api/feed/hot", route => route.fulfill({ json: { items: [], nextCursor: null } }));
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);

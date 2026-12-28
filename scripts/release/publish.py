@@ -1,4 +1,4 @@
-"""Повтор публикации по локальному подтверждению, без доступа к Docker или БД."""
+"""Повтор публикации по локальному подтверждению, с повторной проверкой контейнеров."""
 import hashlib
 import json
 import os
@@ -94,8 +94,14 @@ def complete(root, version):
         raise ValueError("Недопустимая версия")
     state = root / "state"
     folder = state / "verified" / version
+    if (state / "uncertain.json").exists():
+        raise ValueError("Нужна сверка схемы")
     if read(state / "current.json") != read(folder / "manifest.json"):
         raise ValueError("Работающая версия изменилась")
+    from deploy import confirm
+    proof = read(folder / "verification.json")
+    ids = {k: proof["actual"][k]["id"] for k in ("api", "web")}
+    confirm(root, read(folder / "manifest.json"), ids)
     data = publish(GitHub(), folder)
     (state / "published").mkdir(exist_ok=True)
     save(state / "published" / (version + ".json"), data)

@@ -28,9 +28,26 @@ def locked(root):
         yield
 
 
+def api_connection(root):
+    # Единственный адрес БД для API и мигратора. Пароль остаётся в отдельном файле.
+    secret = (root / "api.env").read_text(encoding="utf-8").splitlines()
+    if len(secret) != 1 or not re.fullmatch(r"PGPASSWORD=.+", secret[0]):
+        raise ValueError("В api.env допустим только PGPASSWORD")
+    lines = (root / "roles.env").read_text(encoding="utf-8").splitlines()
+    candidates = [s for s in lines if s.startswith("IMAGEBOARD_DSN_BOOTSTRAP=")]
+    pattern = (r"IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:[^@/?#]+@([a-zA-Z0-9.-]+)"
+               r"(?::([0-9]+))?/([a-zA-Z0-9_]+)\?sslmode=(verify-full|disable)")
+    match = re.fullmatch(pattern, candidates[0]) if len(candidates) == 1 else None
+    if not match or (match[4] == "disable" and root.name in ("staging", "production")):
+        raise ValueError("Недопустимый адрес БД или режим TLS")
+    mode = "VerifyFull" if match[4] == "verify-full" else "Disable"
+    return (f"Host={match[1]};Port={match[2] or 5432};Database={match[3]};"
+            f"Username=imageboard_api;SSL Mode={mode}")
+
+
 def compose(root, data, *args, **kwargs):
     config = read(root / "config.json")
-    env = dict(os.environ, APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
+    env = dict(os.environ, API_CONNECTION=api_connection(root), APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
                API_ENV=str(root / "api.env"), WEB_PORT=str(config["webPort"]),
                API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
                WEB_IMAGE=data["images"]["web"])

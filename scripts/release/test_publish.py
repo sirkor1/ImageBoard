@@ -5,7 +5,10 @@ import unittest
 from unittest.mock import patch
 
 from deploy import confirm
-from publish import publish
+from stand import wait_http
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from publish import complete, publish
 from schema import save
 from test_images import sample
 
@@ -78,3 +81,42 @@ class Publish(unittest.TestCase):
                 wait.side_effect = failure
                 with self.assertRaises(TimeoutError):
                     confirm(Path("."), sample(), {})
+
+    def test_partial_deploy_blocks_stale_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            version = "v0.1.0"
+            verified = root / "state/verified" / version
+            verified.mkdir(parents=True)
+            data = dict(sample(), version=version)
+            save(verified / "manifest.json", data)
+            save(root / "state/current.json", data)
+            save(verified / "verification.json", {"result": "verified", "actual": {
+                "api": {"id": "a"}, "web": {"id": "w"}}})
+            with patch("deploy.confirm", side_effect=ValueError("drift")), patch("publish.publish") as post:
+                with self.assertRaisesRegex(ValueError, "drift"):
+                    complete(root, version)
+                post.assert_not_called()
+            save(root / "state/uncertain.json", {})
+            with self.assertRaisesRegex(ValueError, "сверка схемы"):
+                complete(root, version)
+
+    def test_real_503_never_confirms_health(self):
+        class Unavailable(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(b"Healthy")
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Unavailable) as server:
+            thread = Thread(target=server.serve_forever, args=(0.01,))
+            thread.start()
+            try:
+                with self.assertRaises(TimeoutError):
+                    wait_http(f"http://127.0.0.1:{server.server_port}/health/ready", True, 0.05)
+            finally:
+                server.shutdown()
+                thread.join()

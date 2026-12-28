@@ -28,3 +28,18 @@ class Deploy(unittest.TestCase):
                 replace.assert_not_called()
             self.assertEqual(live, read(root / "state/previous.json"))
             self.assertEqual(live, read(root / "state/current.json"))
+
+    def test_database_settings_have_one_owner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            from deploy import api_connection
+            root = Path(folder)
+            (root / "roles.env").write_text(
+                "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:example@db.internal/imageboard?sslmode=verify-full")
+            (root / "api.env").write_text("PGPASSWORD=example")
+            connection = api_connection(root)
+            self.assertIn("Host=db.internal;", connection)
+            self.assertIn("Username=imageboard_api;", connection)
+            self.assertNotIn("example", connection)
+            (root / "api.env").write_text("ConnectionStrings__imageboard=Host=other")
+            with self.assertRaises(ValueError):
+                api_connection(root)

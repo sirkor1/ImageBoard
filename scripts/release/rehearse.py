@@ -2,12 +2,13 @@
 from contextlib import contextmanager
 from pathlib import Path
 import secrets
+from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 import tempfile
 import time
 
-from schema import catalog, current, migrate, read, save
+from schema import catalog, current, digest, migrate, migrator, read, save
 
 
 def docker(*args, **kwargs):
@@ -44,8 +45,7 @@ def sandbox():
             save(root / "config.json", {"network": network})
             password = secrets.token_hex()
             sql(f"CREATE ROLE imageboard_api LOGIN PASSWORD '{password}'")
-            (root / "api.env").write_text(
-                f"ConnectionStrings__imageboard=Host={db};Database=imageboard;Username=imageboard_api;Password={password}\n")
+            (root / "api.env").write_text(f"PGPASSWORD={password}\n")
             with (root / "roles.env").open("w") as env:
                 for phase in sorted({k.split("/")[0] for k in catalog()}):
                     password = secrets.token_hex()
@@ -58,11 +58,23 @@ def sandbox():
             docker("network", "rm", network)
 
 
+def approve_fixture(root, data):
+    # Только одноразовая БД, созданная sandbox(). Не является подтверждением для APP-01.
+    state = root / "state/schema.json"
+    known = read(state) if state.exists() else {}
+    pending = sorted(set(data["schema"]) - set(known))
+    if any(data["schema"][k]["risk"] == "breaking" for k in pending):
+        save(root / "approval.json", dict(
+            plan=digest([root.name, data["sha"], data["schema"], pending]), point="fixture",
+            verified=True, approved=True, expires=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()))
+
+
 def failure_and_retry(data):
     with sandbox() as (root, sql):
         sql("""CREATE FUNCTION block_users() RETURNS event_trigger LANGUAGE plpgsql AS $$
               BEGIN IF current_user='ib_users' THEN RAISE EXCEPTION 'fixture'; END IF; END $$;
               CREATE EVENT TRIGGER block_users ON ddl_command_start EXECUTE FUNCTION block_users();""")
+        approve_fixture(root, data)
         try:
             migrate(root, data)
         except subprocess.CalledProcessError:
@@ -70,7 +82,12 @@ def failure_and_retry(data):
         else:
             raise AssertionError("Ожидался отказ Users")
         image = data["images"]["migrator"]
-        assert {k.split("/")[0] for k in current(root, image)} == {"bootstrap", "identity"}
+        actual = migrator(root, image, "history")
+        assert {k.split("/")[0] for k in actual} == {"bootstrap", "identity"}
+        assert set(actual) == set(read(root / "state/schema.json"))
+        assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='users' AND tablename='profiles'") == "0"
+        (root / "state/uncertain.json").unlink()
+        approve_fixture(root, data)
         sql("""DROP EVENT TRIGGER block_users;
             SET ROLE imageboard_api;
             INSERT INTO identity.accounts(id,username,normalized_username,password_hash)

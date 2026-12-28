@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from deploy import actual, compose, deploy, locked
-from rehearse import docker, sandbox
+from rehearse import approve_fixture, docker, sandbox
 from rollback import rollback
 from schema import catalog, read, save
 
@@ -39,6 +39,7 @@ def app(data):
 
 def exercise(first, second, repository):
     with app(first) as (root, sql):
+        approve_fixture(root, first)
         deploy(root, first, repository)
         sql("""SET ROLE imageboard_api;
             INSERT INTO identity.accounts(id,username,normalized_username,password_hash)
@@ -46,6 +47,7 @@ def exercise(first, second, repository):
         archive = root / "state/published"
         archive.mkdir()
         save(archive / (first["version"] + ".json"), first)
+        approve_fixture(root, second)
         deploy(root, second, repository)
         save(archive / (second["version"] + ".json"), second)
         assert sql("SET ROLE imageboard_api; SELECT count(*) FROM identity.accounts") == "1"
@@ -71,7 +73,18 @@ def exercise(first, second, repository):
         assert proof["actualVersion"] == second["version"]
         assert sql("SET ROLE imageboard_api; SELECT count(*) FROM identity.accounts") == "1"
         assert len(list(archive.glob("*.json"))) == 2
-        print("OK: install, update, conflict, rollback, preserved data and publication history")
+        # Отдельный снимок до появления одной из обязательных схем.
+        prior = dict(first, version="v0.0.1", schema=dict(first["schema"]))
+        prior["schema"].pop(next(iter(prior["schema"])))
+        save(archive / "v0.0.1.json", prior)
+        try:
+            rollback(root, "v0.0.1", repository, "local-incompatible")
+        except ValueError as error:
+            assert "несовместима" in str(error)
+        else:
+            raise AssertionError("Ожидался отказ отката на несовместимую версию")
+        assert actual(root, second) == proof["actual"]
+        print("OK: install, update, conflict, rollback, incompatible schema, preserved data and history")
 
 
 if __name__ == "__main__":

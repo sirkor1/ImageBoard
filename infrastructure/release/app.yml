@@ -2,6 +2,8 @@ services:
   api:
     image: ${API_IMAGE:?}
     restart: unless-stopped
+    environment:
+      ConnectionStrings__imageboard: ${API_CONNECTION:?}
     env_file:
       - path: ${API_ENV:?}
         format: raw

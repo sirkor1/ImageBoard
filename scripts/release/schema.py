@@ -86,6 +86,8 @@ def migrator(root, image, mode):
 
 
 def current(root, image):
+    if (root / "state/uncertain.json").exists():
+        raise ValueError("Нужна ручная сверка схемы после сбоя миграции")
     path = root / "state/schema.json"
     known = read(path) if path.exists() else {}
     compare(known, known, migrator(root, image, "history"))
@@ -116,6 +118,9 @@ def migrate(root, data):
     if any(target[k]["risk"] == "breaking" for k in pending):
         proof = root / "approval.json"
         require_approval(read(proof) if proof.exists() else None, plan)
+    # При сбое или прерывании DDL мог выполниться без записи в goose.
+    marker = state / "uncertain.json"
+    save(marker, {"plan": plan, "pending": pending})
     try:
         migrator(root, image, "release")
     finally:
@@ -124,3 +129,4 @@ def migrate(root, data):
             raise ValueError("Неизвестная история после миграции")
         save(state / "schema.json", {k: target[k] for k in actual})
     compare(target, target, actual)
+    marker.unlink()

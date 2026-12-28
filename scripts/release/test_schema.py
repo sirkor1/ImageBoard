@@ -1,4 +1,11 @@
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from schema import current, migrate
+from rehearse import approve_fixture
+from test_images import sample
 
 from schema import catalog, compare, compatible, require_approval, dangerous
 
@@ -30,3 +37,16 @@ class Schema(unittest.TestCase):
         for proof in (None, {}, {"verified": True, "plan": "x"}):
             with self.assertRaises(ValueError):
                 require_approval(proof, "x")
+
+    def test_partial_ddl_interlocks_rollback_until_reconciled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "state").mkdir()
+            data = dict(sample(), schema={"users/1": {"risk": "breaking", "file": "change.sql"}})
+            with patch("schema.catalog", return_value=data["schema"]), \
+                    patch("schema.migrator", side_effect=[[], OSError("phase failed"), []]):
+                approve_fixture(root, data)
+                with self.assertRaises(OSError):
+                    migrate(root, data)
+            with patch("schema.migrator", return_value=[]), self.assertRaisesRegex(ValueError, "сверка"):
+                current(root, data["images"]["migrator"])

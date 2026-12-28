@@ -1,0 +1,128 @@
+"""Выполняется на выделенном исполнителе APP-01. БД и мониторинг вне проекта."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+from candidate import VERSION, require_main
+from images import validate, verify
+from schema import migrate, read, save
+from stand import wait_http
+
+
+@contextmanager
+def locked(root):
+    with (root / "environment.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def compose(root, data, *args, **kwargs):
+    config = read(root / "config.json")
+    env = dict(os.environ, APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
+               API_ENV=str(root / "api.env"), WEB_PORT=str(config["webPort"]),
+               API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
+               WEB_IMAGE=data["images"]["web"])
+    return subprocess.run(["docker", "compose", "-p", config["project"],
+                           "-f", "infrastructure/release/app.yml", *args],
+                          check=True, env=env, timeout=180, text=True, **kwargs)
+
+
+def actual(root, data):
+    result = {}
+    for service in ("api", "web"):
+        container = compose(root, data, "ps", "-aq", service, capture_output=True).stdout.strip()
+        if container:
+            raw = subprocess.check_output(["docker", "inspect", "-f",
+                "{{.Config.Image}} {{.Image}} {{.State.Status}}", container], text=True, timeout=10)
+            ref, image, status = raw.strip().split()
+            result[service] = dict(ref=ref, id=image, status=status)
+    return result
+
+
+def preflight(root, data, repository, rollback=False):
+    if not re.fullmatch(VERSION, data["version"]):
+        raise ValueError("Недопустимая версия")
+    validate(data, repository)
+    config = read(root / "config.json")
+    if not config["login"].startswith(("https://", "http://127.0.0.1:")) or not config["login"].endswith("/login"):
+        raise ValueError("Проверьте адрес входа")
+    for kind, field in (("network", "network"), ("volume", "keys")):
+        subprocess.run(["docker", kind, "inspect", config[field]], check=True,
+                       stdout=subprocess.DEVNULL, timeout=15)
+    compose(root, data, "config", "-q")
+    services = ("api", "web") if rollback else ("api", "web", "migrator")
+    return {k: verify(data["images"][k], data["sha"]) for k in services}
+
+
+def replace(root, data):
+    compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
+
+
+def install(root, data):
+    state = root / "state"
+    if (state / "current.json").exists():
+        save(state / "previous.json", read(state / "current.json"))
+    migrate(root, data)
+    replace(root, data)
+
+
+def confirm(root, data, ids):
+    config = read(root / "config.json")
+    for route in ("live", "ready"):
+        wait_http(f"http://127.0.0.1:{config['apiPort']}/health/{route}", healthy=True)
+    wait_http(config["login"])
+    observed = actual(root, data)
+    for k in ("api", "web"):
+        if observed.get(k) != dict(ref=data["images"][k], id=ids[k], status="running"):
+            raise ValueError(f"Фактический образ {k} не совпадает с манифестом")
+    return observed
+
+
+def deploy(root, data, repository):
+    state = root / "state"
+    previous = read(state / "current.json") if (state / "current.json").exists() else {}
+    event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
+                 run=data["run"], result="failed", operation="release", started=int(time.time()))
+    print(json.dumps(event))
+    try:
+        ids = preflight(root, data, repository)
+        event["before"] = actual(root, data)
+        if not previous and event["before"]:
+            raise ValueError("Контейнеры без манифеста")
+        install(root, data)
+        event["actual"] = confirm(root, data, ids)
+        save(state / "current.json", data)
+        event["result"] = "verified"
+    finally:
+        if "actual" not in event:
+            try:
+                event["actual"] = actual(root, data)
+            except Exception:
+                event["actual"] = None
+        event["finished"] = int(time.time())
+        with (state / "events.jsonl").open("a", encoding="utf-8") as log:
+            print(json.dumps(event), file=log)
+        print(json.dumps(event))
+
+
+if __name__ == "__main__":
+    require_main(os.environ["GITHUB_REF"])
+    target = sys.argv[1]
+    if target not in ("staging", "production"):
+        raise ValueError("Неизвестное окружение")
+    root = Path("/srv/imageboard") / target
+    with locked(root):
+        data = read(Path("candidate/manifest.json"))
+        if data["sha"] != os.environ["GITHUB_SHA"]:
+            raise ValueError("Неверная ревизия кандидата")
+        deploy(root, data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())

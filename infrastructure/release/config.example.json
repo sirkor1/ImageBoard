@@ -1,0 +1,8 @@
+{
+  "network": "imageboard-production",
+  "keys": "imageboard-production-keys",
+  "project": "imageboard-production",
+  "apiPort": 18080,
+  "webPort": 13000,
+  "login": "https://board.example.org/login"
+}

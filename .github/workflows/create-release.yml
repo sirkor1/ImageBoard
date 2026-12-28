@@ -2,6 +2,11 @@ name: Create Release
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        type: choice
+        description: Окружение или только проверенный кандидат
+        options: [candidate, staging, production]
+        default: candidate
       level:
         description: Уровень версии
         type: choice
@@ -16,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: imageboard-candidate
+  group: imageboard-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +31,12 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       base: ${{ steps.plan.outputs.base }}
     steps:
-      - run: test "$GITHUB_REF" = refs/heads/main
+      - env:
+          TARGET: ${{ inputs.environment }}
+          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$TARGET" = candidate || test "$ENABLED" = true
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,3 +116,36 @@ jobs:
           name: candidate-${{ github.sha }}-${{ github.run_attempt }}
           path: candidate/
           if-no-files-found: error
+
+  deploy:
+    needs: candidate
+    if: github.ref == 'refs/heads/main' && inputs.environment != 'candidate'
+    runs-on:
+      group: imageboard-release
+      labels: ${{ format('app-{0}', inputs.environment) }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TARGET: ${{ inputs.environment }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.candidate.outputs.artifact }}
+          EXPECTED: ${{ needs.candidate.outputs.checksum }}
+        run: |
+          test -n "$ARTIFACT" && test -n "$EXPECTED" || exit 1
+          gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D candidate
+          cd candidate
+          test "$(sha256sum manifest.json notes.md | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+      - name: Migrate Up and deploy
+        run: python3 -B scripts/release/deploy.py "$TARGET"

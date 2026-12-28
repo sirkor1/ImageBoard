@@ -8,6 +8,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
 
@@ -60,6 +62,7 @@ def trial(image):
                 keys.extend(["-e", key])
             return docker("run", "--rm", "--network", name + "_default", *keys, image, "-phase", mode)
 
+        recovered = name + "-recovered"
         docker("volume", "create", volume)
         try:
             compose("up", "-d", "--wait", "--wait-timeout", "90")
@@ -73,8 +76,30 @@ def trial(image):
             compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "database")
             assert sql("set role imageboard_api; select count(*) from identity.accounts") == "1"
             print("OK: roles, SQL, persistence. Size, index, WAL, temp:", sql((ROOT/"measure.sql").read_text()))
+            original = json.loads(migrate("history"))
+            dump = compose("exec", "-T", "-u", "postgres", "database", "bash", "-ec",
+                           'export PGPASSWORD="$(cat /run/ib/backup)" PGSSLMODE=require; '
+                           'exec pg_dump -h 127.0.0.1 -U ib_backup -w -Fc -d "$POSTGRES_DB"')
+            assert dump.startswith(b"PGDMP")
+            started = time.monotonic()
+            compose("down", "--timeout", "4")
+            docker("volume", "create", recovered)
+            env["DB_VOLUME"] = recovered
+            compose("up", "-d", "--wait", "--wait-timeout", "90")
+            assert sql("select to_regclass('identity.accounts') is null") == "t"
+            compose("exec", "-T", "-u", "postgres", "database", "pg_restore", "--exit-on-error",
+                    "--single-transaction", "-d", env["DB_NAME"], data=dump)
+            assert json.loads(migrate("history")) == original
+            assert sql("set role imageboard_api; select username from identity.accounts") == "fixture"
+            assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
+            with urlopen(f"http://127.0.0.1:{env['EXPORTER_PORT']}/metrics", timeout=10) as metrics:
+                assert b"pg_up 1" in metrics.read(), "Нет соединения экспортёра"
+            print("OK: empty volume, restore, permissions, history, exporter. Seconds:",
+                  round(time.monotonic() - started, 2))
         finally:
             compose("down", "--timeout", "4")
+            if env["DB_VOLUME"] == recovered:
+                docker("volume", "rm", recovered)
             docker("volume", "rm", volume)
 
 

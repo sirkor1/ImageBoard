@@ -9,11 +9,11 @@ contactPoints:
         settings:
           bottoken: {{ telegram_token | to_json }}
           chatid: {{ telegram_chat | to_json }}
-          message: '{{ "{{ .Status }} ImageBoard {{ range .Alerts }}{{ .Labels.incident }} {{ end }}" }}'
+          message: '{{ "{{ .Status }} ImageBoard {{ range .Alerts }}{{ .Labels.incident }} {{ with .Labels.deployment_environment }}{{ . }} {{ end }}{{ end }}" }}'
 policies:
   - orgId: 1
     receiver: ib-telegram
-    group_by: [incident]
+    group_by: [incident, deployment_environment]
     group_wait: 30s
     group_interval: 5m
     repeat_interval: 4h
@@ -36,7 +36,7 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'max by(incident) (label_replace(ALERTS{alertstate="firing"}, "incident", "$1", "alertname", "(.*)"))'
+              expr: 'max by(incident, deployment_environment) (label_replace(ALERTS{alertstate="firing"}, "incident", "$1", "alertname", "(.*)"))'
           - refId: B
             datasourceUid: __expr__
             model:

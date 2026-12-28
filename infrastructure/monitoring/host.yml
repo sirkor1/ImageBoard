@@ -26,6 +26,8 @@ services:
     mem_limit: 224m
     environment:
       MON_IP: ${MON_IP:?}
+      EVENT_FILE: ${EVENT_FILE:?}
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:?}
     command: ["--config=/etc/agent.yml"]
     volumes:
       - ./agent.yml:/etc/agent.yml:ro

@@ -38,6 +38,8 @@
     MON_IP: "{{ mon_ip }}"
     SOURCE_NETWORK: "{{ profile.project }}-{{ 'app' if 'application' in group_names else 'db_default' }}"
     EVENT_DIR: "{{ '/var/log/nginx' if 'application' in group_names else profile.root + '/monitoring/events' }}"
+    EVENT_FILE: "{{ profile.project + '.log' if 'application' in group_names else 'ib-*.log' }}"
+    DEPLOYMENT_ENVIRONMENT: "{{ target }}"
   register: exporters
   changed_when: "'Started' in exporters.stderr"
 - name: Настроить Grafana

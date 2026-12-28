@@ -11,7 +11,7 @@ groups:
         expr: min(pg_up{job="database"}) == 0
         for: 2m
       - alert: HttpFailures
-        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum(rate(http_server_request_duration_seconds_count[5m])) > 0.05
+        expr: sum by (deployment_environment) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum by (deployment_environment) (rate(http_server_request_duration_seconds_count[5m])) > 0.05
         for: 5m
       - alert: DiskReserve
         expr: min by(instance)(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}) < 10000000000

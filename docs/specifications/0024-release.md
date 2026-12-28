@@ -15,3 +15,16 @@
 | java | `./scripts/test-java.ps1 -Suite Fast` | JUnit в java-http-results |
 
 В сводке прогона открой ссылку на артефакты и сравни числа с журналом. Для отрицательной проверки передай [проверяющему скрипту](../../scripts/release/reports.py) пустую выборку или JUnit с ошибкой. Оба прогона обязаны завершиться с ошибкой. При вызове из Create Release нельзя выбрать подмножество.
+
+## Комплект образов
+
+[Сборка](../../.github/actions/build-images/action.yml) выполняется в Create Release с правом packages:write у задания. В рабочей копии без локальных данных проверь сборку командой `docker build -f infrastructure/release/api.Dockerfile .`, повтори для web и migrator. [Скрипт](../../scripts/release/images.py) принимает путь репозитория в реестре, полный SHA текущего checkout и путь нового JSON. Для проверки с локальным реестром на Linux выполни в Bash из корня:
+
+```bash
+mkdir -p artifacts
+docker run -d --rm -p 127.0.0.1:51565:5000 --name dvp65-registry registry:2
+python3 -B scripts/release/images.py localhost:51565/dvp65 "$(git rev-parse HEAD)" artifacts/images.json
+jq -r '.images[]' artifacts/images.json | xargs -n1 docker pull
+```
+
+После проверки стенда останови реестр командой `docker stop dvp65-registry`. Для каждого компонента сверяются digest, локальный ID и метка org.opencontainers.image.revision. Конфигурация подключения к БД передаётся только запущенным контейнерам. Для Web во всех сетях нужен DNS-сервис api на 8080. Значение IMAGEBOARD_API_URL одинаково при сборке и запуске, включая серверные обработчики. Сети изолированы.

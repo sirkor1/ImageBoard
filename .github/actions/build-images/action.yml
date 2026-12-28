@@ -1,0 +1,21 @@
+name: Build release images
+description: Публикация трёх образов одного коммита и проверка digest
+inputs:
+  token:
+    required: true
+    description: Токен задания с packages:write
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REGISTRY_TOKEN: ${{ inputs.token }}
+      run: |
+        test "$GITHUB_REF" = refs/heads/main
+        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        export DOCKER_CONFIG="$(mktemp -d)"
+        trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+        printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        unset REGISTRY_TOKEN
+        python3 -B scripts/release/images.py "ghcr.io/${GITHUB_REPOSITORY,,}" "$GITHUB_SHA" images.json

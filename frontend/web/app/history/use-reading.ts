@@ -2,13 +2,13 @@ import { useEffect, useRef, type RefObject } from "react";
 import { readingSignals } from "./reading-signals";
 
 export function useOpenedPost(userId: string | undefined, postId: string) {
+  const openedId = useRef<string | null>(null);
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || openedId.current === postId) return;
     const signals = readingSignals(userId);
-    let sent = false;
     function opened() {
-      if (sent || document.visibilityState !== "visible") return;
-      sent = true;
+      if (openedId.current === postId || document.visibilityState !== "visible") return;
+      openedId.current = postId;
       document.removeEventListener("visibilitychange", opened);
       signals.record(postId, "viewed");
       void signals.flush();
@@ -19,7 +19,6 @@ export function useOpenedPost(userId: string | undefined, postId: string) {
     return () => {
       window.clearTimeout(start);
       document.removeEventListener("visibilitychange", opened);
-      signals.close();
     };
   }, [postId, userId]);
 }
@@ -98,7 +97,7 @@ export function useCardHistory(section: RefObject<HTMLElement | null>, userId: s
       window.removeEventListener("resize", measure);
       window.removeEventListener("pagehide", signals.flush);
       document.removeEventListener("visibilitychange", visibility);
-      signals.close();
+      void signals.flush();
     };
   }, [section, userId]);
 

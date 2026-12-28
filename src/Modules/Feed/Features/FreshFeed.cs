@@ -18,28 +18,30 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
         using var operation = observer.Start("feed.community");
         var excluded = await exclusions.ReadAsync(cancellationToken);
         const int size = 10;
-        var batchSize = size;
-        var items = new List<PostPreview>(size + 1);
+        if (!exclusions.Personalized)
+        {
+            var page = await posts.ListCommunityAsync(id, before, excluded, size, cancellationToken);
+            if (page is null) operation.Rejected("not_found");
+            else operation.Success();
+            return page;
+        }
+
+        var count = size + 1;
+        var items = new List<PostPreview>(count);
         while (true)
         {
-            var page = await posts.ListCommunityAsync(id, before, excluded, batchSize, cancellationToken);
-            if (page is null)
+            var candidates = await posts.ReadCommunityCandidatesAsync(id, before, excluded, count, cancellationToken);
+            if (candidates is null)
             {
                 operation.Rejected("not_found");
                 return null;
             }
-            if (!exclusions.Personalized)
-            {
-                operation.Success();
-                return page;
-            }
 
-            var seen = await exclusions.SeenAsync(page.Items.Select(p => p.Id).ToArray(), cancellationToken);
-            items.AddRange(page.Items.Where(p => !seen.Contains(p.Id)));
-            if (!page.HasMore || items.Count > size) break;
-            var last = page.Items[^1];
+            await AppendUnseenAsync(candidates, items, size + 1, cancellationToken);
+            if (items.Count > size || candidates.Length < count) break;
+            var last = candidates[^1];
             before = new(last.PublishedAt, last.Id);
-            batchSize = 128;
+            count = ScanSize;
         }
 
         operation.Success();
@@ -52,6 +54,32 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
     public Task<FeedPage?> ReadAsync(string? cursor, string? limit, CancellationToken cancellationToken) =>
         ReadPageAsync(null, cursor, limit, cancellationToken);
 
+    private const int ScanSize = 1024;
+
+    private async Task AppendUnseenAsync(IReadOnlyList<RankingCandidate> candidates, List<PostPreview> items,
+        int target, CancellationToken token)
+    {
+        if (candidates.Count == 0) return;
+        var ids = candidates.Select(candidate => candidate.Id).ToArray();
+        var seen = await exclusions.SeenAsync(ids, token);
+        var remaining = ids.Where(id => !seen.Contains(id)).ToArray();
+        // Запрашиваем только нужные карточки. Posts повторно проверяет доступность автора и сообщества.
+        for (var start = 0; start < remaining.Length && items.Count < target;)
+        {
+            // Если несколько авторов недоступны, продолжаем порциями, даже когда нужна одна карточка.
+            var take = start == 0 ? target - items.Count : 64;
+            var end = Math.Min(remaining.Length, start + take);
+            var batch = remaining[start..end];
+            var visible = await posts.ReadPreviewsAsync(batch, token);
+            foreach (var id in batch)
+            {
+                if (visible.TryGetValue(id, out var item)) items.Add(item);
+                if (items.Count == target) return;
+            }
+            start = end;
+        }
+    }
+
     private async Task<PublicPostBatch> ReadUnseenAsync(int size, PublicationBoundary? before,
         string[] excluded, CancellationToken token)
     {
@@ -59,15 +87,14 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
         var count = size + 1;
         while (true)
         {
-            var batch = await posts.ReadLatestAsync(count, before, token, excludedTags: excluded);
-            var seen = await exclusions.SeenAsync(batch.Items.Select(p => p.Id).ToArray(), token);
-            items.AddRange(batch.Items.Where(p => !seen.Contains(p.Id)).Take(size + 1 - items.Count));
+            var batch = await posts.ReadCandidatesAsync(count, before, token, excluded);
+            await AppendUnseenAsync(batch.Items, items, size + 1, token);
             if (items.Count > size || batch.Items.Count < count) return new(batch.Snapshot, items);
 
             // Граница сканирования не заменяет курсор последнего выданного поста.
             var last = batch.Items[^1];
             before = new(batch.Snapshot, last.PublishedAt, last.Id);
-            count = 128;
+            count = ScanSize;
         }
     }
 

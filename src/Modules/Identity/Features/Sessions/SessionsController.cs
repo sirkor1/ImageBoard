@@ -13,7 +13,7 @@ namespace ImageBoard.Modules.Identity.Features.Sessions;
 [Authorize]
 [Route("api/identity/session")]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class SessionsController(IAccountSessions sessions, ICurrentUser currentUser) : ControllerBase
+public sealed class SessionsController(IAccountSessions sessions, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
 {
     [HttpPost(Name = "StartSession")]
     [AllowAnonymous]
@@ -62,10 +62,14 @@ public sealed class SessionsController(IAccountSessions sessions, ICurrentUser c
     [EndpointSummary("Получить текущего пользователя")]
     [ProducesResponseType<SessionResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
-    public ActionResult<SessionResponse> GetCurrent() =>
-        currentUser.UserId is { } userId && User.Identity?.Name is { } username
-            ? Ok(new SessionResponse(userId, username))
-            : Unauthorized();
+    public ActionResult<SessionResponse> GetCurrent()
+    {
+        if (currentUser.UserId is not { } userId || User.Identity?.Name is not { } username)
+            return Unauthorized();
+
+        Response.Headers["X-Server-Time"] = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+        return Ok(new SessionResponse(userId, username));
+    }
 
     [HttpDelete(Name = "EndSession")]
     [EndpointSummary("Завершить текущую сессию")]

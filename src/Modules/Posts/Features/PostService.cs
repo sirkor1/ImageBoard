@@ -169,8 +169,30 @@ internal sealed class PostService(
         return new(snapshot, items);
     }
 
+    public async Task<RankingCandidate[]?> ReadCommunityCandidatesAsync(Guid communityId, PostCursor? before,
+        string[] excludedTags, int count, CancellationToken cancellationToken)
+    {
+        using var operation = observer.Start(PostOperation.ListCommunity.TelemetryName());
+        if (!await communities.ExistsAsync(communityId, cancellationToken))
+        {
+            operation.Rejected(PostRejection.NotFound.TelemetryName());
+            return null;
+        }
+
+        var query = VisiblePosts.Where(row => row.CommunityId == communityId);
+        var rows = await CandidatesAsync(ExcludeTags(query, excludedTags), before, count, cancellationToken);
+        operation.Success();
+        return rows;
+    }
+
+    private static Task<RankingCandidate[]> CandidatesAsync(IQueryable<Post> query,
+        PostCursor? before, int count, CancellationToken token) =>
+        Ordered(query, before).Take(count)
+            .Select(row => new RankingCandidate(row.Id, row.PublishedAt))
+            .ToArrayAsync(token);
+
     public async Task<RankingBatch> ReadCandidatesAsync(
-        int count, PublicationBoundary? before, CancellationToken cancellationToken)
+        int count, PublicationBoundary? before, CancellationToken cancellationToken, string[]? excludedTags = null)
     {
         using var operation = observer.Start(PostOperation.Candidates.TelemetryName());
         var snapshot = await SnapshotAsync(before, cancellationToken);
@@ -178,9 +200,8 @@ internal sealed class PostService(
             SELECT id, published_at, is_hidden FROM posts.posts
             WHERE pg_visible_in_snapshot(created_xid, {snapshot}::pg_snapshot)
             """);
-        var items = await Ordered(Visible(query), Cursor(before)).Take(count)
-            .Select(row => new RankingCandidate(row.Id, row.PublishedAt))
-            .ToArrayAsync(cancellationToken);
+        var items = await CandidatesAsync(ExcludeTags(Visible(query), excludedTags),
+            Cursor(before), count, cancellationToken);
         operation.Success();
         return new(snapshot, items);
     }

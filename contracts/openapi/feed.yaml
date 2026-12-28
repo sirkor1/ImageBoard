@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Общая лента ImageBoard
-  version: 1.3.0
+  version: 1.4.0
   description: >
     В свежей и горячей лентах сессия необязательна. При каждом запросе, включая
     продолжение, исключаются посты с любым игнорируемым тегом читателя. При сбое
@@ -108,6 +108,12 @@ components:
     FeedPage:
       description: Последняя страница содержит nextCursor со значением null, включая пустую выдачу.
       headers:
+        X-Reading-User-Id:
+          description: В «Свежем» и «Горячем» UUID читателя или guest. В выдаче по тегу отсутствует.
+          schema: { type: string }
+        X-Server-Time:
+          description: Время сервера в UTC для персонализируемых лент.
+          schema: { type: string, format: date-time }
         Cache-Control:
           schema:
             type: string

@@ -64,9 +64,9 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
 type ListProps = { url: string; tag?: string; communityId?: string; confirmed?: boolean };
 
 export function FeedList(props: ListProps) {
-  const { session } = useSession();
-  const viewerId = typeof session === "object" ? session?.userId : undefined;
-  return <Entries {...props} viewerId={viewerId} />;
+  const { session, refresh } = useSession();
+  return <Entries {...props} viewerId={typeof session === "object" ? session?.userId : undefined}
+    sessionState={typeof session === "string" ? session : undefined} refresh={refresh} />;
 }
 
 export function ReadingHistory() {
@@ -82,8 +82,8 @@ export function ReadingHistory() {
   return <Entries key={session.userId} url="/api/reading-history" owner={session.userId} refresh={refresh} />;
 }
 
-function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, refresh }: ListProps & {
-  viewerId?: string; owner?: string; refresh?: () => void;
+function Entries({ url, communityId, tag, confirmed = true, viewerId: sessionId, owner, refresh, sessionState }: ListProps & {
+  viewerId?: string; owner?: string; refresh?: () => void; sessionState?: "loading" | "failed";
 }) {
   const votes = useVoteStore("post");
   const parse = useCallback((value: unknown) => {
@@ -93,7 +93,10 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, ref
   }, [communityId, tag]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
     usePostPages(url, parse, owner);
-  const showPosts = confirmed && state !== "loading" && state !== "failed" && state !== "missing";
+  const viewerId = page.readerId === undefined ? sessionId : page.readerId ?? undefined;
+  const waiting = page.readerId === undefined && sessionState === "loading";
+  const showPosts = confirmed && !waiting && state !== "loading" && state !== "failed" && state !== "missing" &&
+    state !== "sessionChanged";
   useCardHistory(section, showPosts ? viewerId : undefined, page.items.length);
   useEffect(() => {
     if (tag || owner) return;
@@ -112,7 +115,7 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, ref
   if (state === "sessionChanged") return (
     <>
       <Message>Сессия изменилась.</Message>
-      <Button variant="secondary" onClick={refresh}>Проверить аккаунт</Button>
+      <Button variant="secondary" onClick={owner ? refresh : restart}>Проверить аккаунт</Button>
     </>
   );
   const historyLink = viewerId && !tag ? <Link href="/history">Просмотренное</Link> : null;
@@ -137,6 +140,13 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, ref
         </div>
       )}
       {communityId && <h2>Посты сообщества</h2>}
+      {waiting && state !== "loading" && <Message>Проверяем сессию…</Message>}
+      {page.readerId === undefined && sessionState === "failed" && showPosts && page.items.length > 0 && (
+        <>
+          <Message kind="error">Не удалось проверить сессию.</Message>
+          <Button variant="secondary" onClick={refresh}>Повторить проверку</Button>
+        </>
+      )}
       {state === "loading" && <Message>{owner ? "Загружаем историю…" : "Загружаем ленту…"}</Message>}
       {(state === "failed" || state === "missing") && (
         <>
@@ -165,7 +175,7 @@ function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, ref
           {state === "appending" ? "Загружаем…" : state === "appendFailed" ? "Попробовать ещё раз" : "Показать ещё"}
         </Button>
       )}
-      {atEnd && (
+      {showPosts && atEnd && (
         <>
           <p className="hint" role="status" tabIndex={-1} ref={endRef}>{owner ? "Конец истории" : "Конец ленты"}</p>
           {historyLink}

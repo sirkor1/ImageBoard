@@ -40,6 +40,7 @@ export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
   const session = useCommentSession();
   const hidden = typeof result === "string";
+  useOpenedPost(hidden ? undefined : session.openingUserId, id);
 
   if (result === "missing") return <h1>Пост недоступен</h1>;
 
@@ -60,7 +61,6 @@ export function PostPanel({ id }: { id: string }) {
 }
 
 function PostContent({ result, viewerId }: { result: Post; viewerId?: string }) {
-  useOpenedPost(viewerId, result.id);
   return (
     <>
       <header className="post-meta">

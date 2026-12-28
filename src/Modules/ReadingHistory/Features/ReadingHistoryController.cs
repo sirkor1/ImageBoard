@@ -21,11 +21,16 @@ public sealed class ReadingHistoryController(ICurrentUser currentUser, IReadingH
     public async Task<IActionResult> RecordAsync(RecordHistoryRequest request, CancellationToken token)
     {
         if (currentUser.UserId is not { } user) return Unauthorized();
-        var latest = clock.GetUtcNow().AddMinutes(1);
         if (request.ExpectedUserId == Guid.Empty || request.Events is not { Length: >= 1 and <= 50 } ||
             request.Events.Any(e => e is null || e.PostId == Guid.Empty || e.Kind is not ("seen" or "viewed")
-                || e.At == default || e.At > latest))
+                || e.At == default))
             return BadRequest();
+
+        var now = clock.GetUtcNow();
+        var latest = now.AddMinutes(1);
+        if (request.Events.Any(e => e!.At > latest))
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Время события опережает серверное.",
+                extensions: new Dictionary<string, object?> { ["code"] = "clock_skew", ["serverTime"] = now });
 
         var signals = request.Events.Select(e => new ReadingSignal(e!.PostId,
             e.Kind == "viewed" ? e.At.ToUniversalTime() : null)).ToArray();

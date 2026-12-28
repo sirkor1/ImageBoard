@@ -3,9 +3,10 @@ import { validTags } from "../tags/tag-key";
 import { isUuid } from "../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../communities/community";
 import { useRefreshOnReturn } from "./use-post-read";
+import { synchronizeTime } from "../server-time";
 
 export type Preview = { id: string; tags?: string[]; preview: string; publishedAt: string; community: CommunitySummary | null };
-export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string; tag?: string };
+export type PostPage<T> = { items: T[]; next: string | null; scopeVersion?: string; tag?: string; readerId?: string | null };
 
 export function isPreview(post: unknown): post is Preview {
   return typeof post === "object" && post !== null && "id" in post && isUuid(post.id) &&
@@ -79,6 +80,7 @@ export function usePostPages<T extends { id: string }>(
     let query: string | null = previous?.next ?? "";
     let scopeVersion = previous?.scopeVersion;
     let tag = previous?.tag;
+    let readerId = previous?.readerId;
 
     function discardPrivatePages() {
       depth.current = 1;
@@ -100,7 +102,7 @@ export function usePostPages<T extends { id: string }>(
       }
       if (previous && result === "ready") focusTarget.current = items[previous.items.length]?.id ?? "end";
       if (restoreTarget === "first" && items.length) focusTarget.current = items[0].id;
-      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion, tag });
+      setPage({ items, next: result === "invalidCursor" ? null : query, scopeVersion, tag, readerId });
       setState(result);
     }
 
@@ -127,6 +129,15 @@ export function usePostPages<T extends { id: string }>(
         if (!next || next.next === query || (next.next && !next.items.length) || (loaded && tag !== next.tag)) {
           return showLoaded("appendFailed");
         }
+        // В персональной ленте владелец известен из того же ответа, что и карточки.
+        const reader = response.headers.get("X-Reading-User-Id");
+        const current = reader === "guest" ? null : isUuid(reader) ? reader.toLowerCase() : undefined;
+        if (loaded && readerId !== current) {
+          setPage({ items: [], next: null });
+          return setState("sessionChanged");
+        }
+        readerId = current;
+        if (readerId) synchronizeTime(response.headers.get("X-Server-Time"));
         for (const item of next.items) {
           const key = item.id.toLowerCase();
           if (ids.has(key)) return showLoaded("appendFailed");

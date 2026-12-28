@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onSessionChange } from "./account-changes";
+import { synchronizeTime } from "./server-time";
 import { hasContent, isUuid } from "./api-values";
 
 export const sessionUrl = "/api/identity/session";
@@ -20,7 +21,10 @@ export async function readSession(signal: AbortSignal): Promise<Result> {
   try {
     const response = await fetch(sessionUrl, { cache: "no-store", signal });
     if (response.status === 401) return null;
-    if (response.status === 200) return parseSession(await response.json()) ?? "failed";
+    if (response.status === 200) {
+      if (!signal.aborted) synchronizeTime(response.headers.get("X-Server-Time"));
+      return parseSession(await response.json()) ?? "failed";
+    }
   } catch {
     // Отменённое чтение отбрасывает вызывающий экран.
   }

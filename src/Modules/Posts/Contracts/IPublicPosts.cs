@@ -17,8 +17,13 @@ public interface IPublicPosts
     Task<CommunityPostsPage?> ListCommunityAsync(Guid communityId, PostCursor? before, string[] excludedTags, int pageSize,
         CancellationToken cancellationToken);
 
+    /// <summary>Кандидаты сообщества без текста. null для недоступного сообщества.</summary>
+    Task<RankingCandidate[]?> ReadCommunityCandidatesAsync(Guid communityId, PostCursor? before,
+        string[] excludedTags, int count, CancellationToken cancellationToken);
+
     /// <summary>Нескрытые кандидаты по убыванию времени UTC и UUID. Перед выдачей нужны доступные карточки.</summary>
-    Task<RankingBatch> ReadCandidatesAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken);
+    Task<RankingBatch> ReadCandidatesAsync(int count, PublicationBoundary? before, CancellationToken cancellationToken,
+        string[]? excludedTags = null);
 
     /// <summary>Карточки по ID с повторной проверкой поста, автора и сообщества на момент чтения.</summary>
     Task<IReadOnlyDictionary<Guid, PostPreview>> ReadPreviewsAsync(Guid[] ids, CancellationToken cancellationToken);

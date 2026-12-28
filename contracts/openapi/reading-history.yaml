@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: История чтения ImageBoard
-  version: 1.0.0
+  version: 1.1.0
   description: >
     Контракт модуля ReadingHistory для веб-клиента. Сессия обязательна.
     Все ответы, включая отказы до вызова контроллера, имеют Cache-Control no-store.
@@ -79,7 +79,17 @@ paths:
                   at: '2026-12-28T00:00:00Z'
       responses:
         '204': { description: Пакет обработан. Недоступные ID пропущены без раскрытия статуса. }
-        '400': { description: Некорректный пакет }
+        '400':
+          description: >
+            Пакет отклонён целиком. Если время события более чем на минуту опережает сервер,
+            ответ содержит code=clock_skew и serverTime. Допустима одна коррекция времени.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string, example: clock_skew }
+                  serverTime: { type: string, format: date-time }
         '401': { description: Нет активной сессии }
         '409': { description: Сменился пользователь }
         '500': { description: Ошибка сохранения или проверки доступа }

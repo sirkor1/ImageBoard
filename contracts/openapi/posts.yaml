@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Текстовые публикации ImageBoard
-  version: 3.4.0
+  version: 3.5.0
 paths:
   /api/posts:
     post:
@@ -219,6 +219,12 @@ paths:
         '200':
           description: Страница постов. У пустого сообщества items пуст и hasMore равен false.
           headers:
+            X-Reading-User-Id:
+              description: UUID читателя или guest для гостя.
+              schema: { type: string }
+            X-Server-Time:
+              description: Время сервера в UTC.
+              schema: { type: string, format: date-time }
             Cache-Control:
               schema: { type: string }
               example: no-store,no-cache

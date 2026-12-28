@@ -148,6 +148,56 @@ public sealed class ReadingHistoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ServerTimeAndClockRejectionAllowCorrectingOnlySkewedBatches()
+    {
+        using var session = await Reader.GetAsync("/api/identity/session");
+        var now = DateTimeOffset.Parse(Assert.Single(session.Headers.GetValues("X-Server-Time")),
+            System.Globalization.CultureInfo.InvariantCulture);
+        var events = new[] { Event('A', now), Event('B', now.AddMinutes(2), "seen") };
+        using var rejected = await Reader.PostAsJsonAsync(History, new { expectedUserId = user, events });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var error = await rejected.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("clock_skew", error.GetProperty("code").GetString());
+        var corrected = error.GetProperty("serverTime").GetDateTimeOffset();
+        Assert.InRange(corrected, now, now.AddMinutes(1));
+        await PageAsync(Reader, Fresh, "ABCDE");
+        await RecordAsync(Event('A', corrected), Event('B', corrected, "seen"));
+        await PageAsync(Reader, Fresh, "CDE");
+        await PageAsync(Reader, History, "A");
+    }
+
+    [Fact]
+    public async Task FeedResponseIdentifiesReaderWithoutAnotherSessionRequest()
+    {
+        using var guest = fixture.CreateClient();
+        foreach (var path in new[] { Fresh, Hot, $"/api/posts/community/{community}" })
+        {
+            using var mine = await Reader.GetAsync(path);
+            using var anonymous = await guest.GetAsync(path);
+            Assert.Equal(user.ToString("D"), Assert.Single(mine.Headers.GetValues("X-Reading-User-Id")));
+            Assert.Equal("guest", Assert.Single(anonymous.Headers.GetValues("X-Reading-User-Id")));
+            Assert.Single(mine.Headers.GetValues("X-Server-Time"));
+            Assert.True(mine.Headers.CacheControl?.NoStore);
+        }
+        using var topic = await Reader.GetAsync("/api/posts/by-tag?tag=historytag");
+        Assert.False(topic.Headers.Contains("X-Reading-User-Id"));
+    }
+
+    [Fact]
+    public async Task FullySeenFreshAndCommunityDoNotLoadPreviews()
+    {
+        await RecordAsync(ids.Keys.Select(label => Event(label, DateTimeOffset.UtcNow, "seen")).ToArray());
+        foreach (var path in new[] { Fresh, $"/api/posts/community/{community}" })
+        {
+            fixture.Telemetry.Clear();
+            await PageAsync(Reader, path, "");
+            fixture.Telemetry.AssertOperations("posts.latest");
+            fixture.Telemetry.AssertOperations("posts.previews");
+            fixture.Telemetry.AssertOperations("reading_history.filter", "success");
+        }
+    }
+
+    [Fact]
     public async Task EntireSeenBatchesAreSkippedBeforeTheNextPage()
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
@@ -169,10 +219,13 @@ public sealed class ReadingHistoryTests : IAsyncLifetime
             fixture.Telemetry.Clear();
             var cursor = await PageAsync(Reader, path + "?limit=2", "AB");
             fixture.Telemetry.AssertOperations("reading_history.import", "success");
+            fixture.Telemetry.AssertOperations("posts.previews", "success");
             Assert.InRange(fixture.Telemetry.Spans.Count(span => span.DisplayName == "postgresql.command"), 1, 45);
             Assert.Null(await PageAsync(Reader, path + "?cursor=" + cursor, "CDE"));
         }
+        fixture.Telemetry.Clear();
         await PageAsync(Reader, $"/api/posts/community/{community}", "ABCD");
+        fixture.Telemetry.AssertOperations("posts.previews", "success");
     }
 
     private object Event(char label, DateTimeOffset at, string kind = "viewed") => new { postId = ids[label], kind, at };

@@ -28,3 +28,9 @@ jq -r '.images[]' artifacts/images.json | xargs -n1 docker pull
 ```
 
 После проверки стенда останови реестр командой `docker stop dvp65-registry`. Для каждого компонента сверяются digest, локальный ID и метка org.opencontainers.image.revision. Конфигурация подключения к БД передаётся только запущенным контейнерам. Для Web во всех сетях нужен DNS-сервис api на 8080. Значение IMAGEBOARD_API_URL одинаково при сборке и запуске, включая серверные обработчики. Сети изолированы.
+
+## Временный стенд
+
+После сборки с JDK 21, Maven и [Chromium](../../tests/EndToEnd/README.md) запусти из корня `python3 -B scripts/release/stand.py artifacts/images.json localhost:51565/dvp65`. Для Docker без локального JDK добавь `--container`. Maven использует отдельный кеш dvp65-maven. В Actions вместо локального реестра передаётся путь GHCR. Запуск создаёт изолированную сеть, PostgreSQL 18 и случайные пароли. Порты привязаны к loopback. После успешной миграции проверяются готовность API и HTML входа, затем два прохода [Java](../../tests/EndToEnd/README.md) на этой БД.
+
+При отказе смотри `artifacts/stand/<sha>` и отчёт JUnit в tests/EndToEnd/target/surefire-reports. Скрипт удаляет только свой проект и его тома. При аварийном выключении исполнителя проверь имя candidate-… в журнале и выполни down -v именно для него. Не направляй этот тест на рабочее окружение.

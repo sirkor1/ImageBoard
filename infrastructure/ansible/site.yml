@@ -34,3 +34,5 @@
   roles:
     - role: network
       when: operation in ['address', 'restrict']
+    - role: base
+      when: operation in ['bootstrap', 'maintain']

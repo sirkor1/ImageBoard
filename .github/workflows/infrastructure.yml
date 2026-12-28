@@ -13,11 +13,11 @@ on:
         required: true
       role:
         type: choice
-        options: [application, database, monitoring, storage]
+        options: [application, database, monitoring]
         required: true
       operation:
         type: choice
-        options: [address, bootstrap, restrict, maintain, database, application, monitoring, storage]
+        options: [address, bootstrap, restrict, maintain, database, application, monitoring, backup]
         required: true
       plan:
         type: string
@@ -44,13 +44,10 @@ jobs:
           docker run --rm --network none -v "$PWD/artifacts/infra:/cfg:ro" -w /cfg --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config prometheus.yml
           docker build -t ib-proxy:139 -f infrastructure/ansible/proxy.Dockerfile infrastructure/ansible
           docker run --rm --network none -v "$PWD:/work:ro" ib-proxy:139
-      - name: Terraform без облачных ключей
-        working-directory: infrastructure/terraform
+      - name: Проверка копирования без доступа к стенду
         run: |
-          docker run --rm -v "$PWD:/tf" -w /tf hashicorp/terraform:1.12.2 init -backend=false -lockfile=readonly -input=false
-          for check in 'fmt -check' validate test; do
-            docker run --rm --network none -v "$PWD:/tf" -w /tf hashicorp/terraform:1.12.2 $check
-          done
+          docker build -t ib-backup:139 infrastructure/backup
+          docker run --rm --network none -v "$PWD:/work:ro" ib-backup:139 python -B -m unittest -v
       - name: Проверка наблюдаемости
         run: sh infrastructure/monitoring/check.sh
       - name: Проверка PostgreSQL на одноразовом томе

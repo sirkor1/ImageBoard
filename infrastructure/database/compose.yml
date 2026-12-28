@@ -10,6 +10,7 @@ services:
     volumes:
       - data:/var/lib/postgresql
       - ./start.sh:/opt/ib/start.sh:ro
+      - ./dump.sh:/opt/ib/dump.sh:ro
       - ./init.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
       - ./access.sh:/docker-entrypoint-initdb.d/20-access.sh:ro
       - ./secrets:/input:ro

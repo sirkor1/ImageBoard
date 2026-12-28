@@ -3,7 +3,7 @@
     src: "{{ playbook_dir }}/../database/{{ item }}"
     dest: "{{ profile.root }}/{{ item }}"
     mode: '0644'
-  loop: [compose.yml, init.sql, start.sh, access.sh, measure.sql]
+  loop: [compose.yml, init.sql, start.sh, access.sh, dump.sh, measure.sql]
 - name: Подготовить файл экспортёра
   ansible.builtin.copy:
     remote_src: true

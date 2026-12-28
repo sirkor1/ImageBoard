@@ -1,5 +1,5 @@
 import unittest
-from control import require_plan, check_actions, fingerprint, scope
+from control import require_plan, fingerprint, scope
 
 
 class ControlTests(unittest.TestCase):
@@ -11,10 +11,14 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 require_plan(approved, {**data, key: "different"})
 
-    def test_no_replace(self):
-        for actions in (["delete"], ["delete", "create"], ["create", "delete"]):
+    def test_backup_demo_only(self):
+        for role in ("database", "monitoring"):
+            scope(role, "backup")
             with self.assertRaises(ValueError):
-                check_actions({"resource_changes": [{"address": "bucket", "change": {"actions": actions}}]})
+                scope(role, "backup", "load-test")
+        for role, action in (("application", "backup"), ("storage", "storage")):
+            with self.assertRaises(ValueError):
+                scope(role, action)
 
     def test_scope(self):
         for role, action in [("all", "maintain"), ("application", "database"), ("database", "shell")]:

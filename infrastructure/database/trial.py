@@ -29,7 +29,7 @@ def trial(image):
         root = Path(folder)
         source = root / "secrets"
         source.mkdir()
-        for file in ("compose.yml", "start.sh", "access.sh", "init.sql"):
+        for file in ("compose.yml", "start.sh", "access.sh", "init.sql", "dump.sh"):
             shutil.copyfile(ROOT / file, root / file)
         for key in ("postgres", "exporter", "backup"):
             (source / key).write_text(secrets.token_hex(24))
@@ -77,10 +77,13 @@ def trial(image):
             assert sql("set role imageboard_api; select count(*) from identity.accounts") == "1"
             print("OK: roles, SQL, persistence. Size, index, WAL, temp:", sql((ROOT/"measure.sql").read_text()))
             original = json.loads(migrate("history"))
-            dump = compose("exec", "-T", "-u", "postgres", "database", "bash", "-ec",
-                           'export PGPASSWORD="$(cat /run/ib/backup)" PGSSLMODE=require; '
-                           'exec pg_dump -h 127.0.0.1 -U ib_backup -w -Fc -d "$POSTGRES_DB"')
+            dump = compose("exec", "-T", "-u", "postgres", "database", "bash",
+                           "/opt/ib/dump.sh", env["DB_NAME"])
             assert dump.startswith(b"PGDMP")
+            restored = docker("run", "-i", "--rm", "--network", "none", "--tmpfs", "/run",
+                              "-v", str(ROOT.parents[1]) + ":/work:ro", "ib-backup:139", data=dump)
+            assert restored == dump, "Расшифрованный архив отличается от оригинала"
+            print("OK: SSH, age, retention and byte-for-byte comparison")
             env["PGPASSWORD"] = (source / "backup").read_text()
             # Та же роль с соседнего контейнера должна быть отвергнута pg_hba.
             denied = subprocess.run(["docker", "run", "--rm", "--network", name + "_default",
@@ -95,7 +98,7 @@ def trial(image):
             compose("up", "-d", "--wait", "--wait-timeout", "90")
             assert sql("select to_regclass('identity.accounts') is null") == "t"
             compose("exec", "-T", "-u", "postgres", "database", "pg_restore", "--exit-on-error",
-                    "--single-transaction", "-d", env["DB_NAME"], data=dump)
+                    "--single-transaction", "-d", env["DB_NAME"], data=restored)
             assert json.loads(migrate("history")) == original
             assert sql("set role imageboard_api; select username from identity.accounts") == "fixture"
             assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"

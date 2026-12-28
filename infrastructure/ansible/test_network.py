@@ -28,3 +28,12 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual("3000" in rules, role == "monitoring")
             self.assertEqual("80, 443" in rules, role == "application")
             self.assertNotIn("10.10.0.30 tcp dport 5432", rules)
+            self.assertEqual(rules.count("tcp dport 2222"), int(role == "database"))
+            if role == "database":
+                self.assertIn('iifname "ens6" ip saddr 10.10.0.30 ip daddr 10.10.0.20 tcp dport 2222 accept', rules)
+
+    def test_backup_port_reserved(self):
+        source = yaml.safe_load(Path("inventory.yml").read_text())
+        source["all"]["vars"]["profiles"]["load-test"]["db_port"] = 2222
+        with self.assertRaises(ValueError):
+            validate(source, "demo")

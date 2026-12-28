@@ -28,7 +28,7 @@ def scope(role, action, target="demo"):
     if action == "monitoring" and target == "load-test" and role != "application":
         raise ValueError("У load-test отдельная очередь только на APP")
     common = {"address", "restrict", "bootstrap", "maintain", "monitoring"}
-    if (role, action) == ("storage", "storage"):
+    if action == "backup" and target == "demo" and role in ("database", "monitoring"):
         return
     if role not in GROUPS or not (action in common or action == role):
         raise ValueError("Некорректная пара роли и операции")
@@ -47,17 +47,6 @@ def snapshot(inventory, host):
         return services(json.loads(path.read_text()))
 
 
-def check_actions(plan):
-    changes = {}
-    for resource in plan.get("resource_changes", []):
-        actions = resource["change"]["actions"]
-        if "delete" in actions or "forget" in actions:
-            raise ValueError("Удаление и замена запрещены")
-        if actions != ["no-op"]:
-            changes[resource["address"]] = actions
-    return changes
-
-
 def run(args, cwd=ROOT):
     result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1200)
     if result.returncode:
@@ -73,24 +62,6 @@ def confirm(data, approved):
     return bool(approved)
 
 
-def storage(data, approval):
-    with tempfile.TemporaryDirectory(dir=CONTROL) as directory:
-        source = ROOT.parent / "terraform"
-        state = CONTROL / "backup.tfstate"
-        if not state.exists() and not (CONTROL / "empty-project.confirmed").is_file():
-            raise ValueError("Восстановите состояние Terraform или подтвердите пустой проект")
-        args = ["terraform", "-chdir=" + str(source)]
-        run(args + ["init", "-input=false", "-lockfile=readonly"])
-        plan = str(Path(directory) / "plan")
-        run(args + ["plan", "-input=false", "-state=" + str(state), "-out=" + plan,
-                    "-var-file=" + str(CONTROL / "backup.tfvars")])
-        decoded = json.loads(run(args + ["show", "-json", plan]))
-        data["changes"] = check_actions(decoded)
-        data["planned"] = fingerprint(decoded["planned_values"])
-        if confirm(data, approval):
-            run(args + ["apply", "-input=false", "-state=" + str(state), plan])
-
-
 def main():
     target, role, operation = (os.environ[key] for key in ("TARGET", "ROLE", "OPERATION"))
     scope(role, operation, target)
@@ -100,11 +71,6 @@ def main():
         raise ValueError("Нет разрешения или ревизия изменилась")
     approval = os.environ.get("PLAN", "")
     data = dict(sha=sha, target=target, role=role, operation=operation)
-    if operation == "storage":
-        if target != "demo":
-            raise ValueError("Хранилище не относится к нагрузочному профилю")
-        storage(data, approval)
-        return
     inventory = CONTROL / "inventory.yml"
     source = yaml.safe_load(inventory.read_text())
     validate(source, target)
@@ -125,6 +91,8 @@ def main():
                    secret_source=str(CONTROL / "secrets"))
     cmd = ["ansible-playbook", "-i", str(inventory), "site.yml", "--limit", "localhost," + host,
            "-e", json.dumps(options)]
+    if operation == "backup":
+        data["intent"] = "restricted export" if role == "database" else "enable encrypted backup timer"
     if operation in ("application", "database", "monitoring", "maintain"):
         data["services"] = snapshot(inventory, host)
         data["intent"] = {"database": "compose up database exporter",

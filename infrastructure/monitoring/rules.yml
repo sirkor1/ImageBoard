@@ -19,6 +19,9 @@ groups:
       - alert: MetricsMissing
         expr: up == 0 or absent(up{job="database"}) or absent(probe_success{job="live"}) or absent(probe_success{job="ready"})
         for: 3m
+      - alert: BackupFailed
+        expr: imageboard_backup_last_run_success == 0
+        for: 2m
       - alert: BackupExpired
         expr: (time() - imageboard_backup_last_success_seconds > 93600) or absent(imageboard_backup_last_success_seconds)
         for: 15m

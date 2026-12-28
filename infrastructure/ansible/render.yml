@@ -27,6 +27,10 @@
         - {src: ../monitoring/grafana/alerts.yml.j2, dest: provisioning/alerting/alerts.yml}
         - {src: roles/application/templates/config.json.j2, dest: config.json}
         - {src: roles/application/templates/site.conf.j2, dest: site.conf}
+        - {src: roles/backup/templates/source.sh.j2, dest: source.sh}
+        - {src: roles/backup/templates/sshd.conf.j2, dest: sshd.conf}
+        - {src: roles/backup/templates/client.conf.j2, dest: client.conf}
+        - {src: roles/backup/templates/imageboard-backup.service.j2, dest: imageboard-backup.service}
     - ansible.builtin.copy:
         src: ../monitoring/grafana/provisioning/
         dest: "{{ output }}/provisioning/"

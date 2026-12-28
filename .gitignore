@@ -48,3 +48,11 @@ coverage.out
 *.dump.age
 *.agekey
 /infrastructure/backup/.incoming
+.terraform/
+*.tfstate*
+*.tfvars*
+*.tfplan
+*.auto.tfvars.json
+/infrastructure/terraform/*.plan
+/infrastructure/terraform/backend.hcl
+/infrastructure/terraform/override.tf

@@ -16,10 +16,13 @@ def prepare(inventory, evidence):
     expected = {"target": "load-test", "address": addresses["application"],
                 "database": profile["database"], "volume": profile["db_volume"]}
     if (any(evidence[k] != value for k, value in expected.items())
+            or evidence["backup_busy"] is not False
             or evidence["synthetic"] is not True or evidence["telemetry"] is not True
             or not re.fullmatch("[0-9a-f]{40}", evidence["sha"]) or type(evidence["seed"]) is not int):
         raise ValueError("Не подтверждена изоляция испытания")
     check_space(evidence["free"], evidence["peak"])
+    # На MON учитываем весь бюджет приёмника, даже до первой копии.
+    check_space(evidence["mon_free"], evidence["peak"] + 10_000_000_000)
     return {"LOAD_DOMAIN": profile["domain"], "LOAD_IP": addresses["application"],
             "LOAD_SEED": str(evidence["seed"]), "LOAD_SHA": evidence["sha"]}
 

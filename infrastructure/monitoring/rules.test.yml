@@ -38,3 +38,34 @@ tests:
       - eval_time: 5m
         alertname: ApiDown
         exp_alerts: []
+  - interval: 30s
+    input_series:
+      - series: imageboard_backup_last_run_success
+        values: '0+0x6 1+0x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BackupFailed
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 5m
+        alertname: BackupFailed
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {}
+  - interval: 1m
+    input_series:
+      - series: imageboard_backup_last_success_seconds
+        values: '0+0x1580 94860+0x3'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BackupExpired
+        exp_alerts: []
+      - eval_time: 26h16m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 26h22m
+        alertname: BackupExpired
+        exp_alerts: []

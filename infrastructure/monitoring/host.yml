@@ -6,7 +6,7 @@ services:
     command: ["--path.rootfs=/host", "--collector.textfile.directory=/text"]
     volumes:
       - /:/host:ro,rslave
-      - ./text:/text:ro
+      - ${TEXT_DIR:-./text}:/text:ro
     ports: ["${HOST_IP:?}:9100:9100"]
   containers:
     networks: [scrape]

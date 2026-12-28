@@ -12,7 +12,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual("168h", yaml.safe_load(Path("../monitoring/loki.yml").read_text())["limits_config"]["retention_period"])
         command = yaml.safe_load(Path("../monitoring/compose.yml").read_text())["services"]["prometheus"]["command"]
         self.assertIn("--storage.tsdb.retention.time=14d", command)
-        self.assertIn("--storage.tsdb.retention.size=12GB", command)
+        self.assertIn("--storage.tsdb.retention.size=8000000000B", command)
 
     def test_local_exporters_use_docker_dns(self):
         mon = Path("../monitoring")

@@ -6,6 +6,10 @@
 *.go text eol=lf
 *.ps1 text eol=lf
 *.sh text eol=lf
+*.sh.j2 text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+infrastructure/ansible/roles/backup/** text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.png binary

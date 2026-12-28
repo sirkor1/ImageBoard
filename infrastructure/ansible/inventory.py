@@ -21,7 +21,9 @@ def validate(source, environment):
     variables = root["vars"]
     profiles = variables["profiles"]
     require(environment in PROFILES and profiles.keys() == PROFILES.keys(), "environment")
-    used = set()
+    used = {2222}
+    keep = variables.get("backup_keep", 7)
+    require(type(keep) is int and 3 <= keep <= 7, "backup_keep")
     for name, profile in profiles.items():
         require(profile.get("release") == PROFILES[name], "release")
         require(profile.get("root") == "/srv/imageboard/" + PROFILES[name], "root")

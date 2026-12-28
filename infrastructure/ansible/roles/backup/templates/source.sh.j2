@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $# == 0 ]]
+exec 9>/run/imageboard-dump.lock
+flock -n 9
+container=$(docker ps -q --filter label=com.docker.compose.project={{ profile.project }}-db --filter label=com.docker.compose.service=database)
+[[ $container =~ ^[0-9a-f]{12}$ ]]
+docker exec -u postgres "$container" bash /opt/ib/dump.sh {{ profile.database }} | age -R /etc/imageboard-backup/recipient

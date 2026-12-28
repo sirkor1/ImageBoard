@@ -3,6 +3,7 @@ all:
     ansible_user: ib_infra
     vpn_interface: wg0
     private_subnet: 10.10.0.0/24
+    backup_keep: 7
     profiles:
       demo:
         release: staging

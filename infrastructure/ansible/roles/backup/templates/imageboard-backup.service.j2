@@ -1,0 +1,19 @@
+[Unit]
+Description=Backup Database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ib_archive
+UMask=0077
+TimeoutStartSec=45min
+ExecStart=/usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --keep {{ backup_keep | default(7) }}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/imageboard-backup /var/lib/imageboard-text
+RestrictAddressFamilies=AF_UNIX AF_INET
+LimitCORE=0

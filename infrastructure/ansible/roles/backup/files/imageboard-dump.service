@@ -1,0 +1,15 @@
+[Unit]
+Description=Encrypted PostgreSQL export
+Wants=network-online.target
+After=network-online.target ssh.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/imageboard-backup/sshd.conf
+ExecStart=/usr/sbin/sshd -D -e -f /etc/imageboard-backup/sshd.conf
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

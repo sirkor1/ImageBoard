@@ -45,3 +45,6 @@ coverage.out
 /.data/
 /.worktrees/
 *.dump
+*.dump.age
+*.agekey
+/infrastructure/backup/.incoming

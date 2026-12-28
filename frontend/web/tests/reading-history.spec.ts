@@ -350,6 +350,8 @@ test("выход после потери связи не переносит пр
 
 test("два запроса на вкладку, лишние пакеты пропадают и ошибка освобождает место", async ({ page }) => {
   await page.clock.install();
+  // Навигация на медленном исполнителе не должна исчерпать 5 секунд до отмены запроса.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   const blocked = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   const sent: string[] = [];
   await page.route(historyApi, async route => {
@@ -369,6 +371,7 @@ test("два запроса на вкладку, лишние пакеты пр�
     if (!i) await page.goto(url);
     else await page.locator('a[href="' + url + '"]').first().click();
     await expect(page.locator("article")).toHaveAttribute("data-reading-id", posts[i].id);
+    await expect(page.locator("article")).toBeInViewport();
     await page.clock.runFor(1300);
   }
   try {

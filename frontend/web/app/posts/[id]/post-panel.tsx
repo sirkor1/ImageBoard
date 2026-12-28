@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenedPost } from "../../history/use-reading";
 import { TagPreferences } from "../../tags/preferences";
 import { PostTags } from "../../tags/post-tags";
 import { validTags } from "../../tags/tag-key";
@@ -59,6 +60,7 @@ export function PostPanel({ id }: { id: string }) {
 }
 
 function PostContent({ result, viewerId }: { result: Post; viewerId?: string }) {
+  useOpenedPost(viewerId, result.id);
   return (
     <>
       <header className="post-meta">

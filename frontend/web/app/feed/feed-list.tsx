@@ -1,5 +1,7 @@
 "use client";
 
+import { useCardHistory } from "../history/use-reading";
+import { useSession } from "../use-session";
 import { accountChanges, onSessionChange } from "../account-changes";
 import { IgnoreButton, TagPreferences } from "../tags/preferences";
 import { isTagKey } from "../tags/tag-key";
@@ -40,7 +42,7 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
 }) {
   return (
     <li>
-      <article>
+      <article data-reading-id={post.id}>
         <header className="byline">
           <Initial name={authorLabel(post.author.displayName)} />
           <div>
@@ -59,8 +61,29 @@ const FeedRow = memo(function FeedRow({ post, linkProps, inCommunity }: {
   );
 });
 
-export function FeedList({ url, communityId, tag, confirmed = true }: {
-  url: string; tag?: string; communityId?: string; confirmed?: boolean;
+type ListProps = { url: string; tag?: string; communityId?: string; confirmed?: boolean };
+
+export function FeedList(props: ListProps) {
+  const { session } = useSession();
+  const viewerId = typeof session === "object" ? session?.userId : undefined;
+  return <Entries {...props} viewerId={viewerId} />;
+}
+
+export function ReadingHistory() {
+  const { session, refresh } = useSession();
+  if (session === "loading") return <Message>Проверяем сессию…</Message>;
+  if (session === "failed") return (
+    <>
+      <Message kind="error">Не удалось проверить сессию.</Message>
+      <Button variant="secondary" onClick={refresh}>Попробовать ещё раз</Button>
+    </>
+  );
+  if (!session) return <Message>Чтобы открыть историю, войдите в аккаунт. <Link href="/login">Войти</Link></Message>;
+  return <Entries key={session.userId} url="/api/reading-history" owner={session.userId} refresh={refresh} />;
+}
+
+function Entries({ url, communityId, tag, confirmed = true, viewerId, owner, refresh }: ListProps & {
+  viewerId?: string; owner?: string; refresh?: () => void;
 }) {
   const votes = useVoteStore("post");
   const parse = useCallback((value: unknown) => {
@@ -69,9 +92,11 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
       isFeedItem(item) && item.community?.id.toLowerCase() === communityId.toLowerCase());
   }, [communityId, tag]);
   const { page, state, section, loadingHeight, linkProps, atEnd, endRef, restart, loadMore } =
-    usePostPages(url, parse);
+    usePostPages(url, parse, owner);
+  const showPosts = confirmed && state !== "loading" && state !== "failed" && state !== "missing";
+  useCardHistory(section, showPosts ? viewerId : undefined, page.items.length);
   useEffect(() => {
-    if (tag) return;
+    if (tag || owner) return;
     const unsubscribe = onSessionChange(restart);
     function changed(event: MessageEvent) {
       if (event.data === "ignored-tags") restart();
@@ -81,10 +106,16 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
       unsubscribe();
       accountChanges?.removeEventListener("message", changed);
     };
-  }, [restart, tag]);
+  }, [restart, tag, owner]);
 
   if (!confirmed) return null;
-  const showPosts = state !== "loading" && state !== "failed" && state !== "missing";
+  if (state === "sessionChanged") return (
+    <>
+      <Message>Сессия изменилась.</Message>
+      <Button variant="secondary" onClick={refresh}>Проверить аккаунт</Button>
+    </>
+  );
+  const historyLink = viewerId && !tag ? <Link href="/history">Просмотренное</Link> : null;
 
   function restartFeed() {
     votes.resetSummaries();
@@ -106,23 +137,27 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
         </div>
       )}
       {communityId && <h2>Посты сообщества</h2>}
-      {state === "loading" && <Message>Загружаем ленту…</Message>}
+      {state === "loading" && <Message>{owner ? "Загружаем историю…" : "Загружаем ленту…"}</Message>}
       {(state === "failed" || state === "missing") && (
         <>
-          <Message kind="error">{state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</Message>
+          <Message kind="error">{owner ? "Не удалось загрузить историю." :
+            state === "missing" ? "Лента недоступна." : "Не удалось загрузить ленту."}</Message>
           <Button variant="secondary" onClick={restartFeed}>Попробовать ещё раз</Button>
         </>
       )}
       {showPosts && (page.items.length === 0
-        ? <Message kind="empty">{tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
-        : !tag && page.items.some(post => post.tags?.length)
-          ? <TagPreferences onSaved={restartFeed}>{list}</TagPreferences>
+        ? historyLink ? <><Message kind="empty">Новых публикаций нет</Message>{historyLink}</>
+          : <Message kind="empty">{owner ? "За последние 30 дней нет просмотренных постов." :
+            tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
+        : !owner && !tag && page.items.some(post => post.tags?.length)
+          ? <TagPreferences viewerId={viewerId} onSaved={restartFeed}>{list}</TagPreferences>
           : list)}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}
       {state === "invalidCursor" && (
         <>
-          <Message kind="error">Продолжение ленты недоступно. Обновите список.</Message>
-          <Button variant="secondary" onClick={restartFeed}>Обновить ленту</Button>
+          <Message kind="error">{owner ? "Продолжение истории недоступно. Обновите список." :
+            "Продолжение ленты недоступно. Обновите список."}</Message>
+          <Button variant="secondary" onClick={restartFeed}>{owner ? "Обновить историю" : "Обновить ленту"}</Button>
         </>
       )}
       {showPosts && state !== "invalidCursor" && page.next && (
@@ -131,7 +166,10 @@ export function FeedList({ url, communityId, tag, confirmed = true }: {
         </Button>
       )}
       {atEnd && (
-        <p className="hint" role="status" tabIndex={-1} ref={endRef}>Конец ленты</p>
+        <>
+          <p className="hint" role="status" tabIndex={-1} ref={endRef}>{owner ? "Конец истории" : "Конец ленты"}</p>
+          {historyLink}
+        </>
       )}
     </section>
   );

@@ -9,12 +9,13 @@ internal sealed class VotingDbContext(DbContextOptions<VotingDbContext> options)
     public DbSet<Vote> Votes => Set<Vote>();
     public DbSet<VoteScore> Scores => Set<VoteScore>();
 
-    internal async Task<int> ApplyAsync(List<VoteInput> votes, CancellationToken cancellationToken)
+    internal async Task<int> ApplyAsync(List<(VoteInput Vote, Guid PostId)> votes, DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
-        var kinds = votes.Select(v => v.Kind).ToArray();
-        var ids = votes.Select(v => v.Id).ToArray();
-        var users = votes.Select(v => v.UserId).ToArray();
-        var values = votes.Select(v => v.Value).ToArray();
+        var kinds = votes.Select(v => v.Vote.Kind).ToArray();
+        var ids = votes.Select(v => v.Vote.Id).ToArray();
+        var users = votes.Select(v => v.Vote.UserId).ToArray();
+        var values = votes.Select(v => v.Vote.Value).ToArray();
 
         // Все реплики сначала захватывают цели в одном порядке. Иначе UPDATE и DELETE
         // разных пакетов могут ждать друг друга даже при упорядоченном INSERT.
@@ -32,20 +33,26 @@ internal sealed class VotingDbContext(DbContextOptions<VotingDbContext> options)
         // Отдельная команда в READ COMMITTED получает свежий снимок после ожидания.
         var apply = new NpgsqlBatchCommand("""
             WITH inputs AS (
-                SELECT * FROM unnest($1::text[], $2::uuid[], $3::uuid[], $4::smallint[])
-                    AS i(kind, target_id, user_id, value)
+                SELECT * FROM unnest($1::text[], $2::uuid[], $3::uuid[], $4::smallint[], $5::uuid[])
+                    AS i(kind, target_id, user_id, value, post_id)
             ), chosen AS (
                 INSERT INTO voting.votes AS v (kind, target_id, user_id, value)
-                SELECT * FROM inputs WHERE value <> 0 ORDER BY kind, target_id, user_id
+                SELECT kind, target_id, user_id, value FROM inputs WHERE value <> 0 ORDER BY kind, target_id, user_id
                 ON CONFLICT (kind, target_id, user_id) DO UPDATE SET value = EXCLUDED.value
                 WHERE v.value <> EXCLUDED.value
-                RETURNING kind, target_id, NEW.value - COALESCE(OLD.value, 0) AS delta
+                RETURNING kind, target_id, user_id, NEW.value - COALESCE(OLD.value, 0) AS delta
             ), cancelled AS (
                 DELETE FROM voting.votes AS v USING inputs AS i
                 WHERE i.value = 0 AND (v.kind, v.target_id, v.user_id) = (i.kind, i.target_id, i.user_id)
-                RETURNING v.kind, v.target_id, -v.value AS delta
+                RETURNING v.kind, v.target_id, v.user_id, -v.value AS delta
             ), changes AS (
                 SELECT * FROM chosen UNION ALL SELECT * FROM cancelled
+            ), pending AS (
+                INSERT INTO voting.pending_views AS v (user_id, post_id, viewed_at)
+                SELECT DISTINCT user_id, post_id, $6::timestamptz
+                FROM changes JOIN inputs USING (kind, target_id, user_id)
+                ORDER BY user_id, post_id
+                ON CONFLICT (user_id, post_id) DO UPDATE SET viewed_at = greatest(v.viewed_at, EXCLUDED.viewed_at)
             ), totals AS (
                 INSERT INTO voting.scores AS s (kind, target_id, score)
                 SELECT kind, target_id, sum(delta) FROM changes
@@ -58,6 +65,8 @@ internal sealed class VotingDbContext(DbContextOptions<VotingDbContext> options)
         apply.Parameters.Add(new NpgsqlParameter { Value = ids });
         apply.Parameters.Add(new NpgsqlParameter { Value = users });
         apply.Parameters.Add(new NpgsqlParameter { Value = values });
+        apply.Parameters.Add(new NpgsqlParameter { Value = votes.Select(v => v.PostId).ToArray() });
+        apply.Parameters.Add(new NpgsqlParameter { Value = now });
 
         // Один сетевой обмен. Без барьеров ошибок NpgsqlBatch выполняется в общей транзакции.
         await Database.OpenConnectionAsync(cancellationToken);

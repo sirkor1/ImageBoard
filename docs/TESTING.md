@@ -145,7 +145,7 @@ Gatling запускается вручную через [workflow](../.github/w
 
 ### История просмотров и ленты
 
-При реализации [DVP-60](https://sirkor.atlassian.net/browse/DVP-60) проверь сценарии [ADR-0004](adr/0004-reading-history.md) для постов в сообществах и вне их в веб-клиенте и на PostgreSQL через Testcontainers.
+[Интеграционные тесты](../tests/Integration/ReadingHistoryTests.cs) и [Playwright](../frontend/web/tests/reading-history.spec.ts) покрывают [DVP-60](https://sirkor.atlassian.net/browse/DVP-60). Проверь сценарии [ADR-0004](adr/0004-reading-history.md) для постов в сообществах и вне их в веб-клиенте и на PostgreSQL через Testcontainers.
 
 | Сценарий | Ожидаемый результат |
 | --- | --- |

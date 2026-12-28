@@ -6,6 +6,7 @@ using ImageBoard.Modules.Identity;
 using ImageBoard.Modules.Moderation;
 using ImageBoard.Modules.Posts;
 using ImageBoard.Modules.Posts.Contracts;
+using ImageBoard.Modules.ReadingHistory;
 using ImageBoard.Modules.Users.Contracts;
 using ImageBoard.Modules.Users;
 using ImageBoard.Modules.Voting;
@@ -23,6 +24,7 @@ builder.Services.AddControllers().AddIdentityControllers()
     .AddApplicationPart(typeof(ModerationModule).Assembly)
     .AddApplicationPart(typeof(UsersModule).Assembly)
     .AddApplicationPart(typeof(PostsModule).Assembly)
+    .AddApplicationPart(typeof(ReadingHistoryModule).Assembly)
     .AddApplicationPart(typeof(FeedModule).Assembly)
     .AddApplicationPart(typeof(CommunitiesModule).Assembly);
 
@@ -34,6 +36,7 @@ builder.Services.AddSingleton<NormalizeTag>(TagKey.Normalize);
 builder.Services.AddUsersModule(ConfigureDatabase);
 builder.Services.AddCommunitiesModule(ConfigureDatabase);
 builder.Services.AddPostsModule(ConfigureDatabase);
+builder.Services.AddReadingHistoryModule(ConfigureDatabase);
 builder.Services.AddCommentsModule(ConfigureDatabase);
 builder.Services.AddVotingModule(ConfigureDatabase);
 builder.Services.AddModerationModule(ConfigureDatabase);
@@ -68,7 +71,8 @@ app.UseMiddleware<RequestExceptionTelemetry>();
 // Авторизация и разбор тела могут завершить запрос до выполнения фильтров MVC.
 app.Use((context, next) =>
 {
-    if (context.Request.Path.StartsWithSegments("/api/moderation") ||
+    if (context.Request.Path.StartsWithSegments("/api/reading-history") ||
+        context.Request.Path.StartsWithSegments("/api/moderation") ||
         context.Request.Path.StartsWithSegments("/api/me/ignored-tags"))
     {
         context.Response.OnStarting(() =>

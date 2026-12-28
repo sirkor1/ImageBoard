@@ -11,6 +11,7 @@
     <ProjectReference Include="../Users/ImageBoard.Modules.Users.csproj" />
     <ProjectReference Include="../Identity/ImageBoard.Modules.Identity.csproj" />
     <ProjectReference Include="../Posts/ImageBoard.Modules.Posts.csproj" />
+    <ProjectReference Include="../ReadingHistory/ImageBoard.Modules.ReadingHistory.csproj" />
     <ProjectReference Include="../Voting/ImageBoard.Modules.Voting.csproj" />
   </ItemGroup>
 </Project>

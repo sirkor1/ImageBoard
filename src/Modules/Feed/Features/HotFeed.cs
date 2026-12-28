@@ -77,7 +77,16 @@ internal sealed class HotFeed(IPublicPosts posts, FeedExclusions exclusions, IPo
         {
             var count = Math.Min(batchSize, snapshot.PostIds.Length - position);
             var ids = snapshot.PostIds[position..(position + count)];
-            var visible = await posts.ReadPreviewsAsync(ids, cancellationToken);
+            var seen = await exclusions.SeenAsync(ids, cancellationToken);
+            var remaining = ids.Where(id => !seen.Contains(id)).ToArray();
+            if (remaining.Length == 0)
+            {
+                position += count;
+                batchSize = 256;
+                continue;
+            }
+
+            var visible = await posts.ReadPreviewsAsync(remaining, cancellationToken);
             foreach (var id in ids)
             {
                 if (visible.TryGetValue(id, out var post) && !post.Tags.Any(excluded.Contains))

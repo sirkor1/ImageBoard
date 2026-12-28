@@ -74,6 +74,14 @@ public sealed class ModuleBoundaryTests
         Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", votingDependencies);
         Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", votingDependencies);
         Assert.Contains("ImageBoard.Modules.Comments.Contracts.IPublicComments", votingDependencies);
+        var historyDependencies = assemblies.Where(assembly => assembly.Module == "ReadingHistory")
+            .SelectMany(assembly => assembly.Dependencies).Select(dependency => dependency.TypeName).ToArray();
+        Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", historyDependencies);
+        Assert.Contains("ImageBoard.Modules.Posts.Contracts.IPublicPosts", historyDependencies);
+        Assert.Contains(feedDependencies, dependency =>
+            dependency.TypeName == "ImageBoard.Modules.ReadingHistory.Contracts.ISeenPosts");
+        Assert.Contains("ImageBoard.Modules.ReadingHistory.Contracts.IPostEngagements", commentDependencies);
+        Assert.Contains("ImageBoard.Modules.ReadingHistory.Contracts.IPostEngagements", votingDependencies);
         var reportDependencies = assemblies.Where(assembly => assembly.Module == "Moderation")
             .SelectMany(assembly => assembly.Dependencies).Select(dependency => dependency.TypeName).ToArray();
         Assert.Contains("ImageBoard.Modules.Identity.Contracts.ICurrentUser", reportDependencies);

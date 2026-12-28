@@ -64,6 +64,7 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "comments" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA comments TO imageboard_api;
+			GRANT SELECT, INSERT, UPDATE (viewed_at), DELETE ON comments.pending_views TO imageboard_api;
 			GRANT SELECT, INSERT, UPDATE (text, status) ON comments.comments TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в comments: %w", err)
 		}
@@ -71,9 +72,17 @@ func provisionLocalApi(ctx context.Context, db *sql.DB, password, phase string) 
 	if phase == "all" || phase == "voting" {
 		if _, err := tx.ExecContext(ctx, `
 			GRANT USAGE ON SCHEMA voting TO imageboard_api;
+			GRANT SELECT, INSERT, UPDATE (viewed_at), DELETE ON voting.pending_views TO imageboard_api;
 			GRANT SELECT, INSERT, UPDATE (score) ON voting.scores TO imageboard_api;
 			GRANT SELECT, INSERT, UPDATE (value), DELETE ON voting.votes TO imageboard_api;`); err != nil {
 			return fmt.Errorf("не удалось выдать права локальному API в voting: %w", err)
+		}
+	}
+	if phase == "all" || phase == "reading_history" {
+		if _, err := tx.ExecContext(ctx, `
+			GRANT USAGE ON SCHEMA reading_history TO imageboard_api;
+			GRANT SELECT, INSERT, UPDATE (viewed_at) ON reading_history.marks TO imageboard_api;`); err != nil {
+			return fmt.Errorf("не удалось выдать права локальному API в reading_history: %w", err)
 		}
 	}
 	if phase == "all" || phase == "moderation" {

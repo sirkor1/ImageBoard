@@ -318,7 +318,7 @@ test("DVP-114 задержанное тело ответа не прерывае
   await gate.evaluate(g => g.started.promise);
   const fresh = page.getByRole("link", { name: "Свежее" });
   await fresh.press("Enter");
-  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await expect(page.getByText("Новых публикаций нет")).toBeVisible();
   await fresh.focus();
   await gate.evaluate(g => { g.wait.resolve(); return g.finished.promise; });
   await page.waitForLoadState("networkidle");

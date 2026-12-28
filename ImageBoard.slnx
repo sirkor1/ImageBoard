@@ -25,6 +25,7 @@
     <Project Path="src/Modules/Feed/ImageBoard.Modules.Feed.csproj" />
     <Project Path="src/Modules/Identity/ImageBoard.Modules.Identity.csproj" />
     <Project Path="src/Modules/Posts/ImageBoard.Modules.Posts.csproj" />
+    <Project Path="src/Modules/ReadingHistory/ImageBoard.Modules.ReadingHistory.csproj" />
     <Project Path="src/Modules/Users/ImageBoard.Modules.Users.csproj" />
     <Project Path="src/Modules/Voting/ImageBoard.Modules.Voting.csproj" />
     <Project Path="src/Modules/Moderation/ImageBoard.Modules.Moderation.csproj" />

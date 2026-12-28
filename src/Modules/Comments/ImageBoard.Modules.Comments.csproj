@@ -12,6 +12,7 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <ProjectReference Include="../Identity/ImageBoard.Modules.Identity.csproj" />
     <ProjectReference Include="../Posts/ImageBoard.Modules.Posts.csproj" />
+    <ProjectReference Include="../ReadingHistory/ImageBoard.Modules.ReadingHistory.csproj" />
     <ProjectReference Include="../Users/ImageBoard.Modules.Users.csproj" />
   </ItemGroup>
 </Project>

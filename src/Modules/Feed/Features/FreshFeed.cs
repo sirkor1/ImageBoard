@@ -17,10 +17,33 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
     {
         using var operation = observer.Start("feed.community");
         var excluded = await exclusions.ReadAsync(cancellationToken);
-        var page = await posts.ListCommunityAsync(id, before, excluded, cancellationToken);
-        if (page is null) operation.Rejected("not_found");
-        else operation.Success();
-        return page;
+        const int size = 10;
+        var batchSize = size;
+        var items = new List<PostPreview>(size + 1);
+        while (true)
+        {
+            var page = await posts.ListCommunityAsync(id, before, excluded, batchSize, cancellationToken);
+            if (page is null)
+            {
+                operation.Rejected("not_found");
+                return null;
+            }
+            if (!exclusions.Personalized)
+            {
+                operation.Success();
+                return page;
+            }
+
+            var seen = await exclusions.SeenAsync(page.Items.Select(p => p.Id).ToArray(), cancellationToken);
+            items.AddRange(page.Items.Where(p => !seen.Contains(p.Id)));
+            if (!page.HasMore || items.Count > size) break;
+            var last = page.Items[^1];
+            before = new(last.PublishedAt, last.Id);
+            batchSize = 128;
+        }
+
+        operation.Success();
+        return new(items.Take(size).ToArray(), items.Count > size);
     }
 
     public Task<FeedPage?> ReadByTagAsync(string? tag, string? cursor, string? limit, CancellationToken cancellationToken) =>
@@ -28,6 +51,25 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
 
     public Task<FeedPage?> ReadAsync(string? cursor, string? limit, CancellationToken cancellationToken) =>
         ReadPageAsync(null, cursor, limit, cancellationToken);
+
+    private async Task<PublicPostBatch> ReadUnseenAsync(int size, PublicationBoundary? before,
+        string[] excluded, CancellationToken token)
+    {
+        var items = new List<PostPreview>(size + 1);
+        var count = size + 1;
+        while (true)
+        {
+            var batch = await posts.ReadLatestAsync(count, before, token, excludedTags: excluded);
+            var seen = await exclusions.SeenAsync(batch.Items.Select(p => p.Id).ToArray(), token);
+            items.AddRange(batch.Items.Where(p => !seen.Contains(p.Id)).Take(size + 1 - items.Count));
+            if (items.Count > size || batch.Items.Count < count) return new(batch.Snapshot, items);
+
+            // Граница сканирования не заменяет курсор последнего выданного поста.
+            var last = batch.Items[^1];
+            before = new(batch.Snapshot, last.PublishedAt, last.Id);
+            count = 128;
+        }
+    }
 
     private async Task<FeedPage?> ReadPageAsync(string? tag, string? cursor, string? limit, CancellationToken cancellationToken)
     {
@@ -52,7 +94,9 @@ internal sealed class FreshFeed(IPublicPosts posts, FeedExclusions exclusions, I
         }
 
         var excluded = key is null ? await exclusions.ReadAsync(cancellationToken) : [];
-        var batch = await posts.ReadLatestAsync(size + 1, before, cancellationToken, key, excluded);
+        var batch = key is null && exclusions.Personalized
+            ? await ReadUnseenAsync(size, before, excluded, cancellationToken)
+            : await posts.ReadLatestAsync(size + 1, before, cancellationToken, key, excluded);
         string? nextCursor = null;
         if (batch.Items.Count > size)
         {

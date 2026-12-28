@@ -10,7 +10,7 @@ namespace ImageBoard.IntegrationTests;
 
 internal static class ModuleDatabases
 {
-    internal static readonly string[] Schemas = ["identity", "users", "communities", "posts", "comments", "voting", "moderation"];
+    internal static readonly string[] Schemas = ["identity", "users", "communities", "posts", "comments", "voting", "moderation", "reading_history"];
 
     // Только внутри одноразового контейнера. Права на таблицы и проверки REVOKE остаются общими.
     internal static async Task RestrictAsync(string connectionString)
@@ -35,13 +35,13 @@ internal static class ModuleDatabases
         foreach (var context in contexts)
         {
             var schema = Schemas.SingleOrDefault(s => string.Equals(context.Assembly.GetName().Name,
-                $"ImageBoard.Modules.{s}", StringComparison.OrdinalIgnoreCase))
+                $"ImageBoard.Modules.{s.Replace("_", "")}", StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"Не указан владелец {context.Name}.");
-            // Семь отдельных пулов по ролям должны помещаться в 100 соединений тестового PostgreSQL.
+            // Восемь отдельных пулов по ролям должны помещаться в 100 соединений тестового PostgreSQL.
             var connection = new NpgsqlConnectionStringBuilder(connectionString)
             {
                 Username = $"test_{schema}",
-                MaxPoolSize = 12
+                MaxPoolSize = 10
             };
             typeof(ModuleDatabases).GetMethod(nameof(ConfigureContext), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(context).Invoke(null, [services, connection.ConnectionString, interceptors]);

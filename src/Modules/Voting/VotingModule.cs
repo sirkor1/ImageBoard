@@ -3,7 +3,9 @@ using ImageBoard.Modules.Voting.Contracts;
 using ImageBoard.Modules.Voting.Domain;
 using ImageBoard.Modules.Voting.Features;
 using ImageBoard.Modules.Voting.Persistence;
+using ImageBoard.Modules.ReadingHistory.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ImageBoard.Modules.Voting;
@@ -14,6 +16,8 @@ public static class VotingModule
         Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
     {
         services.AddDbContext<VotingDbContext>(configureDatabase);
+        services.AddScoped<IPostEngagements, VotingEngagements>();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<VotingService>();
         services.AddScoped<IVotingService>(provider => provider.GetRequiredService<VotingService>());
         services.AddScoped<IPostScores, PostScores>();

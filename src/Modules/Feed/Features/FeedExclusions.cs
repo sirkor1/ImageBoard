@@ -1,13 +1,21 @@
 using ImageBoard.Modules.Identity.Contracts;
+using ImageBoard.Modules.ReadingHistory.Contracts;
 using ImageBoard.Modules.Users.Contracts;
 using ImageBoard.Observability;
 using Microsoft.Extensions.Logging;
 
 namespace ImageBoard.Modules.Feed.Features;
 
-internal sealed partial class FeedExclusions(ICurrentUser currentUser, IIgnoredTags tags,
+internal sealed partial class FeedExclusions(ICurrentUser currentUser, IIgnoredTags tags, ISeenPosts history,
     FeedMetrics metrics, ILogger<FeedExclusions> logger)
 {
+    public bool Personalized => currentUser.UserId.HasValue;
+
+    public async Task<IReadOnlySet<Guid>> SeenAsync(Guid[] ids, CancellationToken token) =>
+        currentUser.UserId is { } id && ids.Length > 0
+            ? await history.FilterAsync(id, ids, token)
+            : new HashSet<Guid>();
+
     public async Task<string[]> ReadAsync(CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } id) return [];

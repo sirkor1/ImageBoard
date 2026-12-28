@@ -1,0 +1,91 @@
+openapi: 3.0.3
+info:
+  title: История чтения ImageBoard
+  version: 1.0.0
+  description: >
+    Контракт модуля ReadingHistory для веб-клиента. Сессия обязательна.
+    Все ответы, включая отказы до вызова контроллера, имеют Cache-Control no-store.
+security:
+  - sessionCookie: []
+paths:
+  /api/reading-history:
+    get:
+      operationId: getReadingHistory
+      summary: Разрешённые посты за последние 30 суток
+      description: >
+        До 10 карточек по убыванию времени просмотра и UUID. Порядок обновляется
+        при повторном чтении. Курсор задаёт границу после последней выданной записи.
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 1024 }
+        - name: X-Expected-User-Id
+          in: header
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: В конце списка nextCursor равен null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  nextCursor: { type: string, nullable: true }
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: './feed.yaml#/components/responses/FeedPage/content/application~1json/schema/properties/items/items'
+              example: { items: [], nextCursor: null }
+        '400': { description: Повреждённый, повторный или чужой курсор }
+        '401': { description: Нет активной сессии }
+        '409': { description: Сменился пользователь }
+        '500': { description: Не удалось проверить историю или доступ }
+    post:
+      operationId: recordReadingHistory
+      summary: Отметить просмотренные или пролистанные посты
+      description: >
+        Только viewed обновляет время в истории. Оба вида исключают публикацию из лент.
+        При повторе передайте исходное время. Действия подтверждаются на сервере отдельно.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedUserId, events]
+              properties:
+                expectedUserId: { type: string, format: uuid }
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [postId, kind, at]
+                    properties:
+                      postId: { type: string, format: uuid }
+                      kind: { type: string, enum: [seen, viewed] }
+                      at:
+                        type: string
+                        format: date-time
+                        description: Время события в UTC. Допускается опережение серверных часов до минуты.
+            example:
+              expectedUserId: 30000000-0000-4000-8000-000000000001
+              events:
+                - postId: 30000000-0000-4000-8000-000000000002
+                  kind: viewed
+                  at: '2026-12-28T00:00:00Z'
+      responses:
+        '204': { description: Пакет обработан. Недоступные ID пропущены без раскрытия статуса. }
+        '400': { description: Некорректный пакет }
+        '401': { description: Нет активной сессии }
+        '409': { description: Сменился пользователь }
+        '500': { description: Ошибка сохранения или проверки доступа }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ImageBoard.Session

@@ -8,6 +8,8 @@ test("недоступность API тем даёт безопасный отв
     await request.put(`/api/me/ignored-tags/${marker}`),
     await request.delete(`/api/me/ignored-tags/${marker}`),
     await request.get(`/api/posts/by-tag?tag=${marker}&cursor=${marker}`),
+    await request.get(`/api/reading-history?cursor=${marker}`),
+    await request.post("/api/reading-history", { data: { events: [] } }),
   ];
   for (const response of responses) {
     expect(response.status()).toBe(502);

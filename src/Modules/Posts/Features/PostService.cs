@@ -135,7 +135,7 @@ internal sealed class PostService(
     }
 
     public async Task<CommunityPostsPage?> ListCommunityAsync(
-        Guid communityId, PostCursor? before, string[] excludedTags, CancellationToken cancellationToken)
+        Guid communityId, PostCursor? before, string[] excludedTags, int pageSize, CancellationToken cancellationToken)
     {
         using var operation = observer.Start(PostOperation.ListCommunity.TelemetryName());
         var community = await communities.GetSummaryAsync(communityId, cancellationToken);
@@ -145,7 +145,6 @@ internal sealed class PostService(
             return null;
         }
 
-        const int pageSize = 10;
         var query = VisiblePosts.Where(row => row.CommunityId == communityId);
         var items = await ReadPageAsync(ExcludeTags(query, excludedTags),
             null, before, pageSize + 1, cancellationToken, community);

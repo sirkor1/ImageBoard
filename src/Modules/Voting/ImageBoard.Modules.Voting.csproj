@@ -13,5 +13,6 @@
     <ProjectReference Include="../Comments/ImageBoard.Modules.Comments.csproj" />
     <ProjectReference Include="../Identity/ImageBoard.Modules.Identity.csproj" />
     <ProjectReference Include="../Posts/ImageBoard.Modules.Posts.csproj" />
+    <ProjectReference Include="../ReadingHistory/ImageBoard.Modules.ReadingHistory.csproj" />
   </ItemGroup>
 </Project>

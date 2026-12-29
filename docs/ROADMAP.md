@@ -48,7 +48,7 @@
 
 По [DVP-151](specifications/0026-hosted-wireguard.md) первый выпуск прошёл через GitHub и WireGuard. На двух локальных коммитах проверены последовательные выпуски и откат с одной установленной версией обработчика. Обновление обработчика и повторение проверки на VPS остаются отдельным этапом.
 
-В [DVP-153](https://sirkor.atlassian.net/browse/DVP-153) подготовлен [проект CI/CD](adr/0013-cicd-operations.md). Для [DVP-152](https://sirkor.atlassian.net/browse/DVP-152) запланированы автоматические проверки main, выпуск выбранного комплекта по подтверждению в GitHub и обслуживание без регулярного входа на VPS. [План перехода](superpowers/plans/2026-12-29-dvp-153.md) и [критерии приёмки](specifications/0027-cicd-operations.md) описывают будущую реализацию.
+Для [DVP-152](https://sirkor.atlassian.net/browse/DVP-152) в [DVP-153](https://sirkor.atlassian.net/browse/DVP-153) подготовлен [проект CI/CD](adr/0013-cicd-operations.md). Блок DVP-164–170 предусматривает [одну команду установки, донастройки и замены VPS](specifications/0028-infrastructure-bootstrap.md) без запуска промежуточных скриптов. [Выпуск через GitHub и Compose](specifications/0027-cicd-operations.md) должен работать при выключенном ПК оператора. [Переход](superpowers/plans/2026-12-29-dvp-153.md) запланирован после изолированной проверки всех трёх режимов.
 
 ## 3. Медиа и события — запланирован
 

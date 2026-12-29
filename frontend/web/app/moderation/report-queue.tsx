@@ -6,6 +6,7 @@ import { Button, Message } from "../../components/ui/controls";
 import { PostTime } from "../../components/ui/reading";
 import { usePostPages } from "../posts/use-post-pages";
 import { useSession } from "../use-session";
+import { useHeaderAccount } from "../header-account";
 import { decideReport, parseReports, reasons, reportUrl, type Decision, type DecisionResult, type Report } from "./reports";
 
 const errors = {
@@ -39,6 +40,8 @@ function Queue({ userId, refresh }: { userId: string; refresh: () => void }) {
   const [pending, setPending] = useState<{ id: string; action: Decision } | null>(null);
   const [failure, setFailure] = useState<Exclude<DecisionResult, "applied"> | null>(null);
   const [notice, setNotice] = useState("");
+  const sessionChanged = state === "sessionChanged" || failure === "sessionChanged";
+  useHeaderAccount(!sessionChanged);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -60,7 +63,7 @@ function Queue({ userId, refresh }: { userId: string; refresh: () => void }) {
   if (state === "missing" || failure === "missing") {
     return <Message kind="error">Очередь доступна только модераторам.</Message>;
   }
-  if (state === "sessionChanged" || failure === "sessionChanged") return (
+  if (sessionChanged) return (
     <>
       <Message kind="error">Сессия завершена или аккаунт изменился.</Message>
       <Button variant="secondary" ref={focusButton} onClick={refresh}>Проверить сессию</Button>

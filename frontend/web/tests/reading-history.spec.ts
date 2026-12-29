@@ -101,7 +101,7 @@ test("гость не отправляет отметки и не запраши
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.clock.runFor(1500);
   await page.goto("/history");
-  await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
   expect(requests).toBe(0);
 });
 
@@ -139,7 +139,7 @@ test("конец ленты ведёт в личную историю, догр�
   await expect(page.getByRole("link", { name: posts[1].preview })).toBeFocused();
   await page.route("**/api/identity/session", route => route.fulfill({ status: 401 }));
   await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
-  await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
   await expect(page.locator("article")).toHaveCount(0);
 });
 

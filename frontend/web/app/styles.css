@@ -9,10 +9,17 @@
   padding: calc(3 * var(--step)) max(var(--gutter), (100% - 66rem) / 2);
   border-bottom: 1px solid var(--line);
 }
-.brand { font: bold 1.5rem/1.1 var(--font-reading); gap: calc(2 * var(--step)); letter-spacing: -0.035em; }
+.brand {
+  font: bold 1.5rem/1.1 var(--font-reading);
+  gap: calc(2 * var(--step));
+  letter-spacing: -0.035em;
+  min-height: var(--control-height);
+  color: var(--ink);
+  text-decoration: none;
+}
 .brand svg { color: var(--action); }
 .site-header nav { gap: var(--step) clamp(0.875rem, 3vw, 2rem); }
-.site-header a {
+.site-header nav a {
   display: inline-flex;
   align-items: center;
   min-height: var(--control-height);
@@ -30,7 +37,9 @@
   .site-header { padding-block: calc(2 * var(--step)); }
   .brand { font-size: 1.25rem; }
   .brand svg { width: 1.625rem; }
-  .site-header a { font-size: var(--text-small); }
+  .site-header nav a { font-size: var(--text-small); }
+  /* Не переносим меню на новую строку после подтверждения сессии. */
+  .site-header .account-link { min-inline-size: 6.25em; }
 }
 
 .registration {

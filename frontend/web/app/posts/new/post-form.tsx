@@ -9,6 +9,7 @@ import { createdId, hasContent, isUuid } from "../../api-values";
 import { isCommunitySummary, type CommunitySummary } from "../../communities/community";
 import { useCreatedRedirect } from "../../use-created-redirect";
 import { readSession } from "../../use-session";
+import { useHeaderAccount } from "../../header-account";
 import { AccountLinks } from "../../guest-access";
 import { useRefreshOnReturn } from "../use-post-read";
 
@@ -19,6 +20,7 @@ const limit = 10_000;
 export function PostForm({ initialId }: { initialId: string }) {
   const [author, setAuthor] = useState<{ userId?: string; initialId: string }>({ initialId });
   const [choices, setChoices] = useState<Choices>("loading");
+  useHeaderAccount(!!author.userId && choices !== "sessionFailed" && choices !== "loading");
   const [attempt, setAttempt] = useState(0);
   const active = useRef<AbortController | null>(null);
 

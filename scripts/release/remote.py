@@ -1,0 +1,186 @@
+"""Ограниченная команда OpenSSH на APP-01. Доверяем ключу и его области, а не параметрам клиента."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+
+from candidate import PREFIX, VERSION
+from deploy import locked, release
+from images import validate
+from identity import authenticate
+from publish import GitHub, complete
+from rollback import rollback
+from schema import catalog, read
+
+REPO = "sirkor1/ImageBoard"
+REGISTRY = "ghcr.io/" + REPO.lower()
+ROOT = Path("/srv/imageboard")
+WORKFLOWS = dict(deploy="create-release", publish="publish-release",
+                 rollback="rollback", infrastructure="infrastructure")
+HEX = r"[0-9a-f]{64}"
+
+
+def parse(scope, command, stream):
+    raw = stream.read(65537)
+    if command != "imageboard" or len(raw) > 65536:
+        raise ValueError("Недопустимая команда")
+    msg = json.loads(raw)
+    if not isinstance(msg, dict) or any(not isinstance(v, str) for v in msg.values()):
+        raise ValueError("Недопустимый запрос")
+    op = msg.get("operation")
+    number = r"[1-9][0-9]{0,19}"
+    fields = dict(operation=r"[a-z]+", run=number, attempt=number, sha=r"[a-f0-9]{40}",
+                  oidc=r"[a-zA-Z0-9_.-]{1,32768}")
+    if scope in ("infra-plan", "infra-apply") and op == "infrastructure":
+        fields.update(role="application|database|monitoring", target="demo|load-test",
+                      action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
+                      plan=HEX if scope == "infra-apply" else "")
+    elif scope in ("staging", "production") and op in ("deploy", "publish", "rollback"):
+        fields["target"] = scope
+        if op in ("deploy", "publish"):
+            fields["token"] = r"[a-zA-Z0-9_.-]{1,4096}"
+        if op == "deploy":
+            fields.update(checksum=HEX, artifact="candidate-" + re.escape(msg.get("sha", "")) + "-" + number)
+        else:
+            fields["version"] = VERSION
+    else:
+        raise ValueError("Недопустимая область")
+    if set(fields) != set(msg) or any(not re.fullmatch(p, msg[k], re.ASCII) for k, p in fields.items()):
+        raise ValueError("Недопустимые параметры")
+    return msg
+
+
+def check_run(msg, run):
+    expected = dict(head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
+                    path=".github/workflows/" + WORKFLOWS[msg["operation"]] + ".yml",
+                    run_attempt=int(msg["attempt"]), status="in_progress")
+    if any(run.get(k) != value for k, value in expected.items()):
+        raise ValueError("Нет действующего запуска из main")
+
+
+def check_policy(env, branches):
+    review = any(rule.get("type") == "required_reviewers" and rule.get("reviewers")
+                 for rule in env["protection_rules"])
+    policy = env.get("deployment_branch_policy") or {}
+    rules = branches["branch_policies"]
+    if (not review or env.get("can_admins_bypass") is not False
+            or policy.get("custom_branch_policies") is not True
+            or branches["total_count"] != 1 or len(rules) != 1
+            or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):
+        raise ValueError("Нужны подтверждение без обхода и допуск только ветки main")
+
+
+def public(path):
+    with urlopen(f"https://api.github.com/repos/{REPO}/{path}", timeout=20) as reply:
+        return json.load(reply)
+
+
+def check_environment(scope):
+    path = "environments/" + scope
+    check_policy(public(path), public(path + "/deployment-branch-policies"))
+
+
+def candidate(folder, msg):
+    listing = ""
+    for name in ("manifest.json", "notes.md"):
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2**20:
+            raise ValueError("Недопустимый файл кандидата")
+        listing += f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n"
+    if hashlib.sha256(listing.encode()).hexdigest() != msg["checksum"]:
+        raise ValueError("Изменён артефакт")
+    data = read(folder / "manifest.json")
+    validate(data, REGISTRY)
+    if (data["sha"] != msg["sha"] or data["schema"] != catalog()
+            or not re.fullmatch(VERSION, data["version"], re.ASCII)
+            or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"):
+        raise ValueError("Кандидат другого запуска или каталога SQL")
+    return data
+
+
+def operation_lock(base, scope):
+    root = base / ("staging" if scope.startswith("infra-") else scope)
+    if not (root / "environment.lock").is_file():
+        raise ValueError("Отсутствует общая блокировка")
+    return locked(root)
+
+
+def check_revision(sha):
+    """entry.sh выбрал физический каталог. Все команды используют именно эту ревизию."""
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=15).strip()
+    if head != sha or subprocess.check_output(
+            ["git", "--no-optional-locks", "status", "--porcelain"], text=True, timeout=30):
+        raise ValueError("Локальная ревизия APP не совпадает с чистой копией запуска")
+
+
+def control(msg):
+    # Установленный контроллер независимо сверяет git HEAD, параметры и план.
+    env = dict(os.environ, GITHUB_REF="refs/heads/main", GITHUB_SHA=msg["sha"],
+               TARGET=msg["target"], ROLE=msg["role"], OPERATION=msg["action"],
+               PLAN=msg["plan"], APPROVED_CHANGE="DVP-138", ANSIBLE_HOST_KEY_CHECKING="True",
+               ANSIBLE_NOCOLOR="1", ANSIBLE_STDOUT_CALLBACK="default",
+               ANSIBLE_DISPLAY_OK_HOSTS="true", ANSIBLE_DISPLAY_SKIPPED_HOSTS="true",
+               PATH="/srv/ib-control/venv/bin:/usr/bin:/bin")
+    subprocess.run(["/srv/ib-control/venv/bin/python", "-B", "infrastructure/ansible/control.py"],
+                   env=env, check=True, timeout=2600)
+
+
+def dispatch(scope, msg):
+    with operation_lock(ROOT, scope):
+        # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
+        authenticate(scope, msg, WORKFLOWS[msg["operation"]])
+        check_revision(msg["sha"])
+        check_environment(scope)
+        check_run(msg, public("actions/runs/" + msg["run"]))
+        if msg["operation"] == "infrastructure":
+            return control(msg)
+        root = ROOT / scope
+        if msg["operation"] == "rollback":
+            run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
+            return rollback(root, msg["version"], REGISTRY, run)
+        # Не передаём токен в окружение Docker, Compose, мигратора и контроллера.
+        api = GitHub(REPO, msg["token"])
+        if msg["operation"] == "publish":
+            return complete(root, msg["version"], api)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            subprocess.run(["gh", "run", "download", msg["run"], "-R", REPO,
+                            "--name", msg["artifact"], "--dir", tmp], check=True, timeout=120,
+                           env={"PATH": "/usr/bin:/bin", "HOME": tmp, "GH_TOKEN": api.token,
+                                "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+            data = candidate(folder, msg)
+            if api.ref("heads/" + PREFIX + data["version"]) != data["sha"]:
+                raise ValueError("Не подтверждён резерв версии")
+            release(root, folder, data, REGISTRY, api)
+
+
+def main(scope):
+    os.umask(0o077)
+    os.chdir(Path(__file__).resolve().parents[2])
+    if os.getenv("SSH_ORIGINAL_COMMAND") == "imageboard-check":
+        print("imageboard", scope)
+        return
+    msg = parse(scope, os.getenv("SSH_ORIGINAL_COMMAND"), sys.stdin.buffer)
+    # На публичный runner выдаём только план контроллера и исход, диагностику оставляем у оператора.
+    if scope.startswith("infra-"):
+        dispatch(scope, msg)
+    else:
+        log = ROOT / scope / "state/remote.log"
+        with log.open("a", encoding="utf-8") as out:
+            os.dup2(out.fileno(), 1)
+            os.dup2(out.fileno(), 2)
+            print("Запуск", msg["run"], msg["operation"], flush=True)
+            dispatch(scope, msg)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except Exception as exc:
+        print("Операция отклонена:", type(exc).__name__, file=sys.stderr)
+        sys.exit(1)

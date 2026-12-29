@@ -34,9 +34,13 @@ jobs:
       - env:
           TARGET: ${{ inputs.environment }}
           ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          test "$TARGET" = candidate || test "$ENABLED" = true
+          if [[ "$TARGET" != candidate ]]; then
+            test "$ENABLED" = true
+            test "$CHANGE" = DVP-138
+          fi
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,13 +123,12 @@ jobs:
 
   deploy:
     needs: candidate
-    if: github.ref == 'refs/heads/main' && inputs.environment != 'candidate'
-    runs-on:
-      group: imageboard-release
-      labels: ${{ format('app-{0}', inputs.environment) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' && inputs.environment != 'candidate'
+    runs-on: ubuntu-24.04
     environment: ${{ inputs.environment }}
     timeout-minutes: 30
     permissions:
+      id-token: write
       contents: write
       actions: read
     env:
@@ -137,17 +140,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify release artifact
+      - uses: ./.github/actions/wireguard
+        with:
+          scope: ${{ inputs.environment }}
+          operation: deploy
+          endpoint: ${{ vars.WG_ENDPOINT }}
+          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
+          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         env:
-          GH_TOKEN: ${{ github.token }}
           ARTIFACT: ${{ needs.candidate.outputs.artifact }}
           EXPECTED: ${{ needs.candidate.outputs.checksum }}
-        run: |
-          test -n "$ARTIFACT" && test -n "$EXPECTED" || exit 1
-          gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D candidate
-          cd candidate
-          test "$(sha256sum manifest.json notes.md | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
-      - name: Migrate Up, deploy, verify and publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/release/deploy.py "$TARGET"

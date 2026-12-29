@@ -11,13 +11,14 @@ from schema import current, read, save
 
 
 class GitHub:
-    def __init__(self):
-        self.repo = os.environ["GITHUB_REPOSITORY"]
+    def __init__(self, repo=None, token=None):
+        self.repo = repo or os.environ["GITHUB_REPOSITORY"]
+        self.token = token or os.environ["GH_TOKEN"]
 
     def request(self, path, method="GET", body=None, upload=False):
         host = "uploads.github.com" if upload else "api.github.com"
         url = f"https://{host}/repos/{self.repo}/{path}"
-        headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        headers = {"Authorization": "Bearer " + self.token,
                    "Accept": "application/vnd.github+json", "Content-Type": "application/json"}
         if body is not None and not upload:
             body = json.dumps(body).encode()
@@ -89,7 +90,7 @@ def publish(api, folder):
     return data
 
 
-def complete(root, version):
+def complete(root, version, api=None):
     if not re.fullmatch(VERSION, version):
         raise ValueError("Недопустимая версия")
     state = root / "state"
@@ -106,7 +107,7 @@ def complete(root, version):
     # После Migrate Up новая схема может остаться под прежними контейнерами.
     if current(root, data["images"]["migrator"]) != data["schema"]:
         raise ValueError("После проверки изменилась схема БД")
-    data = publish(GitHub(), folder)
+    data = publish(api or GitHub(), folder)
     (state / "published").mkdir(exist_ok=True)
     save(state / "published" / (version + ".json"), data)
     print("GitHub Release", version, data["sha"])

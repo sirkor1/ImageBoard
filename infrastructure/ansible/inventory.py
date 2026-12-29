@@ -44,7 +44,8 @@ def validate(source, environment):
     groups = root["children"]
     require(groups.keys() == set(GROUPS), "groups")
     network = ipaddress.ip_network(variables["private_subnet"])
-    require(network.is_private and network.prefixlen == 24, "private_subnet")
+    require(network.version == 4 and network.is_private and network.prefixlen == 24
+            and not network.overlaps(ipaddress.ip_network("10.20.0.0/24")), "private_subnet")
     require(re.fullmatch(r"[a-z][a-z0-9-]{0,14}", variables["vpn_interface"]), "vpn_interface")
     addresses = {}
     for group in GROUPS:

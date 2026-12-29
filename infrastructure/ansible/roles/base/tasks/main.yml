@@ -1,6 +1,6 @@
 - name: Установить пакеты на Ubuntu 24.04
   ansible.builtin.apt:
-    name: [ca-certificates, chrony, unattended-upgrades, docker.io, docker-compose-v2, python3, gh, git, wireguard-tools]
+    name: [ca-certificates, chrony, unattended-upgrades, docker.io, docker-compose-v2, python3, python3-jwt, python3-cryptography, gh, git, wireguard-tools]
     state: present
     update_cache: true
     cache_valid_time: 86400
@@ -10,6 +10,18 @@
     upgrade: safe
     update_cache: true
   when: operation == 'maintain' and maintenance_window | default(false) | bool
+- name: Создать группу контроллера
+  ansible.builtin.group:
+    name: ib_control
+  when: "'application' in group_names"
+- name: Отделить контроллер от пользователя Docker
+  ansible.builtin.user:
+    name: ib_control
+    group: ib_control
+    password_lock: true
+    shell: /bin/sh
+    create_home: true
+  when: "'application' in group_names"
 - name: Отделить учётную запись выпуска
   ansible.builtin.user:
     name: ib_release
@@ -23,7 +35,8 @@
     path: "{{ item }}"
     state: directory
     owner: "{{ 'ib_release' if 'application' in group_names else 'root' }}"
-    mode: '0700'
+    group: "{{ 'ib_control' if 'application' in group_names and item == profile.root else omit }}"
+    mode: "{{ '0710' if 'application' in group_names and item == profile.root else '0700' }}"
   loop:
     - "{{ profile.root }}"
     - "{{ profile.root }}/state"

@@ -32,6 +32,15 @@ class NetworkTests(unittest.TestCase):
             if role == "database":
                 self.assertIn('iifname "ens6" ip saddr 10.10.0.30 ip daddr 10.10.0.20 tcp dport 2222 accept', rules)
 
+    def test_reserved_overlay_network(self):
+        source = yaml.safe_load(Path("inventory.yml").read_text())
+        source["all"]["vars"]["private_subnet"] = "10.20.0.0/24"
+        for group in source["all"]["children"].values():
+            for node in group["hosts"].values():
+                node["ansible_host"] = node["ansible_host"].replace("10.10.", "10.20.")
+        with self.assertRaises(ValueError):
+            validate(source, "demo")
+
     def test_infrastructure_ports_reserved(self):
         for port in (2222, 9100, 8081):
             for name in ("demo", "load-test"):

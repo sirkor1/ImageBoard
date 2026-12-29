@@ -6,6 +6,8 @@ import re
 import subprocess
 from datetime import datetime, timezone
 
+from postgres import CA_PATH, check_migration_tls, postgres_ca
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
@@ -78,8 +80,12 @@ def require_approval(proof, plan):
 
 def migrator(root, image, mode):
     network = read(root / "config.json")["network"]
+    check_migration_tls(root)
+    ca = postgres_ca(root)
+    trust = ["--mount", f"type=bind,src={ca},dst={CA_PATH},readonly",
+             "--env", f"PGSSLROOTCERT={CA_PATH}"] if ca else []
     result = subprocess.run(["docker", "run", "--rm", "--network", network,
-                             "--env-file", str(root / "roles.env"), image, "-phase", mode],
+                             "--env-file", str(root / "roles.env"), *trust, image, "-phase", mode],
                             check=True, stdout=subprocess.PIPE, timeout=330)
     if mode == "history":
         return json.loads(result.stdout)

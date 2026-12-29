@@ -1,0 +1,47 @@
+"""Проверка доступа к защищённым окружениям по графу заданий."""
+from pathlib import Path
+import unittest
+import yaml
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+
+
+class Workflows(unittest.TestCase):
+    def test_environment_checked_before_opening_tunnel_even_for_probe(self):
+        path = WORKFLOWS.parent / "actions/wireguard/action.yml"
+        steps = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
+        first = steps[0]
+        self.assertEqual(first.get("env"), {"SCOPE": "${{ inputs.scope }}"})
+        self.assertEqual(first["run"].strip(),
+                         'python3 -B scripts/release/check_environments.py --scope "$SCOPE"')
+        self.assertNotIn("continue-on-error", first)
+        self.assertNotIn("if", first)
+
+    def test_only_manual_jobs_receive_transport(self):
+        found = set()
+        for path in WORKFLOWS.glob("*.yml"):
+            doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+            for name, job in doc["jobs"].items():
+                with self.subTest(path=path.name, job=name):
+                    if "runs-on" in job:
+                        self.assertRegex(job["runs-on"] if isinstance(job["runs-on"], str) else "",
+                                         r"^(ubuntu|windows)-")
+                    steps = job.get("steps", [])
+                    secured = [s for s in steps if s.get("uses") == "./.github/actions/wireguard"]
+                    if secured:
+                        found.add((path.stem, name))
+                        self.assertIn("environment", job)
+                        self.assertIn("refs/heads/main", job["if"])
+                        self.assertIn("workflow_dispatch", job["if"])
+                        self.assertIn("IMAGEBOARD_APPROVED_CHANGE", job["if"])
+                        self.assertEqual(len(secured), 1)
+                        if name != "probe":
+                            self.assertEqual(job["permissions"]["id-token"], "write")
+                        self.assertIn("secrets.WIREGUARD_PRIVATE_KEY", str(secured))
+                        self.assertIn("secrets.DEPLOY_SSH_PRIVATE_KEY", str(secured))
+                    else:
+                        self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
+                        self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))
+        self.assertEqual(found, {("create-release", "deploy"), ("publish-release", "apply"),
+                                 ("rollback", "apply"), ("infrastructure", "control"),
+                                 ("check-access", "probe")})

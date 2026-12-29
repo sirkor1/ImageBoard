@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'infrastructure/**'
+      - '.github/actions/wireguard/**'
+      - '.github/workflows/check-access.yml'
+      - '.github/workflows/create-release.yml'
+      - '.github/workflows/publish-release.yml'
+      - '.github/workflows/rollback.yml'
       - '.github/workflows/infrastructure.yml'
       - 'scripts/release/**'
   workflow_dispatch:
@@ -48,6 +53,16 @@ jobs:
         run: |
           docker build -t ib-backup:139 infrastructure/backup
           docker run --rm --network none -v "$PWD:/work:ro" ib-backup:139 python -B -m unittest -v
+      - name: Проверить протокол выпуска и ограниченный SSH без VPN и рабочих ключей
+        run: |
+          python3 -B -m unittest discover -s scripts/release -v
+          docker run --rm --network none -v "$PWD:/work:ro" -w /work ib-backup:139 bash infrastructure/access/check-ssh.sh
+      - name: Репетиция WireGuard с временными ключами в изолированной сети
+        run: |
+          docker build -f infrastructure/access/test.Dockerfile -t ib-access:151 infrastructure/access
+          project="ib151-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker compose -p "$project" -f infrastructure/access/trial.yml down -v' EXIT
+          docker compose -p "$project" -f infrastructure/access/trial.yml up --abort-on-container-exit --exit-code-from runner
       - name: Проверка наблюдаемости
         run: sh infrastructure/monitoring/check.sh
       - name: Проверка PostgreSQL на одноразовом томе
@@ -61,29 +76,28 @@ jobs:
     concurrency:
       group: imageboard-staging
       cancel-in-progress: false
-    runs-on:
-      group: imageboard-infrastructure
-      labels: infra-staging
+    runs-on: ubuntu-24.04
     environment: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Сверить ревизию и применить только подтверждённый план
+      - uses: ./.github/actions/wireguard
+        with:
+          scope: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
+          operation: infrastructure
+          endpoint: ${{ vars.WG_ENDPOINT }}
+          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
+          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         env:
           TARGET: ${{ inputs.target }}
           ROLE: ${{ inputs.role }}
-          OPERATION: ${{ inputs.operation }}
+          ACTION: ${{ inputs.operation }}
           PLAN: ${{ inputs.plan }}
-          APPROVED_CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
-          ANSIBLE_HOST_KEY_CHECKING: 'True'
-          ANSIBLE_NOCOLOR: '1'
-          ANSIBLE_STDOUT_CALLBACK: default
-          ANSIBLE_DISPLAY_OK_HOSTS: 'true'
-          ANSIBLE_DISPLAY_SKIPPED_HOSTS: 'true'
-        run: |
-          export PATH="/srv/ib-control/venv/bin:$PATH"
-          test -f /srv/imageboard/staging/environment.lock
-          flock -n /srv/imageboard/staging/environment.lock /srv/ib-control/venv/bin/python -B infrastructure/ansible/control.py

@@ -1,14 +1,60 @@
 from pathlib import Path
+import ssl
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from deploy import confirm, locked, install, preflight
-from schema import read, save
+from deploy import compose, confirm, locked, install, preflight
+from schema import migrator, read, save
 from test_images import sample
 
 
 class Deploy(unittest.TestCase):
+    def test_api_and_migrator_trust_only_the_public_postgres_ca(self):
+        with tempfile.TemporaryDirectory() as folder, patch("deploy.subprocess.run") as run:
+            root = Path(folder) / "staging"
+            (root / "secrets").mkdir(parents=True)
+            (root / "state").mkdir()
+            save(root / "config.json", dict(network="app", keys="keys", project="demo",
+                                             apiPort=18080, webPort=13000))
+            line = "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:example@db.internal/imageboard"
+            (root / "roles.env").write_text(line+"?sslmode=verify-full\n")
+            (root / "api.env").write_text("PGPASSWORD=example\n")
+            compose(root, sample(), "config", "-q")
+            self.assertNotIn("Root Certificate=", run.call_args.kwargs["env"]["API_CONNECTION"])
+            ca = root / "secrets/pg-ca.pem"
+            pem = ssl.DER_cert_to_PEM_cert(ssl.create_default_context().get_ca_certs(binary_form=True)[0])
+            ca.write_text(pem)
+            ca.chmod(0o600)
+            compose(root, sample(), "config", "-q")
+            env = run.call_args.kwargs["env"]
+            self.assertIn("SSL Mode=VerifyFull", env["API_CONNECTION"])
+            self.assertIn("Root Certificate=/run/pg-ca.pem", env["API_CONNECTION"])
+            self.assertIn("infrastructure/release/postgres-ca.yml", run.call_args.args[0])
+            public = Path(env["PG_CA_FILE"])
+            self.assertEqual(public.read_text(), pem)
+            self.assertNotEqual(ca, public)
+            self.assertTrue(public.stat().st_mode & 4)
+            migrator(root, "image", "release")
+            args = run.call_args.args[0]
+            self.assertIn("PGSSLROOTCERT=/run/pg-ca.pem", args)
+            self.assertIn(f"type=bind,src={public},dst=/run/pg-ca.pem,readonly", args)
+            ca.write_text(pem+"-----BEGIN PRIVATE KEY-----\n")
+            with self.assertRaises(ValueError):
+                compose(root, sample(), "config", "-q")
+
+    def test_migrator_rejects_weaker_tls_for_an_individual_module(self):
+        with tempfile.TemporaryDirectory() as folder, patch("schema.subprocess.run") as run:
+            root = Path(folder) / "production"
+            root.mkdir()
+            save(root / "config.json", {"network": "example"})
+            (root / "roles.env").write_text(
+                "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:example@db.internal/imageboard?sslmode=verify-full\n"
+                "IMAGEBOARD_DSN_USERS=postgres://ib_users:example@db.internal/imageboard?sslmode=disable\n")
+            with self.assertRaisesRegex(ValueError, "TLS"):
+                migrator(root, "image", "release")
+            run.assert_not_called()
+
     def test_real_environment_must_check_external_https_even_on_retry(self):
         data = dict(sample(), version="v0.1.0")
         with tempfile.TemporaryDirectory() as folder, patch("deploy.wait_http") as wait, \

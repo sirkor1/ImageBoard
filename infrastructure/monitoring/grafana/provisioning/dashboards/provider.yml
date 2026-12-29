@@ -4,3 +4,4 @@ providers:
     type: file
     options:
       path: /etc/imageboard
+      foldersFromFilesStructure: true

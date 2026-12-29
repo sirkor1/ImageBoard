@@ -118,7 +118,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString);
 
         Assert.NotEqual(0, exitCode);
-        Assert.Contains("ux_accounts_normalized_username", output);
+        Assert.Contains("identity.goose_db_version (SQLSTATE P0001)", output);
         Assert.Equal(1L, await AppliedVersionCountAsync(connection, "public.goose_db_version"));
         Assert.Equal(0L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
         Assert.Equal(1L, await ScalarAsync<long>(connection, "SELECT count(*) FROM identity.accounts"));
@@ -148,7 +148,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString);
 
         Assert.NotEqual(0, exitCode);
-        Assert.Contains("fk_cross_owner", output);
+        Assert.DoesNotContain("fk_cross_owner", output);
         Assert.Contains("posts → identity", output);
     }
 
@@ -172,7 +172,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
             """);
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "communities");
         Assert.NotEqual(0, exitCode);
-        Assert.Contains("fk_cross_community", output);
+        Assert.DoesNotContain("fk_cross_community", output);
         Assert.Contains("posts → communities", output);
     }
 
@@ -421,7 +421,7 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
         var (exitCode, output) = await GooseTestDatabase.RunAsync(ConnectionString, phase: "comments");
 
         Assert.NotEqual(0, exitCode);
-        Assert.Contains("depth", output);
+        Assert.Contains("comments.goose_db_version (SQLSTATE 23502)", output);
         Assert.Equal(0L, await ScalarAsync<long>(connection, """
             SELECT count(*) FROM information_schema.columns
             WHERE table_schema = 'comments' AND table_name = 'comments' AND column_name IN ('depth', 'status', 'legacy_depth')
@@ -601,10 +601,24 @@ public sealed class IdentityMigrationTests : IAsyncLifetime
                 phase: "identity", sqlRoot: tempRoot.FullName);
 
             Assert.NotEqual(0, badCode);
-            Assert.Contains("permission denied for schema posts", output);
+            Assert.DoesNotContain("CREATE TABLE", output);
+            Assert.Contains("identity.goose_db_version", output);
+            Assert.Contains("SQLSTATE 42501", output);
+            Assert.Contains("version=20261225190000", output);
             Assert.True(await ScalarAsync<bool>(connection,
                 "SELECT to_regclass('identity.uncommitted') IS NULL AND to_regclass('posts.forbidden') IS NULL"));
             Assert.Equal(0L, await AppliedVersionCountAsync(connection, "identity.goose_db_version"));
+            await File.WriteAllTextAsync(Path.Combine(migrations.FullName, "20261225190000_foreign_ddl.sql"), """
+                -- +goose Up
+                SELECT 'PrivateMarker'::integer;
+                """);
+            var (invalidCode, invalidOutput) = await GooseTestDatabase.RunAsync(settings.ConnectionString,
+                phase: "identity", sqlRoot: tempRoot.FullName);
+            Assert.NotEqual(0, invalidCode);
+            Assert.DoesNotContain("PrivateMarker", invalidOutput);
+            Assert.Contains("SQLSTATE 22P02", invalidOutput);
+            Assert.Contains("version=20261225190000", invalidOutput);
+            Assert.Contains("position=8", invalidOutput);
         }
         finally
         {

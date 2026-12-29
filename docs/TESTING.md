@@ -38,6 +38,10 @@ xUnit запускает приложение через `WebApplicationFactory<
 
 ### Телеметрия операций
 
+Для [DVP-171](https://sirkor.atlassian.net/browse/DVP-171) запусти `dotnet test tests/Integration -c Release --filter FullyQualifiedName~ExportsRuntimeMetricsWithoutExceptionMessages`. Тест проверяет метрики `System.Runtime` и отсутствие маркера из сообщения исключения. Выполни [проверки Ansible](../infrastructure/ansible/README.md) и сверь [дашборды Grafana](../infrastructure/monitoring/README.md#дашборды-grafana). После повторного применения у каждого UID должен остаться один дашборд.
+
+Для DVP-163 проверь `RequestTelemetryTests`, `CommunityTests` и `IdentityMigrationTests`. Событие ошибки запроса содержит тип, безопасный стек, номер и имя события, а отклонённое создание — код причины. Ошибка преобразования в миграции сохраняет SQLSTATE, позицию и версию без исходного значения. Повтори [проверку прокси Web](../frontend/web/README.md#автоматические-проверки) и [доставки до Loki](../infrastructure/monitoring/README.md).
+
 Для [DVP-75](specifications/0010-operation-telemetry.md) запусти из корня `dotnet test tests/Integration -c Release`. Нужны Docker и Go. Без контейнеров доступны [тесты наблюдателя](../tests/Integration/OperationObserverTests.cs) и [обработки ошибок HTTP](../tests/Integration/RequestTelemetryTests.cs). Они проверяют соответствие каждого значения перечисления внешнему имени, длительность в секундах, повторное освобождение, работу без трассировок, параллельность, отмену, сбои слушателей и отправки ответа.
 
 [Тесты сообществ](../tests/Integration/CommunityTests.cs) с PostgreSQL проверяют конкурентное создание, откат при запрете записи роли и фильтрацию текста ошибки БД. [Регистрация](../tests/Integration/AccountRegistrationTests.cs), [вход и выход](../tests/Integration/AccountSessionTests.cs) и [профиль](../tests/Integration/UserProfileTests.cs) проверяют метки, идентификаторы событий и отсутствие данных формы. Принудительный сбой воспроизводи тестом `MembershipInsertFailureRollsBackCommunityAndAllowsRetry` только на изолированной тестовой базе.

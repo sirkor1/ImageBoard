@@ -93,6 +93,33 @@ test("главная отдаёт HTML Горячего без перехода 
   await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
 });
 
+test("шапка, теги и лента без заголовка читателя делят одну проверку сессии на страницу", async ({ page }) => {
+  const user = { userId: "30000000-0000-4000-8000-000000000001", username: "reader" };
+  const post = {
+    id: "30000000-0000-4000-8000-000000000002", preview: "Обзор", publishedAt: "2026-01-02T10:00:00Z",
+    author: { userId: user.userId, displayName: "Автор" }, community: null, tags: ["кино"],
+  };
+  let reads = 0;
+  await page.route("**/api/identity/session", route => {
+    reads++;
+    return route.fulfill({ json: user });
+  });
+  await page.route("**/api/me/ignored-tags", route => route.fulfill({ json: [] }));
+  await page.route("**/api/feed/fresh", route => route.fulfill({ json: { items: [post], nextCursor: null } }));
+  await page.route("**/api/posts/by-tag?*", route => route.fulfill({ json: { tag: "кино", items: [], nextCursor: null } }));
+  await page.goto("/feed/fresh");
+  const account = page.getByRole("banner").getByRole("link", { name: "Мой аккаунт" });
+  const ignore = page.getByRole("button", { name: "Игнорировать в лентах #кино" });
+  await expect(ignore).toBeVisible();
+  await expect(account).toBeVisible();
+  const feedReads = reads;
+  await page.getByRole("link", { name: "#кино" }).click();
+  await expect(page.getByText("Постов с этим тегом пока нет")).toBeVisible();
+  await expect(ignore).toBeVisible();
+  await expect(account).toBeVisible();
+  expect([feedReads, reads - feedReads]).toEqual([1, 1]);
+});
+
 test("неверный UUID возвращает 404 и noindex в исходном HTML", async ({ page }) => {
   const calls: string[] = [];
   await page.route("**/api/**", route => {

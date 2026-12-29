@@ -34,6 +34,40 @@ public sealed class RequestTelemetryTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportsRuntimeMetricsWithoutExceptionMessages()
+    {
+        using var response = await client.GetAsync("/telemetry-test/serialize?PrivateMarker=value");
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+
+        var points = capture.CollectRuntimeMetrics();
+        var memory = Assert.Single(points, p => p.Name == "dotnet.process.memory.working_set");
+        Assert.Equal("By", memory.Unit);
+        Assert.True(memory.Value > 0);
+        Assert.Contains(points, p => p.Name == "dotnet.process.cpu.time" && p.Unit == "s");
+        Assert.Contains(points, p => p.Name == "dotnet.gc.collections" && p.Tags.ContainsKey("gc.heap.generation"));
+        Assert.Contains(points, p => p.Name == "dotnet.thread_pool.thread.count");
+        Assert.Contains(points, p => p.Name == "dotnet.jit.compiled_methods");
+        Assert.Contains(points, p => p.Name == "dotnet.exceptions"
+            && Equals(p.Tags.GetValueOrDefault("error.type"), nameof(InvalidOperationException)));
+        Assert.All(points, p => Assert.DoesNotContain("PrivateMarker", string.Join(" ", p.Tags)));
+    }
+
+    [Fact]
+    public void AutomaticDiagnosticsAreBlockedBeforeAnyProviderReceivesTheRecord()
+    {
+        var factory = api.Services.GetRequiredService<ILoggerFactory>();
+        foreach (var category in new[] { "Microsoft.AspNetCore.Mvc.ModelBinding", "Microsoft.EntityFrameworkCore",
+            "Npgsql.Command", "System.Net.Http.HttpClient", "ThirdParty" })
+        {
+            var logger = factory.CreateLogger(category);
+            Assert.False(logger.IsEnabled(LogLevel.Warning));
+            logger.LogWarning(new EventId(700), new Exception("PrivateMarker"), "SQL {Text}", "PrivateMarker");
+        }
+
+        capture.AssertNoLeaks("PrivateMarker");
+    }
+
+    [Fact]
     public async Task FailingSourceRegistrationPreservesFirstRequestAndBothMetrics()
     {
         var calls = 0;
@@ -141,6 +175,9 @@ public sealed class RequestTelemetryTests : IDisposable
         var error = Assert.Single(capture.Logs, log => log.Level == LogLevel.Error);
         Assert.Equal(saved.TraceId, error.TraceId);
         Assert.Equal("System.InvalidOperationException", error.Fields["ExceptionType"]);
+        Assert.Equal("RequestFailed", error.Fields["event.name"]);
+        Assert.Equal(4001, error.Fields["event.id"]);
+        Assert.Contains("System.InvalidOperationException", error.Message);
         capture.AssertNoLeaks("PrivateMarker", "exception.message", ".cs:");
     }
 

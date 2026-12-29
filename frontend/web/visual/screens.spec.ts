@@ -78,7 +78,7 @@ for (const [name, path] of Object.entries(states)) {
         const items = comments.filter(item => item.parentId === searchParams.get("parentId"));
         return route.fulfill({ json: { items, nextCursor: null } });
       }
-      if (name === "login" && url === "/api/identity/session") return route.fulfill({ status: 401 });
+      if ((name === "login" || name === "guest") && url === "/api/identity/session") return route.fulfill({ status: 401 });
       if (route.request().method() !== "GET" || !responses.has(url)) throw new Error("Неожиданный запрос " + url);
       return route.fulfill({ json: responses.get(url) });
     });

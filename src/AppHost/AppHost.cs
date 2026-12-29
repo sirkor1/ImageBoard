@@ -3,7 +3,10 @@ using Aspire.Hosting.ApplicationModel;
 var builder = DistributedApplication.CreateBuilder(args);
 
 const string DatabaseName = "imageboard";
-var postgres = builder.AddPostgres("postgres").WithImageTag("18");
+// Даже локальный сервер может вывести значения параметров и текст ошибочного SQL в Aspire.
+var postgres = builder.AddPostgres("postgres").WithImageTag("18")
+    .WithArgs("-c", "log_statement=none", "-c", "log_min_error_statement=panic",
+        "-c", "log_min_messages=panic", "-c", "log_parameter_max_length_on_error=0");
 var database = postgres.AddDatabase(DatabaseName);
 var endpoint = postgres.Resource.PrimaryEndpoint;
 var apiPassword = builder.AddParameter("imageboard-api-password",

@@ -21,7 +21,9 @@
 
 В [DVP-84](https://sirkor.atlassian.net/browse/DVP-84) реализовано [гостевое чтение](specifications/0021-guest-reading.md). Главная открывает «Горячее», в сообществе видны его публичные посты. При попытке записи гость выбирает вход или регистрацию.
 
-[Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts, Feed и Comments реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md).
+В [DVP-172](https://sirkor.atlassian.net/browse/DVP-172) обе ленты доступны из [общей шапки](specifications/0016-reading-interface.md). Логотип ведёт в «Горячее», а подпись ссылки на аккаунт зависит от состояния сессии.
+
+[Aspire запускает веб-клиент, API и PostgreSQL одной командой](specifications/0012-aspire-web.md). Для операций Identity, Users, Communities, Posts, Feed и Comments реализованы [структурированные логи, трассировки и метрики](specifications/0010-operation-telemetry.md). Для [DVP-163](https://sirkor.atlassian.net/browse/DVP-163) локально проверена [доставка журналов в Loki](../infrastructure/monitoring/README.md) с очисткой у источников. Проверка на стенде остаётся открытой.
 
 По [DVP-85](https://sirkor.atlassian.net/browse/DVP-85) восемь областей веб-клиента перенесены на [«Чтение»](specifications/0016-reading-interface.md). [Приёмка и известные ограничения](audits/dvp-103/README.md) отделены от задач по изменению сессий и серверных контрактов.
 
@@ -47,6 +49,8 @@
 В [DVP-139](specifications/0025-infrastructure.md) подготовлены инвентарь, роли и [копирование с DB-01 на MON-01](../infrastructure/backup/README.md) без S3. По DVP-138 согласован демостенд. Восстановление проверено в локальных контейнерах, цели восстановления на VPS ещё предстоит подтвердить.
 
 По [DVP-151](specifications/0026-hosted-wireguard.md) первый выпуск прошёл через GitHub и WireGuard. На двух локальных коммитах проверены последовательные выпуски и откат с одной установленной версией обработчика. Обновление обработчика и повторение проверки на VPS остаются отдельным этапом.
+
+По [DVP-171](https://sirkor.atlassian.net/browse/DVP-171) локально проверены экспорт метрик .NET и установка [дашбордов Grafana](../infrastructure/monitoring/README.md#дашборды-grafana) через Ansible. На стенде предстоит обновить API и применить роль monitoring на MON.
 
 ## 3. Медиа и события — запланирован
 

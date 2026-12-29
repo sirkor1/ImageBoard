@@ -176,7 +176,7 @@ for (const action of ["POST", "DELETE"]) {
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", { name: "Удалить" }).first().click();
     }
-    await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
     await expect(page.getByText("Рейтинг 2")).toHaveCount(3);
     await expect(page.locator(".rating [aria-pressed=true]")).toHaveCount(0);
   });

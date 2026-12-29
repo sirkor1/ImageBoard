@@ -2,6 +2,10 @@
 
 [ADR-0003](../docs/adr/0003-postgresql-migrations.md) · [DVP-59](https://sirkor.atlassian.net/browse/DVP-59)
 
+## Диагностика ошибок
+
+При отказе мигратор указывает этап. Для ошибки PostgreSQL ищи `SQLSTATE`, для сбоя выполнения goose — `version`. Если сервер вернул `position`, отсчёт идёт с единицы от начала ошибочного оператора. Например, для `22P02` проверь преобразование типа в SQL-файле с указанной версией. Значение, которое не удалось преобразовать, может содержать персональные данные. Мигратор исключает из журнала текст ошибки сервера, SQL, реквизиты подключения и пути. Для межмодульного ключа остаётся направление между известными схемами.
+
 ## Порядок запуска
 
 Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схемы `identity`, `users`, `communities`, `posts`, `comments`, `voting`, `moderation` и `reading_history` и ведут историю в `public.goose_db_version`. Затем последовательно применяются миграции [Identity](../src/Modules/Identity/Persistence/Migrations/), [Users](../src/Modules/Users/Persistence/Migrations/), [Communities](../src/Modules/Communities/Persistence/Migrations/), [Posts](../src/Modules/Posts/Persistence/Migrations/), [Comments](../src/Modules/Comments/Persistence/Migrations/), [Voting](../src/Modules/Voting/Persistence/Migrations/), [Moderation](../src/Modules/Moderation/Persistence/Migrations/) и [ReadingHistory](../src/Modules/ReadingHistory/Persistence/Migrations/) с отдельной историей `goose_db_version` в каждой схеме. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.

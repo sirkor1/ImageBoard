@@ -9,6 +9,7 @@ import threading
 import time
 
 import run
+import health
 import recovery
 import replace
 import restore_db
@@ -105,13 +106,16 @@ def handover():
     trial.reboot(replacement.profile())
     for i in range(60):
         try:
-            with connected() as nodes:
-                inspect(nodes[APP], "curl -fsS https://lab.invalid/ >/dev/null", "web")
+            health.https("lab.invalid")
             break
         except run.Blocked:
             if i == 59:
                 raise
             time.sleep(5)
+    with connected() as nodes:
+        demo = nodes[APP].inventory["all"]["vars"]["profiles"]["demo"]
+        health.api_probe(nodes[APP], demo["api_port"], "ready")
+        inspect(nodes[APP], "systemctl is-active --quiet certbot.timer", "certificate_timer")
     measure("reboot")
     replacement.seed()
     with connected() as nodes:

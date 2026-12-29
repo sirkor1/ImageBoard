@@ -77,6 +77,17 @@ def main():
             patch("builtins.input", side_effect=consent), redirect_stdout(output):
         code = run.main()
     report = clean(json.loads(output.getvalue().splitlines()[-1]))
+    if report["result"] != "blocked":
+        if case == "before":
+            expected = {"demo": ["APP-01", "DB-01", "MON-01"], "APP-01": ["APP-01"],
+                        "DB-01": ["APP-01:hold_api", "DB-01:restore", "MON-01:source_key", "APP-01:resume_api"],
+                        "MON-01": ["MON-01", "DB-01:receiver_key"]}
+            assert report["changes"] == expected[report["target"]]
+        if case == "install":
+            assert report["changes"] == ["DB-01", "MON-01"]
+            assert report["backup"] == "awaiting_first_night"
+        if case == "apply" and report["target"] == "MON-01":
+            assert report["archives"] == 1 and report["backup"] == "present"
     report.update(approvals=approvals, dispatches=dispatch.call_count, restores=load.call_count)
     print(json.dumps(report), flush=True)
     return code

@@ -67,12 +67,14 @@ function Invoke-Scenario([string]$Mode, [string]$Case, [string]$Target = '', [sw
         throw 'Отклонение затронуло другие службы.'
     }
     if ($Case -eq 'resume' -and (-not $report.resume -or ($report.approvals -join ',') -ne 'replace,enable_writes' -or
-        $report.rpo_seconds -notin (1..3600) -or $report.rto_seconds -le 0 -or $report.rto_seconds -gt 86400)) {
+        $report.rpo_seconds -le 0 -or $report.rpo_seconds -gt 3600 -or
+        $report.rto_seconds -le 0 -or $report.rto_seconds -gt 86400)) {
         throw 'Не подтверждены возобновление и показатели восстановления DB.'
     }
 }
 
 function Invoke-Matrix {
+    $script:labId = $null
     $pc = 'a'
     New-Workplace $pc
     $exchange = (New-Item -ItemType Directory -Path (Join-Path $run 'exchange')).FullName

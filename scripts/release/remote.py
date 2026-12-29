@@ -110,6 +110,14 @@ def operation_lock(base, scope):
     return locked(root)
 
 
+def check_revision(sha):
+    """entry.sh выбрал физический каталог. Все команды используют именно эту ревизию."""
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=15).strip()
+    if head != sha or subprocess.check_output(
+            ["git", "--no-optional-locks", "status", "--porcelain"], text=True, timeout=30):
+        raise ValueError("Локальная ревизия APP не совпадает с чистой копией запуска")
+
+
 def control(msg):
     # Установленный контроллер независимо сверяет git HEAD, параметры и план.
     env = dict(os.environ, GITHUB_REF="refs/heads/main", GITHUB_SHA=msg["sha"],
@@ -126,6 +134,7 @@ def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
         authenticate(scope, msg, WORKFLOWS[msg["operation"]])
+        check_revision(msg["sha"])
         check_environment(scope)
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":

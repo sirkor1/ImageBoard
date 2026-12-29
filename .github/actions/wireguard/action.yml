@@ -25,6 +25,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Проверить защиту выбранного окружения до подключения
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+      run: python3 -B scripts/release/check_environments.py --scope "$SCOPE"
     - name: Подготовить одноразовый клиент
       shell: bash
       run: |

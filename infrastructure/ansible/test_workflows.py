@@ -7,6 +7,16 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 class Workflows(unittest.TestCase):
+    def test_environment_checked_before_opening_tunnel_even_for_probe(self):
+        path = WORKFLOWS.parent / "actions/wireguard/action.yml"
+        steps = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
+        first = steps[0]
+        self.assertEqual(first.get("env"), {"SCOPE": "${{ inputs.scope }}"})
+        self.assertEqual(first["run"].strip(),
+                         'python3 -B scripts/release/check_environments.py --scope "$SCOPE"')
+        self.assertNotIn("continue-on-error", first)
+        self.assertNotIn("if", first)
+
     def test_only_manual_jobs_receive_transport(self):
         found = set()
         for path in WORKFLOWS.glob("*.yml"):

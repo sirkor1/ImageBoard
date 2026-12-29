@@ -11,6 +11,7 @@ import time
 
 from candidate import VERSION, require_main
 from images import validate, verify
+from postgres import CA_PATH, postgres_ca
 from publish import complete
 from schema import compatible, current, migrate, read, save
 from stand import wait_http
@@ -52,8 +53,13 @@ def compose(root, data, *args, **kwargs):
                API_ENV=str(root / "api.env"), WEB_PORT=str(config["webPort"]),
                API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
                WEB_IMAGE=data["images"]["web"])
-    return subprocess.run(["docker", "compose", "-p", config["project"],
-                           "-f", "infrastructure/release/app.yml", *args],
+    files = ["-f", "infrastructure/release/app.yml"]
+    ca = postgres_ca(root)
+    if ca:
+        files.extend(["-f", "infrastructure/release/postgres-ca.yml"])
+        env["PG_CA_FILE"] = str(ca)
+        env["API_CONNECTION"] += ";Root Certificate=" + CA_PATH
+    return subprocess.run(["docker", "compose", "-p", config["project"], *files, *args],
                           check=True, env=env, timeout=180, text=True, **kwargs)
 
 

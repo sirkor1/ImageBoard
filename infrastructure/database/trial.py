@@ -12,6 +12,8 @@ import time
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parents[1] / "scripts/release"))
+from schema import migrator
 
 
 def port():
@@ -36,7 +38,8 @@ def trial(image):
         shutil.copyfile(source / "exporter", root / "exporter")
         subprocess.run(["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
                         "-keyout", "server.key", "-out", "server.crt", "-days", "1",
-                        "-subj", "/CN=database"], check=True, cwd=source, stderr=subprocess.DEVNULL)
+                        "-subj", "/CN=database", "-addext", "subjectAltName=DNS:database"],
+                       check=True, cwd=source, stderr=subprocess.DEVNULL)
         phases = {k.split("/")[0] for k in json.loads((ROOT.parent / "release/migrations.json").read_text())}
         roles = {"ib_" + phase: secrets.token_hex(24) for phase in phases}
         roles["imageboard_api"] = secrets.token_hex(24)
@@ -53,21 +56,32 @@ def trial(image):
             return compose("exec", "-T", "-u", "postgres", "database", "psql", "-qXAt",
                            "-v", "ON_ERROR_STOP=1", "-d", env["DB_NAME"], data=query.encode()).decode().strip()
 
-        def migrate(mode):
-            keys = []
+        (root / "state").mkdir()
+        (root / "config.json").write_text(json.dumps({"network": name + "_default"}))
+        with (root / "roles.env").open("w", newline="\n") as connections:
             for phase in phases:
                 user = "ib_" + phase
                 key = "IMAGEBOARD_DSN_" + phase.upper()
-                env[key] = f"postgres://{user}:{roles[user]}@database/imageboard_test?sslmode=require"
-                keys.extend(["-e", key])
-            return docker("run", "--rm", "--network", name + "_default", *keys, image, "-phase", mode)
+                print(f"{key}=postgres://{user}:{roles[user]}@database/imageboard_test?sslmode=verify-full",
+                      file=connections)
+
+        def migrate(mode):
+            return migrator(root, image, mode)
 
         recovered = name + "-recovered"
         docker("volume", "create", volume)
         try:
             compose("up", "-d", "--wait", "--wait-timeout", "90")
+            try:
+                migrate("history")
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("Мигратор принял недоверенный сертификат")
+            shutil.copyfile(source / "server.crt", source / "pg-ca.pem")
+            (source / "pg-ca.pem").chmod(0o600)
             migrate("release")
-            assert len(json.loads(migrate("history"))) == 30
+            assert len(migrate("history")) == 30
             assert sql("select pg_has_role('ib_backup','pg_read_all_data','member') and "
                        "pg_has_role('ib_exporter','pg_monitor','member')") == "t"
             assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
@@ -76,7 +90,7 @@ def trial(image):
             compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "database")
             assert sql("set role imageboard_api; select count(*) from identity.accounts") == "1"
             print("OK: roles, SQL, persistence. Size, index, WAL, temp:", sql((ROOT/"measure.sql").read_text()))
-            original = json.loads(migrate("history"))
+            original = migrate("history")
             dump = compose("exec", "-T", "-u", "postgres", "database", "bash",
                            "/opt/ib/dump.sh", env["DB_NAME"])
             assert dump.startswith(b"PGDMP")
@@ -99,7 +113,7 @@ def trial(image):
             assert sql("select to_regclass('identity.accounts') is null") == "t"
             compose("exec", "-T", "-u", "postgres", "database", "pg_restore", "--exit-on-error",
                     "--single-transaction", "-d", env["DB_NAME"], data=restored)
-            assert json.loads(migrate("history")) == original
+            assert migrate("history") == original
             assert sql("set role imageboard_api; select username from identity.accounts") == "fixture"
             assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
             with urlopen(f"http://127.0.0.1:{env['EXPORTER_PORT']}/metrics", timeout=10) as metrics:

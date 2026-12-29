@@ -7,9 +7,14 @@ from remote import check_environment
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--production", action="store_true", help="проверить также отдельный production")
     scopes = ["staging", "infra-plan", "infra-apply"]
-    if parser.parse_args().production:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--production", action="store_true", help="проверить также отдельный production")
+    group.add_argument("--scope", choices=[*scopes, "production"], help="проверить один профиль")
+    args = parser.parse_args()
+    if args.scope:
+        scopes = [args.scope]
+    elif args.production:
         scopes.append("production")
     failed = False
     for scope in scopes:

@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import check_environments
 import remote
 from deploy import locked
 from schema import catalog
@@ -23,6 +25,32 @@ def encoded(data):
 
 
 class Remote(unittest.TestCase):
+    def test_runner_checks_only_the_selected_environment_and_fails_closed(self):
+        with patch("sys.argv", ["check_environments.py", "--scope", "infra-plan"]), \
+                patch.object(check_environments, "check_environment") as check:
+            self.assertEqual(check_environments.main(), 0)
+            check.assert_called_once_with("infra-plan")
+            check.side_effect = ValueError()
+            self.assertEqual(check_environments.main(), 1)
+
+    def test_installed_copy_must_match_the_authorized_revision(self):
+        with TemporaryDirectory() as folder, patch.object(remote, "ROOT", Path(folder)), \
+                patch.object(remote, "authenticate"), patch.object(remote, "check_environment"), \
+                patch.object(remote, "public"), patch.object(remote, "check_run"), \
+                patch.object(remote, "rollback") as rollback:
+            root = Path(folder) / "staging"
+            root.mkdir()
+            (root / "environment.lock").touch()
+            msg = request(operation="rollback", version="v0.1.0")
+            for head, changes in (("b"*40, ""), (msg["sha"], " M scripts/release/deploy.py")):
+                with patch("remote.subprocess.check_output", side_effect=[head+"\n", changes]), \
+                        self.assertRaisesRegex(ValueError, "ревиз"):
+                    remote.dispatch("staging", msg)
+            rollback.assert_not_called()
+            with patch("remote.subprocess.check_output", side_effect=[msg["sha"]+"\n", ""]):
+                remote.dispatch("staging", msg)
+            rollback.assert_called_once()
+
     def test_scope_binds_peer_command_and_request(self):
         data = request()
         self.assertEqual(remote.parse("staging", "imageboard", encoded(data)), data)

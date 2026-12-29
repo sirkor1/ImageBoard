@@ -50,6 +50,8 @@
 
 По [DVP-151](specifications/0026-hosted-wireguard.md) первый выпуск прошёл через GitHub и WireGuard. На двух локальных коммитах проверены последовательные выпуски и откат с одной установленной версией обработчика. Обновление обработчика и повторение проверки на VPS остаются отдельным этапом.
 
+Для [DVP-152](https://sirkor.atlassian.net/browse/DVP-152) в [DVP-153](https://sirkor.atlassian.net/browse/DVP-153) подготовлен [проект CI/CD](adr/0013-cicd-operations.md). В DVP-164 и DVP-165 реализованы [единый вход, проверка и первичная настройка доступа](../infrastructure/bootstrap/README.md). В DVP-166 подключены роли установки и первый выпуск с проверкой на изолированных ВМ. В DVP-167 добавлена [точечная донастройка](../infrastructure/bootstrap/README.md#донастройка-стенда) существующего стенда. В DVP-168 реализована [замена APP и MON](../infrastructure/bootstrap/README.md#замена-app-или-mon). В DVP-169 на трёх изолированных ВМ проверена [замена DB из архива MON](../infrastructure/bootstrap/README.md#замена-db-из-архива-mon). В DVP-170 [сквозная проверка](../infrastructure/bootstrap/README.md#результаты-dvp-170) прошла на трёх ВМ с двумя чистыми клонами на одном ПК. [Один запуск GitHub](specifications/0027-cicd-operations.md) должен применить согласованные изменения инфраструктуры и выпустить приложение при выключенном ПК оператора. [Переход](superpowers/plans/2026-12-29-dvp-153.md) требует отдельной проверки выпуска и допуска к VPS.
+
 По [DVP-171](https://sirkor.atlassian.net/browse/DVP-171) локально проверены экспорт метрик .NET и установка [дашбордов Grafana](../infrastructure/monitoring/README.md#дашборды-grafana) через Ansible. На стенде предстоит обновить API и применить роль monitoring на MON.
 
 ## 3. Медиа и события — запланирован

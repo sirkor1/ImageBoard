@@ -1,0 +1,123 @@
+#requires -Version 7.0
+param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
+      [switch]$Matrix, [switch]$Cached)
+$ErrorActionPreference = 'Stop'
+$root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
+$endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
+$localSocket = '^(npipe:////\./pipe/|unix:///)'
+if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
+    ($env:DOCKER_HOST -and $env:DOCKER_HOST -notmatch $localSocket)) {
+    throw 'Для испытаний нужен локальный Docker.'
+}
+
+if ($Cached -and -not $Matrix) { throw 'Кэш образов поддерживается только в -Matrix.' }
+if ($Matrix -and ($Install -or $Reconcile -or $Replace -or $RestoreDB)) {
+    throw 'Для всей матрицы укажите только -Matrix.'
+}
+if ($Cached) {
+    $image = 'ib-lab:166'
+} else {
+    docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
+    if ($LASTEXITCODE) { throw 'Не удалось собрать Ansible.' }
+    $image = docker build --quiet (Join-Path $PSScriptRoot 'lab')
+    if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
+}
+
+$mounts = @()
+foreach ($directory in 'infrastructure','scripts/release','.github/actions','.github/workflows') {
+    $source = Join-Path $root $directory
+    $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
+}
+$module = 'lab.trial'
+$images = $null
+$storage = Join-Path $root 'artifacts/vm'
+if ($Matrix) {
+    $commonDir = git -C $root rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE) { throw 'Не удалось определить путь репозитория.' }
+    $storage = Join-Path (Get-Item -LiteralPath $commonDir -Force).Parent.Parent.FullName 'ImageBoardLab'
+    if (Test-Path -LiteralPath (Join-Path $storage '.git')) { throw 'Хранилище ВМ должно быть вне Git.' }
+    . (Join-Path $PSScriptRoot 'lab/Matrix.ps1')
+    $commit = Get-MatrixCommit $root
+}
+$run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid().ToString('N')))
+$disks = $null
+$nodes = @('APP-01','DB-01','MON-01')
+if ($Matrix) { $nodes += 'APP-01-new','DB-01-new','MON-01-new' }
+elseif ($RestoreDB) { $nodes += 'DB-01-new' }
+elseif ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
+try {
+    $disks = New-Item -ItemType Directory -Path (Join-Path $run 'disks')
+    foreach ($node in $nodes) {
+        $file = New-Item -ItemType File -Path (Join-Path $disks "$node.raw")
+        # Docker Desktop не сохраняет разреженность при создании файла через bind mount.
+        if ($IsWindows) {
+            fsutil.exe sparse setflag $file.FullName | Out-Null
+            if ($LASTEXITCODE) { throw "Не удалось включить разреженное хранение $node." }
+        }
+    }
+    $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
+    if ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
+        $module = if ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+        $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
+        $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
+        $collector = 'otel/opentelemetry-collector-contrib:0.132.0'
+        $groups = @{
+            'APP-01' = $common + @($collector)
+            'DB-01' = $common + @('postgres:18','quay.io/prometheuscommunity/postgres-exporter:v0.17.1')
+            'MON-01' = $common + @($collector,'prom/prometheus:v3.5.0','grafana/loki:3.5.3',
+                                   'prom/blackbox-exporter:v0.27.0','grafana/grafana:12.1.0')
+        }
+        foreach ($ref in ($groups.Values | ForEach-Object { $_ } | Sort-Object -Unique)) {
+            docker image inspect $ref --format '{{.Id}}' 2>$null | Out-Null
+            if ($LASTEXITCODE) {
+                if ($Cached) { throw "В кэше нет $ref" }
+                docker pull --quiet $ref
+                if ($LASTEXITCODE) { throw "Недоступен образ $ref" }
+            }
+        }
+        $groups['release'] = foreach ($name in 'api','web','migrator') {
+            $ref = "ib-${name}:dvp166"
+            if ($Cached) {
+                docker image inspect $ref --format '{{.Id}}' | Out-Null
+            } else {
+                docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+            }
+            if ($LASTEXITCODE) { throw "Ошибка сборки $name" }
+            $ref
+        }
+        foreach ($role in $groups.Keys) {
+            $refs = $groups[$role]
+            docker image save -o (Join-Path $images "$role.tar") @refs
+            if ($LASTEXITCODE) { throw "Не удалось создать кэш для $role" }
+        }
+        $mounts += @('--mount', "type=bind,source=$($images.FullName),target=/images,readonly")
+    }
+    if ($Matrix) {
+        Invoke-Matrix
+        $code = 0
+    } else {
+        docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image python -u -m $module
+        $code = $LASTEXITCODE
+    }
+} finally {
+    if ($run.Parent.FullName -ne $storage -or $run.Name -notmatch '^[0-9a-f]{32}$') {
+        throw 'Некорректный каталог временных дисков ВМ.'
+    }
+    if ($Matrix) { Remove-MatrixLab }
+    if ($disks) {
+        foreach ($node in $nodes) {
+            $path = Join-Path $disks "$node.raw"
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        }
+        [IO.Directory]::Delete($disks.FullName, $false)
+    }
+    if ($images) {
+        foreach ($name in 'APP-01.tar','DB-01.tar','MON-01.tar','release.tar') {
+            $path = Join-Path $images $name
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        }
+        [IO.Directory]::Delete($images.FullName, $false)
+    }
+    [IO.Directory]::Delete($run.FullName, $false)
+}
+if ($code) { throw 'Ошибка приёмки на изолированных ВМ.' }

@@ -3,12 +3,8 @@ on:
   pull_request:
     paths:
       - 'infrastructure/**'
-      - '.github/actions/wireguard/**'
-      - '.github/workflows/check-access.yml'
-      - '.github/workflows/create-release.yml'
-      - '.github/workflows/publish-release.yml'
-      - '.github/workflows/rollback.yml'
-      - '.github/workflows/infrastructure.yml'
+      - '.github/actions/**'
+      - '.github/workflows/**'
       - 'scripts/release/**'
   workflow_dispatch:
     inputs:
@@ -53,6 +49,9 @@ jobs:
         run: |
           docker build -t ib-backup:139 infrastructure/backup
           docker run --rm --network none -v "$PWD:/work:ro" ib-backup:139 python -B -m unittest -v
+      - name: Подготовка стенда из чистого клона без подключения к VPS
+        shell: pwsh
+        run: ./infrastructure/bootstrap/Test.ps1
       - name: Проверить протокол выпуска и ограниченный SSH без VPN и рабочих ключей
         run: |
           python3 -B -m unittest discover -s scripts/release -v

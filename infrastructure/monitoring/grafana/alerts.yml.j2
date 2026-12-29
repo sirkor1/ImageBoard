@@ -8,7 +8,7 @@ contactPoints:
         disableResolveMessage: false
         settings:
           bottoken: {{ telegram_token | to_json }}
-          chatid: {{ telegram_chat | to_json }}
+          chatid: {{ telegram_chat | string | to_json }}
           message: '{{ "{{ .Status }} ImageBoard {{ range .Alerts }}{{ .Labels.incident }} {{ with .Labels.deployment_environment }}{{ . }} {{ end }}{{ end }}" }}'
 policies:
   - orgId: 1

@@ -28,6 +28,7 @@ cat > /run/ansible/local.yml <<'PLAYBOOK'
   serial: 1
   vars:
     target: demo
+    operation: backup
     profile: "{{ profiles.demo }}"
     secret_source: /run
     db_ip: 127.0.0.1
@@ -48,7 +49,7 @@ visudo -c -q
 systemd-analyze verify imageboard-backup.timer imageboard-backup.service imageboard-dump.service
 schedule=$(sed -n 's/^OnCalendar=//p' /etc/systemd/system/imageboard-backup.timer)
 TZ=UTC systemd-analyze calendar --base-time='2026-01-01 02:01:00 UTC' "$schedule" | grep '2026-01-02 02:00:00 UTC'
-grep -qx 'Persistent=true' /etc/systemd/system/imageboard-backup.timer
+grep -qx 'Persistent=false' /etc/systemd/system/imageboard-backup.timer
 
 # На границе docker exec подставляем подлинный результат dump.sh из PostgreSQL 18.
 # Docker socket не подключается. Остальной конвейер работает без подмен.
@@ -76,13 +77,24 @@ copy() {
     runuser -u ib_archive -- "${command[@]}"
 }
 copy
-for i in 1 2 3; do copy; done
+stamp=/var/lib/imageboard-last-dump
+first=$(cat "$stamp")
+if copy; then exit 1; fi
+test "$first" = "$(cat "$stamp")"
+# Моделируем следующие сутки без смены системного времени.
+next_day() {
+    echo "$(( $(date +%s) - 86400 ))" > "$stamp"
+}
+for i in 1 2 3; do next_day; copy; done
 test "$(find "$store" -name '*.dump.age' | wc -l)" = 3
 before=$(ls "$store")
+next_day
 touch /run/fail-after-output
 if copy; then exit 1; fi
 grep -qx 'imageboard_backup_last_run_success 0' "$metrics/backup.prom"
 unlink /run/fail-after-output
+if copy; then exit 1; fi
+next_day
 pin /run/demo/monitoring/pull.pub
 if copy; then exit 1; fi
 test "$before" = "$(ls "$store")"
@@ -90,6 +102,7 @@ pin /etc/ssh/ssh_host_ed25519_key.pub
 # Попытка передать собственную команду всё равно запускает только экспорт.
 runuser -u ib_archive -- ssh -F "$cfg/client.conf" -nT source 'echo unexpected' > /run/forced.age
 grep -aq '^age-encryption.org/v1' /run/forced.age
+next_day
 copy
 grep -qx 'imageboard_backup_last_run_success 1' "$metrics/backup.prom"
 test "$(ls -A "$store" | wc -l)" = 3

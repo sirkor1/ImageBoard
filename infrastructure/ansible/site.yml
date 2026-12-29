@@ -31,16 +31,46 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
+    - name: Подготовить учётные записи и зависимости первого входа
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: access
+      when: operation == 'access_prepare'
+    - name: Предоставить или отозвать временную команду первой установки
+      ansible.builtin.import_role:
+        name: application
+        tasks_from: first_release
+      when: operation in ['stage_release', 'close_release'] and 'application' in group_names
+    - name: Применить или вернуть одно согласованное изменение
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: reconcile
+      when: operation == 'reconcile'
+    - name: Вернуть проверенную версию на заменённый APP
+      ansible.builtin.include_role:
+        name: application
+        tasks_from: restore
+      when: operation == 'restore_app' and inventory_hostname == 'APP-01'
+    - name: Закрыть запись или переключить восстановленную DB
+      ansible.builtin.include_role:
+        name: database
+        tasks_from: recovery
+      when: operation in ['db_hold', 'db_start', 'db_restart', 'db_stamp', 'db_read', 'db_visibility', 'db_write', 'db_pin']
+    - name: Восстановить архивы или переключить получателя
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: replace
+      when: operation in ['restore_archives', 'authorize_receiver', 'enable_receiver']
   roles:
     - role: network
-      when: operation in ['address', 'restrict']
+      when: operation in ['address', 'restrict', 'access_prepare', 'access_trial', 'access_confirm']
     - role: base
       when: operation in ['bootstrap', 'maintain']
     - role: database
-      when: operation == 'database' and 'database' in group_names
+      when: operation in ['database', 'install'] and 'database' in group_names
     - role: application
-      when: operation == 'application' and 'application' in group_names
+      when: operation in ['application', 'install'] and 'application' in group_names
     - role: monitoring
-      when: operation == 'monitoring'
+      when: operation in ['monitoring', 'install']
     - role: backup
-      when: operation == 'backup'
+      when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)

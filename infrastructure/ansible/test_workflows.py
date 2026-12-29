@@ -17,6 +17,14 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("continue-on-error", first)
         self.assertNotIn("if", first)
 
+    def test_install_never_reserves_a_version_or_receives_write_permissions(self):
+        path = WORKFLOWS / "create-release.yml"
+        jobs = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.assertIn("inputs.install_id == ''", jobs["plan"]["if"])
+        self.assertIn("inputs.install_id != ''", jobs["install"]["if"])
+        self.assertEqual(jobs["install"]["environment"], "staging")
+        self.assertEqual(jobs["install"]["permissions"], {"contents": "read", "id-token": "write"})
+
     def test_only_manual_jobs_receive_transport(self):
         found = set()
         for path in WORKFLOWS.glob("*.yml"):
@@ -42,6 +50,6 @@ class Workflows(unittest.TestCase):
                     else:
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
                         self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))
-        self.assertEqual(found, {("create-release", "deploy"), ("publish-release", "apply"),
+        self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"), ("publish-release", "apply"),
                                  ("rollback", "apply"), ("infrastructure", "control"),
                                  ("check-access", "probe")})

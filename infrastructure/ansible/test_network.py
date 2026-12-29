@@ -6,6 +6,24 @@ from inventory import validate
 
 
 class NetworkTests(unittest.TestCase):
+    def test_operator_and_ci_have_separate_paths_before_the_default_drop(self):
+        source = yaml.safe_load(Path("inventory.yml").read_text())
+        ips = validate(source, "demo")
+        template = Environment(undefined=StrictUndefined).from_string(
+            Path("roles/network/templates/access.nft.j2").read_text())
+        for role, address in zip(ips, ("10.20.0.1", "10.20.0.10", "10.20.0.11")):
+            rules = template.render(group_names=[role], private_interface="eth1", vpn_interface="wg0",
+                                    app_ip=ips["application"], db_ip=ips["database"],
+                                    mon_ip=ips["monitoring"], profiles=source["all"]["vars"]["profiles"],
+                                    access_address=address, access_phase="trial",
+                                    access_source="192.0.2.1")
+            self.assertIn(f'ip saddr 10.20.0.2 ip daddr {address} tcp dport 22 accept', rules)
+            self.assertIn(f'ip saddr 10.20.0.5-10.20.0.6 ip daddr {address} tcp dport 22 accept', rules)
+            self.assertEqual("ip saddr 10.20.0.3-10.20.0.4" in rules, role == "application")
+            self.assertLess(rules.index("iifname \"wg0\" drop"), rules.index("fib daddr"))
+            self.assertIn("ip saddr @recovery", rules)
+            self.assertIn("ip saddr @hold", rules)
+
     def test_duplicate_ip(self):
         source = yaml.safe_load(Path("inventory.yml").read_text())
         source["all"]["children"]["database"]["hosts"]["DB-01"]["ansible_host"] = "10.10.0.10"

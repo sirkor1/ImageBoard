@@ -23,7 +23,7 @@
     argv: [python3, "{{ profile.root }}/disk.py", /var/lib/docker, "{{ peak_bytes | mandatory }}"]
   changed_when: false
 - name: Создать постоянный том только при первоначальной установке
-  ansible.builtin.command: "docker volume create {{ profile.db_volume }}"
+  ansible.builtin.command: "docker volume create {{ '--label ib.install=' + install_id if install_id is defined else '' }} {{ profile.db_volume }}"
   args:
     creates: "/var/lib/docker/volumes/{{ profile.db_volume }}"
   when: initial_volume | default(false) | bool

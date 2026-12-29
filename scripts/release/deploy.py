@@ -176,7 +176,41 @@ def release(root, directory, data, repository, api=None, *, reviewed_schema=None
     complete(root, data["version"], api)
 
 
-if __name__ == "__main__":
+def first_install(request=None):
+    """Однократная поставка через тот же deploy, без назначения нового номера."""
+    from identity import authenticate
+
+    root = Path("/srv/imageboard/staging")
+    repository = "ghcr.io/sirkor1/imageboard"
+    data = read(Path("candidate/manifest.json"))
+    reviewed = read(Path("infrastructure/release/migrations.json"))
+    if data["schema"] != reviewed:
+        raise ValueError("Каталог установки не совпадает с выбранным комплектом")
+    if request is None:
+        preflight(root, data, repository)
+        return
+    message = json.loads(sys.stdin.buffer.read(65537))
+    if (set(message) != {"operation", "run", "sha", "attempt", "target", "request", "oidc"}
+            or message["operation"] != "install" or message["target"] != "staging"
+            or message["request"] != request or message["sha"] != read(Path("main.json"))):
+        raise ValueError("Другой план установки")
+    authenticate("staging", message, "create-release")
+    with locked(root):
+        path = root / "state/current.json"
+        if path.exists():
+            if read(path) != data:
+                raise ValueError("На APP уже есть другой выпуск")
+            confirm(root, data, preflight(root, data, repository))
+            return
+        proof = deploy(root, data, repository, reviewed_schema=reviewed)
+        save(root / "state/installation.json", proof)
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--pull-install"]:
+    first_install()
+elif __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--install":
+    first_install(sys.argv[2])
+elif __name__ == "__main__":
     require_main(os.environ["GITHUB_REF"])
     target = sys.argv[1]
     if target not in ("staging", "production"):

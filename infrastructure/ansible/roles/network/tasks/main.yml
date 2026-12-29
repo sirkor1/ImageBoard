@@ -1,5 +1,9 @@
+- name: Настроить и проверить переход на закрытый путь
+  ansible.builtin.include_tasks: access.yml
+  when: operation in ['access_prepare', 'access_trial', 'access_confirm']
+
 - name: Подготовить адрес приватного интерфейса Ubuntu с networkd
-  when: operation == 'address'
+  when: operation in ['address', 'access_prepare']
   block:
     - name: Проверить имя интерфейса
       ansible.builtin.stat:
@@ -16,6 +20,9 @@
         content: |
           [Match]
           Name={{ private_interface }}
+          {% if operation == 'access_prepare' %}
+          MACAddress={{ access_mac }}
+          {% endif %}
           [Network]
           Address={{ ansible_host }}/24
           DHCP=no

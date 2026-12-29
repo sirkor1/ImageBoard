@@ -1,0 +1,89 @@
+---
+- name: Разрешить временный вход только для первой установки demo
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - release_peer is match('^[a-zA-Z0-9+/]{43}=$')
+      - install_id is match('^[0-9a-f]{64}$')
+- name: Открыть ограниченную команду для одного согласованного комплекта
+  when: operation == 'stage_release'
+  block:
+    - name: Подготовить одноразовый каталог поставки
+      ansible.builtin.file:
+        path: /run/imageboard-install
+        state: directory
+        owner: root
+        group: ib_release
+        mode: '0750'
+    - name: Установить проверенные Compose, код выпуска и выбранный манифест
+      ansible.builtin.unarchive:
+        src: "{{ bundle }}"
+        dest: /run/imageboard-install
+        owner: root
+        group: ib_release
+    - name: Разрешить выпуску только чтение пакетов GHCR
+      ansible.builtin.copy:
+        dest: /run/imageboard-install/config.json
+        content: "{{ registry_config | to_json }}"
+        owner: root
+        group: ib_release
+        mode: '0640'
+      no_log: true
+      diff: false
+    - name: Проверить получение образов до запроса допуска
+      ansible.builtin.command:
+        argv: [runuser, -u, ib_release, --, env, DOCKER_CONFIG=/run/imageboard-install,
+               /usr/bin/python3, -B, scripts/release/deploy.py, --pull-install]
+        chdir: /run/imageboard-install
+      changed_when: false
+    - name: Ограничить вход учётной записи выпуска
+      ansible.builtin.blockinfile:
+        path: /etc/ssh/sshd_config
+        marker: "# {mark} ImageBoard installation"
+        validate: /usr/sbin/sshd -t -f %s
+        block: |
+          Match User ib_release
+              AuthenticationMethods publickey
+              AuthorizedKeysFile /run/imageboard-install/authorized_keys
+              DisableForwarding yes
+              PermitTTY no
+              PermitUserRC no
+          Match all
+      register: ssh_policy
+    - name: Включить ограничения до предоставления доступа
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: ssh_policy.changed
+    - name: Закрепить команду и срок действия открытого ключа
+      ansible.builtin.copy:
+        dest: /run/imageboard-install/authorized_keys
+        content: |
+          from="10.20.0.3",restrict,expiry-time="{{ expires }}",command="cd /run/imageboard-install && DOCKER_CONFIG=/run/imageboard-install /usr/bin/python3 -B scripts/release/deploy.py --install {{ install_id }}" {{ release_ssh }}
+        mode: '0644'
+    - name: Подключить только профиль staging до окончания установки
+      ansible.builtin.command:
+        argv: [wg, set, "{{ vpn_interface }}", peer, "{{ release_peer }}", allowed-ips, 10.20.0.3/32]
+    - name: Добавить обратный маршрут одноразового клиента
+      ansible.builtin.command:
+        argv: [ip, route, replace, 10.20.0.3/32, dev, "{{ vpn_interface }}"]
+- name: Отозвать временный доступ независимо от результата
+  when: operation == 'close_release'
+  block:
+    - name: Удалить одноразовую команду и доступ к реестру
+      ansible.builtin.file:
+        path: /run/imageboard-install
+        state: absent
+    - name: Закрыть туннель выпуска
+      ansible.builtin.command:
+        argv: [wg, set, "{{ vpn_interface }}", peer, "{{ release_peer }}", remove]
+    - name: Удалить временный маршрут
+      ansible.builtin.shell: |
+        if ip route show 10.20.0.3/32 dev {{ vpn_interface }} | grep -q .; then
+          ip route del 10.20.0.3/32 dev {{ vpn_interface }}
+        fi
+    - name: Подтвердить отзыв доступа
+      ansible.builtin.shell: |
+        test ! -e /run/imageboard-install && peers=$(wg show {{ vpn_interface }} peers) &&
+        ! printf '%s\n' "$peers" | grep -Fxq '{{ release_peer }}'
+      changed_when: false

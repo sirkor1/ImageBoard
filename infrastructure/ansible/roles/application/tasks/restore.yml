@@ -1,0 +1,82 @@
+---
+- name: Проверить назначение и том установки
+  ansible.builtin.command:
+    argv: [docker, volume, inspect, "{{ profile['keys'] }}"]
+  register: restored_volume
+  changed_when: false
+- name: Запретить запись поверх чужих ключей
+  ansible.builtin.assert:
+    that:
+      - target == 'demo' and inventory_hostname == 'APP-01'
+      - (restored_volume.stdout | from_json | first).Labels['ib.install'] == expected_install
+      - (restored_volume.stdout | from_json | first).Mountpoint == '/var/lib/docker/volumes/' + profile['keys'] + '/_data'
+- name: Вернуть файлы ключей и историю до запуска приложения
+  ansible.builtin.copy:
+    src: "{{ restore_dir }}/{{ item.source }}/"
+    dest: "{{ item.dest }}/"
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: '0600'
+    directory_mode: '0700'
+    force: false
+  loop:
+    - {source: keys, dest: "/var/lib/docker/volumes/{{ profile['keys'] }}/_data", owner: '1654'}
+    - {source: history, dest: "{{ profile.root }}/state", owner: ib_release}
+  no_log: true
+  diff: false
+- name: Проверить и запустить опубликованные образы без миграций
+  block:
+    - name: Подготовить временный каталог штатного кода выпуска
+      ansible.builtin.file:
+        path: /run/imageboard-restore
+        state: directory
+        owner: root
+        group: ib_release
+        mode: '0750'
+    - name: Передать проверенный комплект восстановления
+      ansible.builtin.unarchive:
+        src: "{{ bundle }}"
+        dest: /run/imageboard-restore
+        owner: root
+        group: ib_release
+    - name: Временно предоставить чтение реестра
+      ansible.builtin.copy:
+        dest: /run/imageboard-restore/config.json
+        content: "{{ registry_config | to_json }}"
+        owner: root
+        group: ib_release
+        mode: '0640'
+      no_log: true
+      diff: false
+    - name: Сверить digest, метки образов и историю goose перед запуском API и Web
+      ansible.builtin.command:
+        chdir: /run/imageboard-restore
+        argv:
+          - runuser
+          - -u
+          - ib_release
+          - --
+          - env
+          - DOCKER_CONFIG=/run/imageboard-restore
+          - /usr/bin/python3
+          - -B
+          - -c
+          - |
+            import sys
+            sys.path.insert(0, "scripts/release")
+            import deploy
+            root = deploy.Path("/srv/imageboard/staging")
+            data = deploy.read(deploy.Path("candidate/manifest.json"))
+            with deploy.locked(root):
+                if deploy.read(root / "state/current.json") != data:
+                    raise ValueError("release_history")
+                ids = deploy.preflight(root, data, "ghcr.io/sirkor1/imageboard")
+                if deploy.current(root, data["images"]["migrator"]) != data["schema"]:
+                    raise ValueError("schema_history")
+                deploy.replace(root, data)
+                deploy.confirm(root, data, ids)
+  always:
+    - name: Отозвать временный доступ к реестру
+      ansible.builtin.file:
+        path: /run/imageboard-restore
+        state: absent

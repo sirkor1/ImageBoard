@@ -1,0 +1,106 @@
+---
+- name: Проверить доверие к роли и совпадение интерфейса
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - console_verified | default(false) | bool
+      - private_nic_verified | default(false) | bool
+      - access_node == inventory_hostname
+      - operation == 'access_prepare' or second_vpn_session | default(false) | bool
+- name: Подготовить независимое соединение с оператором
+  when: operation == 'access_prepare'
+  block:
+    - name: Записать конфигурацию интерфейса выбранного узла
+      ansible.builtin.copy:
+        dest: "/etc/wireguard/{{ vpn_interface }}.conf"
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          [Interface]
+          Address = {{ access_address }}/32
+          ListenPort = 51820
+          PrivateKey = {{ access_private_key }}
+          {% for peer in access_users.values() %}
+
+          [Peer]
+          PublicKey = {{ peer.wireguard }}
+          AllowedIPs = {{ peer.address }}/32
+          {% endfor %}
+      no_log: true
+      diff: false
+    - name: Поднять туннель с сохранением после перезагрузки
+      ansible.builtin.systemd_service:
+        name: "wg-quick@{{ vpn_interface }}"
+        state: started
+        enabled: true
+- name: Пробное ограничение с временным возвратом к исходному адресу
+  when: operation == 'access_trial'
+  block:
+    - name: Проверить и сохранить постоянные правила без временных разрешений
+      ansible.builtin.template:
+        src: access.nft.j2
+        dest: /etc/imageboard.nft
+        mode: '0600'
+        validate: /usr/sbin/nft --check --file %s
+    - name: Устанавливать постоянные правила при загрузке до SSH и Docker
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/imageboard-access.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=ImageBoard ingress
+          Before=docker.service ssh.service ssh.socket
+          After=nftables.service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f /etc/imageboard.nft
+          ExecReload=/usr/sbin/nft -f /etc/imageboard.nft
+          [Install]
+          WantedBy=multi-user.target
+    - name: Включить загрузку только проверенного набора
+      ansible.builtin.systemd_service:
+        name: imageboard-access
+        enabled: true
+        daemon_reload: true
+    - name: Проверить временный набор с ограниченным сроком действия
+      ansible.builtin.template:
+        src: access.nft.j2
+        dest: /run/imageboard-trial.nft
+        mode: '0600'
+        validate: /usr/sbin/nft --check --file %s
+      vars:
+        access_phase: trial
+    - name: Выполнить пробное переключение одной транзакцией
+      ansible.builtin.command: /usr/sbin/nft -f /run/imageboard-trial.nft
+      changed_when: true
+- name: Закрыть начальный вход после нового подключения
+  when: operation == 'access_confirm'
+  block:
+    - name: Удалить временные разрешения
+      ansible.builtin.systemd_service:
+        name: imageboard-access
+        state: reloaded
+    - name: Запретить вход начальной учётной записи через SSH
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-imageboard-initial.conf
+        content: "DenyUsers {{ access_initial_user }}\n"
+        mode: '0644'
+        validate: /usr/sbin/sshd -t -f %s
+    - name: Проверить итоговые правила SSH
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+    - name: Закрыть начальный путь
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+    - name: Удалить пробную конфигурацию
+      ansible.builtin.file:
+        path: /run/imageboard-trial.nft
+        state: absent
+    - name: Зафиксировать подтверждённый переход
+      ansible.builtin.copy:
+        dest: /etc/ssh/imageboard/confirmed
+        mode: '0644'
+        content: "{{ access_revision }}\n"

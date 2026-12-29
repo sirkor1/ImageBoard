@@ -1,0 +1,359 @@
+"""Общий расчёт Reconcile. Изменение SHA само по себе не даёт права на запись."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import re
+import select
+import shlex
+import subprocess
+
+from jinja2 import Environment, StrictUndefined
+
+from control import fingerprint
+from inputs import ANSIBLE, read_yaml, require
+from install import inspect
+from manifest import APP, DB, MON, ROOT, TELEMETRY, build
+from operations import Blocked
+
+# Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
+TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
+           (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
+
+
+def revision(content, secret=None):
+    if secret is not None:
+        # Совпадает с lookup('file') | hash в роли monitoring.
+        content = content.rstrip() + secret
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def verify_volume(volume, name, service, path, expected):
+    require(volume["name"] == name and volume["consumer"] == service and volume["number"] == 1
+            and volume["destination"] == path and volume["writable"] and volume["populated"]
+            and volume["created"] and (not volume["owner"] if expected is None else
+            volume["owner"] + "@" + volume["created"] == expected), "volume_ownership")
+
+
+def build_plan(desired, facts, inputs, secrets):
+    changes = []
+    for node, unit, service in TARGETS:
+        if node == DB:
+            if facts[node]["forwarding"]:
+                changes.append(dict(node=node, unit=unit, action="stop", service=service))
+            continue
+        item = facts[node]["units"][unit]
+        content = desired[node][unit]
+        digest = revision(content)
+        label = revision(content, secrets[node]) if unit != "nginx" else ""
+        labels = {label}
+        if unit != "nginx":
+            labels.add(revision(content.replace("\n", "\r\n"), secrets[node]))
+        if item["digest"] != digest or item["label"] not in labels or item["pending"] or not item["live"]:
+            action = "reload" if unit == "nginx" else "recreate"
+            if unit != "nginx" and item["pending"] and item["live"] and item["digest"] == digest and item["label"] == label:
+                action = "verify"
+            changes.append(dict(node=node, unit=unit, action=action, service=service, before=item["digest"],
+                                after=digest, label=label, resume=item["pending"]))
+    return {"changes": changes, "fingerprint": fingerprint([inputs, facts, desired, changes, secrets])}
+
+
+def desired_files(demo, nodes, files):
+    desired = {APP: {}, DB: {}, MON: {}}
+    for node, filename in TELEMETRY.items():
+        relative = "infrastructure/monitoring/" + filename
+        entry = files[relative]
+        require(entry["nodes"] == [node] and entry["unit"] ==
+                ("ib-telemetry" if node == APP else "collector"), "unmapped_monitor")
+        desired[node][Path(filename).stem] = (ROOT / relative).read_text()
+    path = "infrastructure/ansible/roles/application/templates/site.conf.j2"
+    require(files[path]["unit"] == "nginx" and files[path]["nodes"] == [APP], "unmapped_proxy")
+    env = Environment(undefined=StrictUndefined, keep_trailing_newline=True, trim_blocks=True)
+    desired[APP]["nginx"] = env.from_string((ROOT / path).read_text()).render(
+        target="demo", profile=demo, app_ip=nodes[APP].config["ansible_host"], mon_ip=nodes[MON].config["ansible_host"])
+    return desired
+
+
+def observe(machine, demo):
+    script = (ANSIBLE / "observe.py").read_text()
+    args = ["python3", "-I", "-c", script, machine.name, machine.config["ansible_host"], json.dumps(demo)]
+    raw = inspect(machine, shlex.join(args), "inventory", timeout=130)
+    result = json.loads(raw)
+    if "blocked" in result:
+        reason = result["blocked"]
+        raise Blocked(machine.name + ":" + (reason if re.fullmatch("[a-z_]{1,32}", reason) else "inventory"))
+    return result
+
+
+def snapshot(nodes, demo, files, journal):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        facts = dict(zip(nodes, pool.map(lambda m: observe(m, demo), nodes.values()), strict=True))
+    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", facts[APP]["version"]), "release_version")
+    for node, name, service, dest in ((APP, "keys", "api", "/home/app/.aspnet/DataProtection-Keys"),
+                                      (DB, "db_volume", "database", "/var/lib/postgresql")):
+        expected = journal["volumes"][node] if journal else None
+        if not journal and facts[node]["volume"]["owner"]:
+            # Принятие с другого ПК без install.json. Оба тома должны принадлежать одной установке.
+            token = facts[APP]["volume"]["owner"]
+            require(re.fullmatch("[0-9a-f]{32}", token) and token == facts[DB]["volume"]["owner"],
+                    "volume_ownership")
+            expected = token + "@" + facts[node]["volume"]["created"]
+        verify_volume(facts[node]["volume"], demo[name], service, dest, expected)
+    for node, file in ((APP, "host.yml"), (MON, "compose.yml")):
+        entry = files["infrastructure/monitoring/" + file]
+        require(node in entry["nodes"] and facts[node]["compose"] == entry["sha256"],
+                node + ":compose_review")
+        service = "ib-telemetry" if node == APP else "collector"
+        compose = read_yaml(ROOT / "infrastructure/monitoring" / file)
+        require(facts[node]["image"] == compose["services"][service]["image"],
+                node + ":collector_image_review")
+    return facts
+
+
+@contextmanager
+def environment_lock(app, *, directory=False):
+    """Тот же flock, что у deploy.locked и DVP-151. Завершение SSH снимает захват."""
+    with app.connection(True) as root:
+        resource = ("'/etc/imageboard-backup',os.O_RDONLY|os.O_DIRECTORY" if directory else
+                    "'/srv/imageboard/staging/environment.lock',os.O_RDWR")
+        remote = ("sudo -k -S -p '' python3 -I -c " + shlex.quote(
+            "import os,fcntl,sys; "
+            f"fd=os.open({resource}|os.O_NOFOLLOW); "
+            "fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB); print('locked',flush=True); sys.stdin.read()"))
+        with subprocess.Popen(["ssh", "-T", "-F", root / "ssh", app.name, remote],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            try:
+                proc.stdin.write((app.keys["password"] + "\n").encode())
+                proc.stdin.flush()
+                require(select.select([proc.stdout], [], [], 30)[0] and proc.stdout.readline() == b"locked\n",
+                        app.name + ":environment_busy")
+                yield proc
+                require(proc.poll() is None, app.name + ":lock_lost")
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def versions(nodes, journal):
+    if journal:
+        return {node: journal["id"] for node in (APP, MON)}
+    result = {}
+    for node, role in ((APP, "application"), (MON, "monitoring")):
+        file = "/srv/ib-control/secrets/demo/" + role + "/revision"
+        value = inspect(nodes[APP], f"test -f {file} && test ! -L {file} && head -c 256 {file}",
+                        "legacy_secret_revision").strip()
+        require(re.fullmatch(r"[\w.-]{1,128}", value), "legacy_secret_revision")
+        result[node] = value
+    return result
+
+
+def resources(facts):
+    return {"version": facts[APP]["version"], "archives": facts[MON]["archives"],
+            "owners": {node: row["owner"] for node, row in facts.items()},
+            "volumes": {node: facts[node]["volume"]["name"] for node in (APP, DB)}}
+
+
+def profile_revision(state, nodes):
+    paths = [state.parent / name for name in ("inventory.yml", "access.yml", "profile.yml")]
+    paths.extend([state / "install.json", state / "installed.json"])
+    for node in nodes.values():
+        paths.extend([node.path, node.initial, node.initial.with_name(node.initial.name + ".sudo")])
+    require(not any(p.is_symlink() for p in paths), "profile_link")
+    return fingerprint([hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None for p in paths])
+
+
+def preserved(before, after, changes):
+    allowed = {(item["node"], item["service"]) for item in changes}
+    for node, row in before.items():
+        for name, value in row.items():
+            if name not in ("services", "units", "forwarding"):
+                require(value == after[node][name], node + ":resource_changed")
+        for service, state in row["services"].items():
+            if (node, service) not in allowed:
+                require(after[node]["services"].get(service) == state, node + ":unplanned_restart")
+
+
+def in_network(node, container, script, reason):
+    require(re.fullmatch("[0-9a-f]{64}", container), "container_id")
+    inspect(node, f"pid=$(docker inspect -f '{{{{.State.Pid}}}}' {container})\n"
+            'test "$pid" -gt 0\nnsenter -t "$pid" -n python3 -I -c ' + shlex.quote(script), reason)
+
+
+def delivery(nodes, facts):
+    """Свежий синтетический сигнал через агент APP, mTLS и приёмник MON до Loki."""
+    from secrets import token_hex
+    token = token_hex(16)
+    agent = facts[APP]["services"]["ib-telemetry"][0]
+    loki = facts[MON]["services"]["loki"][0]
+    in_network(nodes[APP], agent, """
+import json, time, urllib.request
+resource = dict(attributes=[dict(key="service.name", value=dict(stringValue="ib-reconcile"))])
+record = dict(timeUnixNano=str(time.time_ns()), body=dict(stringValue="%s"))
+raw = dict(resourceLogs=[dict(resource=resource, scopeLogs=[dict(logRecords=[record])])])
+req = urllib.request.Request("http://127.0.0.1:4318/v1/logs", json.dumps(raw).encode(),
+                             {"Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=10) as response:
+    assert response.status == 200
+""" % token, "agent_signal")
+    in_network(nodes[MON], loki, """
+import json, time, urllib.parse, urllib.request
+query = urllib.parse.urlencode({"query": '{service_name="ib-reconcile"} |= "%s"'})
+for _ in range(14):
+    with urllib.request.urlopen("http://127.0.0.1:3100/loki/api/v1/query_range?"+query, timeout=5) as response:
+        if json.load(response)["data"]["result"]:
+            break
+    time.sleep(2)
+else:
+    raise SystemExit(1)
+""" % token, "collector_signal")
+
+
+def check_running(nodes, demo, facts, signal):
+    from health import check_targets, https
+    https(demo["domain"])
+    inspect(nodes[APP], "nginx -t && systemctl is-active --quiet nginx", "nginx")
+    if signal:
+        delivery(nodes, facts)
+    check_targets(nodes[MON], facts[MON]["services"]["prometheus"][0])
+
+
+def apply_change(nodes, item, before, desired, phase):
+    name, unit = item["node"], item["unit"]
+    facts = before[name]
+    old = facts["units"].get(unit, {})
+    nodes[name].apply_role("reconcile", change_unit=unit, change_phase=phase,
+                           expected_marker=old.get("checkpoint", ""), expected_digest=old.get("raw", ""),
+                           expected_compose=facts.get("raw_compose", ""), previous_label=old.get("label", ""),
+                           next_label=item.get("label", ""), telemetry_image=facts.get("image", ""),
+                           proposal=desired[name].get(unit, ""),
+                           forward_id=facts["services"].get("ib-telemetry", [""])[0])
+
+
+def converge(nodes, demo, desired, plan, before, refresh, lock):
+    touched = []
+    changed = plan["changes"]
+    signal = any(item["unit"] in ("collector", "agent") for item in changed)
+    try:
+        for item in changed:
+            require(lock.poll() is None, "APP-01:lock_lost")
+            if item["unit"] != "forward":
+                touched.append(item)
+            if item["action"] != "verify":
+                apply_change(nodes, item, before, desired, "apply")
+        after = refresh()
+        preserved(before, after, changed)
+        for item in changed:
+            node, unit = item["node"], item["unit"]
+            if unit == "forward":
+                require(not after[node]["forwarding"], "DB-01:forwarding")
+            else:
+                current = after[node]["units"][unit]
+                require(current["digest"] == item["after"] and current["label"] == item["label"]
+                        and current["live"], node + ":activation")
+        check_running(nodes, demo, after, signal)
+    except Exception as error:
+        if lock.poll() is not None:
+            raise Blocked("APP-01:lock_lost_resume") from None
+        try:
+            for item in reversed(touched):
+                apply_change(nodes, item, before, desired, "rollback")
+            if touched:
+                restored = refresh()
+                preserved(before, restored, changed)
+                check_running(nodes, demo, restored, signal)
+                for item in touched:
+                    apply_change(nodes, item, before, desired, "finish")
+        except Exception:
+            raise Blocked("rollback_unverified:" + (str(error) if isinstance(error, Blocked) else "activation")) from None
+        if isinstance(error, Blocked):
+            raise Blocked(str(error) + (":previous_verified" if touched else "")) from None
+        raise
+    for item in touched:
+        require(lock.poll() is None, "APP-01:lock_lost")
+        apply_change(nodes, item, before, desired, "finish")
+
+
+def reconcile(machines, state, files, plan_only, approve, installed, directory_lock=None):
+    nodes = {m.name: m for m in machines}
+    inventory = nodes[APP].inventory
+    demo = inventory["all"]["vars"]["profiles"]["demo"]
+    path = state / "install.json"
+    require(not path.is_symlink(), "install_state")
+    journal = json.loads(path.read_text()) if path.exists() else None
+    require(not journal or journal.get("prepared") and journal.get("released"), "incomplete_install")
+    from manifest import compare
+    diff = compare(installed, files) if installed else []
+    require(not any(item["review"] for item in diff), "review_removed_or_reassigned")
+    separate = [item["file"] for item in diff if item["after"]["nodes"]
+                and item["file"] not in ("infrastructure/monitoring/agent.yml",
+                                          "infrastructure/monitoring/collector.yml",
+                                          "infrastructure/ansible/roles/application/templates/site.conf.j2")
+                and item["after"]["unit"] != "replace"
+                and not item["file"].endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml"))]
+    desired = desired_files(demo, nodes, files)
+    inputs = dict(inventory=inventory, access={name: m.revision for name, m in nodes.items()},
+                  revision=fingerprint(files), installed=fingerprint(installed),
+                  profile=profile_revision(state, nodes))
+    secrets = versions(nodes, journal)
+
+    def refresh():
+        return snapshot(nodes, demo, files, journal)
+
+    facts = refresh()
+    plan = build_plan(desired, facts, inputs, secrets)
+    report = dict(mode="Reconcile", stage="reconcile", target="demo", checked=list(nodes),
+                  resources=resources(facts), revision=inputs["revision"], separate_review=separate, **plan)
+    if separate:
+        return dict(report, result="blocked", reason="separate_review")
+    if plan_only:
+        return dict(report, result="planned")
+    if plan["changes"]:
+        require(approve(report), "plan_not_approved")
+    with environment_lock(nodes[APP]) as lock:
+        require(build() == files and profile_revision(state, nodes) == inputs["profile"]
+                and versions(nodes, journal) == secrets, "stale_inputs")
+        actual = refresh()
+        require(build_plan(desired, actual, inputs, secrets) == plan, "stale_plan")
+        if plan["changes"]:
+            converge(nodes, demo, desired, plan, actual, refresh, lock)
+            final = refresh()
+            preserved(actual, final, plan["changes"])
+            require(not build_plan(desired, final, inputs, secrets)["changes"], "not_converged")
+        else:
+            check_running(nodes, demo, actual, False)
+        if journal and directory_lock is not None:
+            from recovery import capture
+            capture(state, directory_lock, nodes[APP], demo, db=nodes[DB])
+    return dict(report, result="verified")
+
+
+def legacy(directory, state, hosts, configs, inventory, profile, files, plan_only, approve, installed):
+    """Действующий операторский VPN и проверенные ключи ib_infra DVP-151."""
+    import ipaddress
+    from disk import check_space
+    from first_access import Machine, VPN
+    from inputs import identity
+    from preflight import probe
+    machines = []
+    for name, host in hosts.items():
+        require(host["address"] in (configs[name]["ansible_host"], VPN[name])
+                and ipaddress.ip_address(host["address"]).is_private, name + ":operator_address")
+        machine = Machine(name, host, configs[name], directory, state, {}, inventory)
+        require(machine.keys is None, "use_access_profile")
+        raw, public = identity(machine.initial)
+        password_file = directory / "keys" / (host["key"] + ".sudo")
+        require(not password_file.is_symlink(), "operator_credentials")
+        password = password_file.read_text().rstrip("\r\n") if password_file.exists() else ""
+        require("\n" not in password and "\r" not in password, "operator_credentials")
+        facts = probe(name, host, configs[name], raw, password=password)
+        require(facts["address"] and facts["docker"], name + ":incomplete_host")
+        check_space(facts["free"], profile["peak_bytes"])
+        machine.vpn = host
+        machine.keys = {"ssh": raw.decode(), "password": password, "source": ""}
+        machine.revision = fingerprint([machine.revision, public])
+        machines.append(machine)
+    return reconcile(machines, state, files, plan_only, approve, installed)

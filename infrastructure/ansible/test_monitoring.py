@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 import yaml
@@ -6,6 +7,48 @@ from test_application import render
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_grafana_revision_tracks_provisioned_dashboards(self):
+        grafana = Path("../monitoring/grafana")
+        provider, = yaml.safe_load((grafana / "provisioning/dashboards/provider.yml").read_text())["providers"]
+        self.assertTrue(provider["options"]["foldersFromFilesStructure"])
+        compose = yaml.safe_load(Path("../monitoring/compose.yml").read_text())
+        self.assertIn(f"./dashboards:{provider['options']['path']}:ro", compose["services"]["grafana"]["volumes"])
+
+        tasks = yaml.safe_load(Path("roles/monitoring/tasks/main.yml").read_text())
+        env = next(t["environment"] for t in tasks if t.get("register") == "receiver")
+        jinja = Environment(undefined=StrictUndefined)
+        # Проверяем вход хеша, используя пути вместо содержимого файлов.
+        jinja.filters["hash"] = lambda value, algorithm: value
+        inputs = jinja.from_string(env["GRAFANA_REVISION"]).render(
+            lookup=lambda kind, path: path, mon_dir="../monitoring", secret_revision="test", telegram_chat=123)
+        for path in grafana.glob("*.json"):
+            self.assertIn(path.as_posix(), inputs)
+
+    def test_api_and_runtime_dashboards_use_one_environment_and_provisioned_source(self):
+        grafana = Path("../monitoring/grafana")
+        sources = yaml.safe_load((grafana / "provisioning/datasources/sources.yml").read_text())
+        prometheus = next(s["uid"] for s in sources["datasources"] if s["type"] == "prometheus")
+        for filename, uid in (("api.json", "ib-api"), ("dotnet-runtime.json", "ib-dotnet-runtime")):
+            with self.subTest(filename=filename):
+                path = grafana / filename
+                self.assertTrue(path.is_file(), filename)
+                board = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(uid, board["uid"])
+                environment, = board["templating"]["list"]
+                self.assertEqual("environment", environment["name"])
+                self.assertFalse(environment["multi"] or environment["includeAll"])
+                self.assertEqual(prometheus, environment["datasource"]["uid"])
+                # Окружение должно быть видно уже при первом экспорте HTTP, до метрик CLR.
+                self.assertIn("http_server_request_duration_seconds_count", environment["query"]["query"])
+                self.assertIn("deployment_environment", environment["query"]["query"])
+                self.assertTrue(board["panels"])
+                for panel in board["panels"]:
+                    self.assertEqual(prometheus, panel["datasource"]["uid"])
+                    for target in panel["targets"]:
+                        self.assertEqual(prometheus, target["datasource"]["uid"])
+                        self.assertIn('deployment_environment="$environment"', target["expr"])
+                        self.assertNotIn("$window", target["expr"])
+
     def test_delivery_preserves_messages_and_application_fields(self):
         agent = yaml.safe_load(Path("../monitoring/agent.yml").read_text())
         transform = agent["processors"]["transform"]

@@ -64,10 +64,9 @@
         state: directory
         mode: '0755'
       loop: [provisioning/alerting, dashboards]
-    - ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../monitoring/grafana/overview.json"
-        dest: "{{ profile.root }}/monitoring/dashboards/overview.json"
-        mode: '0644'
+    - ansible.builtin.import_tasks: dashboards.yml
+      vars:
+        dashboard_root: "{{ profile.root }}/monitoring/dashboards"
     - ansible.builtin.copy:
         remote_src: true
         src: "{{ profile.root }}/secrets/grafana"
@@ -96,7 +95,14 @@
     PROMETHEUS_REVISION: "{{ (lookup('template', mon_dir + '/prometheus.yml.j2') + lookup('file', mon_dir + '/rules.yml')) | hash('sha256') }}"
     BLACKBOX_REVISION: "{{ lookup('file', mon_dir + '/blackbox.yml') | hash('sha256') }}"
     LOKI_REVISION: "{{ lookup('file', mon_dir + '/loki.yml') | hash('sha256') }}"
-    GRAFANA_REVISION: "{{ (lookup('file', mon_dir + '/grafana/alerts.yml.j2') + lookup('file', mon_dir + '/grafana/overview.json') + lookup('file', mon_dir + '/grafana/provisioning/dashboards/provider.yml') + lookup('file', mon_dir + '/grafana/provisioning/datasources/sources.yml') + secret_revision + (telegram_chat | string)) | hash('sha256') }}"
+    GRAFANA_REVISION: >-
+      {{ (lookup('file', mon_dir + '/grafana/alerts.yml.j2')
+          + lookup('file', mon_dir + '/grafana/overview.json')
+          + lookup('file', mon_dir + '/grafana/api.json')
+          + lookup('file', mon_dir + '/grafana/dotnet-runtime.json')
+          + lookup('file', mon_dir + '/grafana/provisioning/dashboards/provider.yml')
+          + lookup('file', mon_dir + '/grafana/provisioning/datasources/sources.yml')
+          + secret_revision + (telegram_chat | string)) | hash('sha256') }}
   vars:
     mon_dir: "{{ playbook_dir }}/../monitoring"
   register: receiver

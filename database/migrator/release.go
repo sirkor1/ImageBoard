@@ -111,7 +111,7 @@ func release(ctx context.Context, root string, readOnly bool) error {
 			}
 		}
 		if err := apply(ctx, root, phase, db); err != nil {
-			return fmt.Errorf("ошибка миграции %s", phase)
+			return fmt.Errorf("ошибка миграции %s: %w", phase, err)
 		}
 		if phase != "bootstrap" {
 			tx, err := db.BeginTx(ctx, nil)

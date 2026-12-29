@@ -5,6 +5,7 @@ import { Button, Message } from "../../components/ui/controls";
 import { accountChanges, invalidateSession } from "../account-changes";
 import { useRefreshOnReturn } from "../posts/use-post-read";
 import { useSession } from "../use-session";
+import { useHeaderAccount } from "../header-account";
 import { isTagKey } from "./tag-key";
 
 const url = "/api/me/ignored-tags";
@@ -36,6 +37,7 @@ function KnownViewer({ userId, ...props }: Props & { userId: string | null }) {
 
 function SessionViewer(props: Props) {
   const { session, signal, refresh } = useSession();
+  useHeaderAccount(!!session && typeof session === "object");
   const userId = session && typeof session === "object" ? session.userId : session;
   return <PreferencesProvider {...props} userId={userId} signal={signal} refresh={refresh} />;
 }

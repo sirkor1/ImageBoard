@@ -63,7 +63,7 @@ test("игнор с клавиатуры сохраняется при пере�
   signedIn = false;
   await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
   await expect(input).not.toBeVisible();
-  await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
 });
 
 test("ошибка чтения настроек не мешает чтению и допускает повтор на странице темы", async ({ page }) => {

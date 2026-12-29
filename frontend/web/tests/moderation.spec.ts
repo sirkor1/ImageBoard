@@ -127,7 +127,7 @@ for (const status of [401, 409]) {
     if (status === 409) {
       await expect((await openForm(page)).reason).toHaveValue("");
     } else {
-      await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
       await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     }
     expect(writes).toBe(1);
@@ -203,11 +203,11 @@ for (const submitted of [false, true]) {
     }
     await account.goto("/login");
     await account.getByRole("button", { name: "Выйти" }).click();
-    await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     await expect(page.getByText(report.id, { exact: false })).toHaveCount(0);
-    await expect(queue.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+    await expect(queue.getByRole("main").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
     await expect(queue.getByRole("listitem")).toHaveCount(0);
     await expect(queue.getByRole("dialog")).toHaveCount(0);
     await expect(queue.getByText(report.id, { exact: false })).toHaveCount(0);
@@ -288,7 +288,7 @@ test("сбой догрузки не дублирует строки, смена
   await expect(items).toHaveCount(0);
   await page.route(session, route => route.fulfill({ status: 401 }));
   await page.getByRole("button", { name: "Проверить сессию" }).press("Enter");
-  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
 });
 
 test("отозвано одно назначение, недоступный курсор убирает прежние жалобы до обновления", async ({ page }) => {
@@ -583,7 +583,7 @@ for (const [status, code, message] of [
     } else if (status !== 403) {
       await page.route(session, route => route.fulfill({ status: 401 }));
       await page.getByRole("button", { name: "Проверить сессию" }).press("Enter");
-      await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
     }
     expect(writes).toBe(1);
   });

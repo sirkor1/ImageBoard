@@ -35,26 +35,27 @@ test("шапка сохраняет ссылки и порядок фокуса 
   const id = "30000000-0000-4000-8000-000000000001";
   await page.route("**/api/**", route => route.fulfill({ status: 404 }));
   for (const path of ["/", "/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
-    "/communities/new", "/communities/" + id, "/moderation"]) {
+    "/communities/new", "/communities/" + id, "/moderation", "/history", "/settings/ignored-tags", "/tags/test"]) {
     await page.goto(path);
     const header = page.getByRole("banner");
     await expect(header).toHaveCount(1);
     const nav = header.getByRole("navigation", { name: "Основная навигация" });
+    const brand = header.getByRole("link", { name: "ImageBoard" });
+    await expect(brand).toHaveAttribute("href", "/feed/hot");
+    await page.keyboard.press("Tab");
+    await expect(brand).toBeFocused();
     const feed = nav.getByRole("link", { name: "Свежее" });
     await expect(feed).toHaveAttribute("href", "/feed/fresh");
     if (path === "/feed/fresh") await expect(feed).toHaveAttribute("aria-current", "page");
     await page.keyboard.press("Tab");
     await expect(feed).toBeFocused();
     const hot = nav.getByRole("link", { name: "Горячее" });
-    if (path === "/" || path.startsWith("/feed/")) {
-      await page.keyboard.press("Tab");
-      await expect(hot).toBeFocused();
-      await expect(hot).toHaveAttribute("href", "/feed/hot");
-      if (path === "/" || path === "/feed/hot") await expect(hot).toHaveAttribute("aria-current", "page");
-    } else {
-      await expect(hot).toHaveCount(0);
-    }
-    const account = nav.getByRole("link", { name: "Мой аккаунт" });
+    await page.keyboard.press("Tab");
+    await expect(hot).toBeFocused();
+    await expect(hot).toHaveAttribute("href", "/feed/hot");
+    if (path === "/" || path === "/feed/hot") await expect(hot).toHaveAttribute("aria-current", "page");
+    await expect(nav.locator('[aria-current="page"]')).toHaveCount(path === "/" || path.startsWith("/feed/") ? 1 : 0);
+    const account = nav.locator('a[href="/login"]');
     if (path === "/register" || path === "/login" || path.startsWith("/users/")) {
       await expect(account).toHaveCount(0);
     } else {
@@ -67,6 +68,37 @@ test("шапка сохраняет ссылки и порядок фокуса 
     expect(await header.evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
     expect((await feed.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("логотип и название возвращают в Горячее со страницы регистрации", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ status: 401 }));
+  await page.goto("/register");
+  await page.getByRole("link", { name: "ImageBoard" }).click();
+  await expect(page).toHaveURL("/feed/hot");
+  await expect(page.getByRole("heading", { name: "Горячее" })).toBeVisible();
+});
+
+test("шапка ленты учитывает вход и истечение сессии без отдельного запроса", async ({ page }) => {
+  let reader = "30000000-0000-4000-8000-000000000001";
+  let reads = 0;
+  await page.route("**/api/identity/session", route => {
+    reads++;
+    return route.fulfill({ status: 401 });
+  });
+  await page.route("**/api/feed/hot", route => route.fulfill({
+    headers: { "X-Reading-User-Id": reader }, json: { items: [], nextCursor: null },
+  }));
+  await page.goto("/");
+  const header = page.getByRole("banner");
+  await expect(header.getByRole("link", { name: "Мой аккаунт" })).toHaveAttribute("href", "/login");
+  const signedInHeight = (await header.boundingBox())!.height;
+  reader = "guest";
+  await page.reload();
+  await expect(page.getByText("Здесь пока нет постов.")).toBeVisible();
+  await expect(header.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+  await expect(header.getByRole("link", { name: "Мой аккаунт" })).toHaveCount(0);
+  expect((await header.boundingBox())!.height).toBe(signedInHeight);
+  expect(reads).toBe(0);
 });
 
 test("формы при 320 px и 200% сохраняют подписи и доступные действия без прокрутки по горизонтали", async ({ page }) => {

@@ -127,6 +127,10 @@ test("две открытые вкладки видят вступление, в
   const other = await context.newPage();
   await other.route(`**/api${path}`, (route) => route.fulfill({ json: community }));
   let state: typeof member | null = none;
+  const user = { userId: "052360a7-2e6a-4a2e-8e17-dacfbce1b594", username: "test_reader" };
+  await context.route("**/api/posts/community/*", route => route.fulfill({
+    headers: { "X-Reading-User-Id": state ? user.userId : "guest" }, json: { items: [], hasMore: false },
+  }));
   await context.route(membership, (route) => {
     const method = route.request().method();
     if (method === "GET") return route.fulfill(state ? { json: state } : { status: 401 });
@@ -141,7 +145,6 @@ test("две открытые вкладки видят вступление, в
   await other.getByRole("button", { name: "Выйти из сообщества" }).click();
   await expect(page.getByText("Публикация недоступна.")).toBeVisible();
 
-  const user = { userId: "052360a7-2e6a-4a2e-8e17-dacfbce1b594", username: "test_reader" };
   await other.route(`**/api/users/${user.userId}/profile`, (route) => route.fulfill({ status: 404 }));
   await other.route("**/api/identity/session", (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: user });
@@ -152,6 +155,7 @@ test("две открытые вкладки видят вступление, в
   await other.getByRole("link", { name: "Мой аккаунт" }).click();
   await other.getByRole("button", { name: "Выйти", exact: true }).click();
   await expect(page.getByRole("link", { name: "Войдите" })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCardHistory } from "../history/use-reading";
+import { useHeaderAccount } from "../header-account";
 import { useSession } from "../use-session";
 import { accountChanges, onSessionChange } from "../account-changes";
 import { IgnoreButton, TagPreferences } from "../tags/preferences";
@@ -97,6 +98,7 @@ function Entries({ url, communityId, tag, confirmed = true, owner, refresh }: Li
   const { session, signal } = useSession(!owner && (!!tag || (showPosts && page.readerId === undefined)));
   const sessionId = typeof session === "object" && !signal?.aborted ? session?.userId ?? null : undefined;
   const viewerId = page.readerId === undefined ? sessionId : page.readerId;
+  useHeaderAccount(!tag && state !== "sessionChanged" && !!(owner || viewerId));
   const register = useCardHistory(showPosts && !owner ? viewerId ?? undefined : undefined);
   useEffect(() => {
     if (tag || owner) return;

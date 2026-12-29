@@ -6,6 +6,7 @@ import { Button, Message } from "../../components/ui/controls";
 import { PostTime } from "../../components/ui/reading";
 import { usePostPages } from "../posts/use-post-pages";
 import { useSession } from "../use-session";
+import { useHeaderAccount } from "../header-account";
 import { decideReport, parseReports, reasons, reportUrl, type Decision, type DecisionResult, type Report } from "./reports";
 
 const errors = {
@@ -21,6 +22,7 @@ function focusButton(button: HTMLButtonElement | null) {
 
 export function ReportQueue() {
   const { session, refresh } = useSession();
+  useHeaderAccount(!!session && typeof session === "object");
   if (session === "loading") return <Message>Проверяем сессию…</Message>;
   if (session === "failed") return (
     <>

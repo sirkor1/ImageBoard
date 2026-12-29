@@ -1,0 +1,100 @@
+"""Предварительные проверки. Команды SSH только читают состояние Ubuntu."""
+from http.client import HTTPException, HTTPSConnection
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+
+from manifest import TELEMETRY
+from operations import Blocked
+
+
+def external_checks(domain, mode):
+    if mode != "Install":
+        try:
+            socket.getaddrinfo(domain, 443)
+        except OSError:
+            raise Blocked("dns_unavailable") from None
+    for host, url, expected, code in (
+        ("api.github.com", "/", {200}, "github_unavailable"),
+        ("ghcr.io", "/v2/", {200, 401}, "ghcr_unavailable"),
+    ):
+        connection = HTTPSConnection(host, timeout=10)
+        try:
+            connection.request("GET", url, headers={"User-Agent": "imageboard-bootstrap"})
+            if connection.getresponse().status not in expected:
+                raise Blocked(code)
+        except (OSError, HTTPException):
+            raise Blocked(code) from None
+        finally:
+            connection.close()
+
+
+# $1 и $2 берутся из проверенного инвентаря, $3 из проверенного профиля.
+READ_HOST = r"""
+set -eu
+. /etc/os-release
+[ "$ID:$VERSION_ID" = ubuntu:24.04 ] || exit 41
+[ "$(cat "/sys/class/net/$1/address")" = "$3" ] || exit 42
+free=$(df -PB1 / | awk 'NR == 2 {print $4}')
+command -v python3 >/dev/null && command -v ip >/dev/null || exit 44
+addresses=$(ip -4 -o addr show dev "$1" | awk '{print $4}')
+case "$addresses" in
+    "$2/24") address=ready ;;
+    "") address=missing ;;
+    *) exit 45 ;;
+esac
+docker=missing
+if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then docker=ready; fi
+file="/srv/imageboard/staging/monitoring/$4"
+telemetry=missing
+if [ -L "$file" ]; then exit 46; fi
+if [ -f "$file" ]; then
+    telemetry=$(python3 -c 'import hashlib,sys
+with open(sys.argv[1], "rb") as f:
+    print(hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest())' "$file")
+fi
+printf '%s %s %s %s\n' "$address" "$docker" "$free" "$telemetry"
+"""
+
+
+def probe(name, host, config, key):
+    # Приватная копия нужна для bind mount с Windows, где OpenSSH видит права 0777.
+    with tempfile.TemporaryDirectory() as temp:
+        private = Path(temp) / "id"
+        private.touch(mode=0o600)
+        private.write_bytes(key)
+        known = Path(temp) / "known_hosts"
+        known.write_text(f"{host['address']} {host['host_key']}\n")
+        args = [
+            "ssh", "-F", "/dev/null", "-T", "-i", str(private),
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+            "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+            "-o", "GlobalKnownHostsFile=/dev/null", "-o", f"UserKnownHostsFile={known}",
+            "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=8",
+            "-l", host["user"], host["address"],
+        ]
+        if host["user"] != "root":
+            args += ["sudo", "-n"]
+        args += ["sh", "-s", "--", config["private_interface"], config["ansible_host"],
+                 host["private_mac"], TELEMETRY[name]]
+        try:
+            call = subprocess.run(args, input=READ_HOST.encode(), capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise Blocked(f"{name}:ssh_timeout") from None
+        if call.returncode:
+            code = {41: "os_version", 42: "private_mac", 43: "disk_full",
+                    44: "dependencies", 45: "address_conflict", 46: "unexpected_link",
+                    255: "ssh_connection"}.get(call.returncode, "privilege")
+            if b"Host key verification failed" in call.stderr:
+                code = "host_key"
+            elif b"Permission denied" in call.stderr:
+                code = "ssh_identity"
+            raise Blocked(f"{name}:{code}")
+        values = call.stdout.split()
+        if (len(values) != 4 or not set(values[:2]) <= {b"ready", b"missing"}
+                or not values[2].isdigit() or not re.fullmatch(rb"[0-9a-f]{64}|missing", values[3])):
+            raise Blocked(f"{name}:unexpected_probe")
+        return {"address": values[0] == b"ready", "docker": values[1] == b"ready",
+                "free": int(values[2]), "telemetry": values[3].decode()}

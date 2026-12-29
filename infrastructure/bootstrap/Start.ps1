@@ -1,0 +1,69 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('demo')][string]$Environment,
+    [Parameter(Mandatory)][ValidateSet('Install','Reconcile','Replace')][string]$Mode,
+    [ValidateSet('APP-01','DB-01','MON-01')][string]$Node,
+    [switch]$PlanOnly,
+    [switch]$Example,
+    [string]$ProfileDirectory = (Join-Path $HOME '.config/imageboard/demo')
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+if (($Mode -eq 'Replace') -ne $PSBoundParameters.ContainsKey('Node')) {
+    throw 'Укажите один узел через -Node только для Replace.'
+}
+if ($Example -and (-not $PlanOnly -or $PSBoundParameters.ContainsKey('ProfileDirectory'))) {
+    throw 'Пример работает только с -PlanOnly и без внешнего профиля.'
+}
+
+$root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
+$mounts = @()
+foreach ($directory in 'infrastructure','scripts/release','.github/actions','.github/workflows') {
+    $src = Join-Path $root $directory
+    $mounts += @('--mount', "type=bind,source=$src,target=/work/$directory,readonly")
+}
+if (-not $Example) {
+    $profileDir = Get-Item -LiteralPath $ProfileDirectory -ErrorAction SilentlyContinue
+    if (-not $profileDir.PSIsContainer -or $profileDir.FullName.Contains(',')) {
+        throw 'Нет каталога защищённого профиля или недопустимый путь.'
+    }
+    for ($dir = $profileDir; $dir; $dir = $dir.Parent) {
+        if ($dir.LinkType -or (Test-Path -LiteralPath (Join-Path $dir.FullName '.git'))) {
+            throw 'Профиль должен находиться вне Git, без ссылок в пути.'
+        }
+    }
+    foreach ($name in 'profile.yml','inventory.yml','keys','state') {
+        $item = Get-Item -LiteralPath (Join-Path $profileDir.FullName $name) -ErrorAction SilentlyContinue
+        if (-not $item -or $item.LinkType -or $item.PSIsContainer -ne ($name -in 'keys','state')) {
+            throw "Проверьте элемент защищённого профиля $name."
+        }
+        $access = if ($name -eq 'state' -and -not $PlanOnly) { '' } else { ',readonly' }
+        $mounts += @('--mount', "type=bind,source=$($item.FullName),target=/input/$name$access")
+    }
+}
+
+# Не передавать профиль удалённому Docker daemon.
+$endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
+$localSocket = '^(npipe:////\./pipe/|unix:///)'
+if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
+    ($env:DOCKER_HOST -and $env:DOCKER_HOST -notmatch $localSocket)) {
+    throw 'Нужен локальный Docker с Linux-контейнерами.'
+}
+$os = docker version --format '{{.Server.Os}}'
+if ($LASTEXITCODE -or $os -ne 'linux') { throw 'Linux-контейнеры недоступны.' }
+$image = docker build --quiet (Join-Path $root 'infrastructure/ansible')
+if ($LASTEXITCODE -or $image -notmatch '^sha256:[a-f0-9]{64}$') {
+    throw 'Не удалось собрать образ Ansible.'
+}
+
+$command = @('python','run.py',$Environment.ToLowerInvariant(),$Mode.ToLowerInvariant())
+if ($Node) { $command += @('--node',$Node.ToUpperInvariant()) }
+if ($PlanOnly) { $command += '--plan-only' }
+$options = @('--rm','--read-only','--tmpfs','/tmp:mode=1777','--env','HOME=/tmp')
+if ($Example) {
+    $command += '--example'
+    $options += @('--network','none')
+}
+docker run @options @mounts -w /work/infrastructure/bootstrap $image @command
+exit $LASTEXITCODE

@@ -1,0 +1,120 @@
+"""Единая точка входа для проверенного Linux-образа Ansible."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "ansible"))
+
+from control import fingerprint
+from disk import check_space
+from inputs import ANSIBLE, identity, inputs, read_yaml
+import manifest
+from operations import Blocked, Step, execute
+from preflight import external_checks, probe
+
+INPUT = Path("/input")
+STATE = INPUT / "state"
+
+
+def inspect_hosts(profile, hosts, configs, domain, mode):
+    if domain == "example.org" or domain.endswith(".example.org"):
+        raise Blocked("example_domain")
+    keys = {name: identity(INPUT / "keys" / host["key"]) for name, host in hosts.items()}
+    external_checks(domain, mode)
+    observations = {}
+    for name, host in hosts.items():
+        key, public = keys[name]
+        facts = probe(name, host, configs[name], key)
+        try:
+            check_space(facts["free"], profile["peak_bytes"])
+        except ValueError:
+            raise Blocked(f"{name}:disk_reserve") from None
+        observations[name] = {"address": facts["address"], "docker": facts["docker"],
+                              "identity": public, "telemetry": facts["telemetry"]}
+    return observations
+
+
+def plan_steps(mode, node, observations, files):
+    # До подключения соответствующих ролей отсутствие проверки явно видно в плане.
+    steps = []
+    for name, facts in observations.items():
+        if mode == "Replace" and name != node:
+            continue
+        for field in ("address", "docker"):
+            status = "ready" if facts[field] else "missing"
+            steps.append(Step(f"{name}/{field}", lambda status=status: status))
+        config = manifest.TELEMETRY[name]
+        expected = files[f"infrastructure/monitoring/{config}"]["sha256"]
+        status = "ready" if facts["telemetry"] == expected else "missing"
+        steps.append(Step(f"{name}/{config}", lambda status=status: status))
+    pending = {
+        "Install": ["access", "secrets", "github_permissions", "dns", "release", "health"],
+        "Reconcile": ["ownership", "configuration", "health"],
+        "Replace": ["isolation", "recovery", "switch", "health"],
+    }
+    for name in pending[mode]:
+        steps.append(Step(name, lambda: "unknown"))
+    return steps
+
+
+def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=False) -> dict:
+    if example and not plan_only:
+        raise Blocked("example_read_only")
+    inventory = read_yaml((ANSIBLE if example else INPUT) / "inventory.yml")
+    hosts, configs = inputs(profile, inventory, mode, node)
+    for binary in ("ansible-playbook", "ssh", "ssh-keygen"):
+        if not shutil.which(binary):
+            raise Blocked("local_dependencies")
+    files = manifest.build()
+    installed = None if example else manifest.read_installed(STATE / "installed.json")
+    diff = [] if installed is None else manifest.compare(installed, files)
+    summary = [{"file": item["file"], "action": item["action"],
+                "unit": (item["after"] or item["before"])["unit"],
+                "nodes": (item["after"] or item["before"])["nodes"]} for item in diff]
+    domain = inventory["all"]["vars"]["profiles"]["demo"]["domain"]
+    facts = {} if example else inspect_hosts(profile, hosts, configs, domain, mode)
+    code = fingerprint(files)
+    operation = fingerprint({"mode": mode, "node": node, "revision": code,
+                             "profile": profile, "inventory": inventory,
+                             "identities": {k: v["identity"] for k, v in facts.items()}})
+    steps = plan_steps(mode, node, facts, files)
+    if installed is None and mode != "Install":
+        steps.append(Step("installed_manifest", lambda: "unknown"))
+    if any(item["review"] for item in diff):
+        steps.append(Step("review_removed_or_reassigned", lambda: "unknown"))
+    if example:
+        steps += [Step(name, lambda: "unknown") for name in ("ssh", "disk", "github", "ghcr")]
+    report = execute(Path("/tmp") if example else STATE, operation, steps, plan_only)
+    digest = fingerprint({"operation": operation, "facts": facts, "installed": installed,
+                          "changes": report["changes"],
+                          "unknown": report["unknown"]})
+    return {"mode": mode, "target": node or "demo", "stage": "preflight",
+            "revision": code, "fingerprint": digest, "inputs": summary,
+            "input_count": len(files), "checked": list(facts), **report}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("environment", choices=["demo"])
+    parser.add_argument("mode", choices=["install", "reconcile", "replace"])
+    parser.add_argument("--node", choices=["APP-01", "DB-01", "MON-01"])
+    parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--example", action="store_true")
+    args = parser.parse_args()
+    mode = args.mode.capitalize()
+    try:
+        path = HERE / "profile.example.yml" if args.example else INPUT / "profile.yml"
+        report = run(read_yaml(path), mode, args.node, args.plan_only, example=args.example)
+    except Exception as exc:
+        # Не отдавать в логи содержимое YAML, команды, stderr или ключи.
+        report = {"mode": mode, "target": args.node or args.environment, "stage": "preflight",
+                  "result": "blocked", "reason": str(exc) if isinstance(exc, Blocked) else "input_or_io"}
+    print(json.dumps(report, sort_keys=True))
+    return 2 if report["result"] == "blocked" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

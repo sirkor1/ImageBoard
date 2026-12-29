@@ -87,4 +87,6 @@ jq -r '.images[]' artifacts/images.json | xargs -n1 docker pull
 
 ## Статус приёмки
 
-[Кандидат v0.1.0](https://github.com/sirkor1/ImageBoard/actions/runs/52356493826) проверен на main, три образа получены из GHCR по digest. Деплой пропущен. DVP-70–DVP-73 ожидают [подготовки окружения](0025-infrastructure.md), проверки доступа через WireGuard, внешнего HTTPS, публикации и отката на целевом стенде.
+[Кандидат v0.1.0](https://github.com/sirkor1/ImageBoard/actions/runs/52356493826) проверен на main, три образа получены из GHCR по digest. Для этого кандидата деплой пропущен.
+
+[Первый выпуск v0.1.1](https://github.com/sirkor1/ImageBoard/actions/runs/52500291562) прошёл через WireGuard на демостенде. Проверены публикация и внешний HTTPS. После отдельного обновления [обработчика APP](0026-hosted-wireguard.md) предстоит проверить два последовательных коммита, повторную публикацию и откат на стенде.

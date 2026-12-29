@@ -143,6 +143,9 @@ internal sealed class TelemetryCapture : IDisposable
     internal ExportedPoint[] CollectApplicationMetrics() =>
         CollectMetrics().Where(p => p.Meter == "ImageBoard").ToArray();
 
+    internal ExportedPoint[] CollectRuntimeMetrics() =>
+        CollectMetrics().Where(p => p.Meter == "System.Runtime").ToArray();
+
     private List<ExportedPoint> CollectMetrics()
     {
         Assert.NotNull(reader);
@@ -163,7 +166,7 @@ internal sealed class TelemetryCapture : IDisposable
             HasExemplars = false;
             foreach (var metric in batch)
             {
-                if (metric.MeterName is not ("Npgsql" or "ImageBoard.PostgreSQL" or "ImageBoard"))
+                if (metric.MeterName is not ("Npgsql" or "ImageBoard.PostgreSQL" or "ImageBoard" or "System.Runtime"))
                 {
                     continue;
                 }

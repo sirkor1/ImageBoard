@@ -6,11 +6,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createdId } from "../../api-values";
 import { useCreatedRedirect } from "../../use-created-redirect";
 import { useSession } from "../../use-session";
+import { useHeaderAccount } from "../../header-account";
 import { useRefreshOnReturn } from "../../posts/use-post-read";
 import { validFields } from "../community";
 
 export function CommunityForm() {
   const { session, lastUserId, refresh, signal } = useSession();
+  useHeaderAccount(!!session && typeof session === "object");
   useRefreshOnReturn(refresh);
   if (session === null) return <p>Чтобы создать сообщество, <Link href="/login">войдите в аккаунт</Link>.</p>;
 

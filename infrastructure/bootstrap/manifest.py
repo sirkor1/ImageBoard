@@ -34,7 +34,9 @@ register("prometheus", [MON], mon, "prometheus.yml.j2 rules.yml")
 register("blackbox", [MON], mon, "blackbox.yml")
 register("loki", [MON], mon, "loki.yml")
 register("grafana", [MON], mon + "/grafana",
-         "alerts.yml.j2 overview.json provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
+         "alerts.yml.j2 overview.json api.json dotnet-runtime.json "
+         "provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
+register("grafana", [MON], roles + "/monitoring", "tasks/dashboards.yml")
 register("external", [], mon, "external.sh")
 register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml tasks/reconcile.yml")
 register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml tasks/access.yml templates/access.nft.j2")

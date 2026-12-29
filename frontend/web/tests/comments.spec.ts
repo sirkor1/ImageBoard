@@ -122,7 +122,7 @@ test("гость читает обсуждение после повтора, с
   status = 200;
   await page.getByRole("button", { name: "Повторить загрузку" }).click();
   await expect(page.getByText(root.text)).toBeVisible();
-  await expect(page.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Ответить" })).toHaveAttribute("aria-haspopup", "dialog");
   status = 404;
@@ -178,7 +178,7 @@ test("черновик сохраняется только в том же акк
   await expect(page.getByLabel("Ваш комментарий")).toHaveValue("");
   await page.getByLabel("Ваш комментарий").fill("Ещё один");
   await page.getByRole("button", { name: "Отправить комментарий" }).click();
-  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
@@ -631,7 +631,7 @@ for (const anchor of [true, false]) {
         await expect(parent).toBeFocused();
       }
     }
-    await page.getByRole("link", { name: "Войти", exact: true }).press("Enter");
+    await page.getByRole("main").getByRole("link", { name: "Войти", exact: true }).press("Enter");
     for (let i = 0; i < 2; i++) {
       await expect(page.getByLabel("Имя пользователя")).toBeVisible();
       await page.goBack();
@@ -934,7 +934,7 @@ test("возврат гостя из кеша истории повторно о
   });
   await page.goto(url);
   await expect(target).toBeFocused();
-  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
   reads.length = 0;
   const restored = page.waitForResponse(response => response.url().endsWith(collection + "/page"));
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));

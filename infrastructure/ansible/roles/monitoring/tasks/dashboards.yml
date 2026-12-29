@@ -1,0 +1,14 @@
+- name: Создать папку дашбордов ImageBoard
+  ansible.builtin.file:
+    path: "{{ dashboard_root }}/ImageBoard"
+    state: directory
+    mode: '0755'
+- name: Установить общий обзор и дашборды приложения
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../monitoring/grafana/{{ item | basename }}"
+    dest: "{{ dashboard_root }}/{{ item }}"
+    mode: '0644'
+  loop:
+    - overview.json
+    - ImageBoard/api.json
+    - ImageBoard/dotnet-runtime.json

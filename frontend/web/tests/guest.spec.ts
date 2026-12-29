@@ -42,11 +42,14 @@ test("главная открывает Горячее, из обеих лент
   await expect(page).toHaveURL("/feed/fresh");
   await page.getByRole("link", { name: /Личная заметка/ }).click();
   await expect(page.getByText(personal.text)).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
   await page.goBack();
   await page.getByRole("link", { name: "Горячее" }).press("Enter");
   await expect(page).toHaveURL("/feed/hot");
   await page.getByRole("link", { name: /Утро у реки/ }).press("Enter");
   await expect(page.getByText(post.text)).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Горячее" }).press("Enter");
+  await expect(page).toHaveURL("/feed/hot");
 });
 
 test("после обновления вкладки Escape возвращает фокус на прежнюю стрелку того же поста", async ({ page }) => {
@@ -132,7 +135,7 @@ for (const from of ["/feed/hot", path]) {
     await page.goto(from);
     await page.getByRole("link", { name: "Написать пост" }).press("Enter");
     await expect(page).toHaveURL("/posts/new" + (from === path ? "?communityId=" + community.id : ""));
-    await expect(page.getByRole("link", { name: "Войти", exact: true })).toHaveAttribute("href", "/login");
+    await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toHaveAttribute("href", "/login");
     await expect(page.getByRole("link", { name: "Зарегистрироваться" })).toHaveAttribute("href", "/register");
     await expect(page.getByRole("textbox")).toHaveCount(0);
     expect(writes).toEqual([]);

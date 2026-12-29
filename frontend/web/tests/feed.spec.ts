@@ -477,7 +477,7 @@ test("DVP-115 возврат в ленту различает ссылки ав�
   wait = Promise.withResolvers<void>();
   await authors.first().focus();
   await refresh();
-  const account = page.getByRole("link", { name: "Мой аккаунт" });
+  const account = page.getByRole("banner").getByRole("link", { name: "Войти" });
   await account.focus();
   wait.resolve();
   await expect(authors).toHaveCount(1);

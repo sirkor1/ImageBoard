@@ -1,0 +1,846 @@
+{
+  "uid": "ib-dotnet-runtime",
+  "title": "ImageBoard · .NET Runtime",
+  "description": "Метрики System.Runtime для процессов API в выбранном окружении. Для расчёта скоростей Grafana подбирает интервал автоматически.",
+  "tags": ["ImageBoard", ".NET", "Runtime"],
+  "schemaVersion": 41,
+  "version": 1,
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {"from": "now-3h", "to": "now"},
+  "timepicker": {"refresh_intervals": ["15s", "30s", "1m", "5m", "15m"]},
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "environment",
+        "label": "Окружение",
+        "query": {
+          "query": "label_values(http_server_request_duration_seconds_count{job=\"api\",deployment_environment!=\"\"}, deployment_environment)",
+          "refId": "var-environment"
+        },
+        "datasource": {"type": "prometheus", "uid": "ib-prom"},
+        "definition": "label_values(http_server_request_duration_seconds_count{job=\"api\",deployment_environment!=\"\"}, deployment_environment)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "current": {}
+      }
+    ]
+  },
+  "annotations": {"list": []},
+  "links": [],
+  "panels": [
+    {
+      "id": 17,
+      "title": "Экспорт .NET Runtime",
+      "description": "Проверка по метрике рабочего набора. Если в Prometheus есть только HTTP, проверьте подписку API на System.Runtime и версию приложения. Если нет обоих сигналов, проверьте доставку телеметрии и диапазон времени.",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "(count(dotnet_process_memory_working_set_bytes{job=\"api\",deployment_environment=\"$environment\"}) > bool 0) or (0 * count(http_server_request_duration_seconds_count{job=\"api\",deployment_environment=\"$environment\"})) or vector(-1)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {"index": 1, "text": "Нет метрик CLR", "color": "orange"},
+                "1": {"index": 0, "text": "Есть данные", "color": "green"},
+                "-1": {"index": 2, "text": "Нет HTTP и CLR", "color": "red"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 1,
+      "title": "Загрузка CPU",
+      "description": "Процессорное время делится на доступное процессам число логических процессоров. В контейнерах число процессоров определяется средой .NET.",
+      "gridPos": {"x": 6, "y": 0, "w": 4, "h": 4},
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_process_cpu_time_seconds_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval])) / (sum (dotnet_process_cpu_count{job=\"api\",deployment_environment=\"$environment\"}) > 0)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Нет данных",
+          "color": {"mode": "fixed", "fixedColor": "blue"},
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Рабочий набор",
+      "description": "Суммарный объём физической памяти, отображённой в процессы .NET выбранного окружения. Включает память вне управляемой кучи.",
+      "gridPos": {"x": 10, "y": 0, "w": 5, "h": 4},
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (dotnet_process_memory_working_set_bytes{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "noValue": "Нет данных",
+          "color": {"mode": "fixed", "fixedColor": "green"},
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Выделение памяти",
+      "description": "Сколько байт в секунду выделяется в управляемой куче. Освобождённая память не вычитается.",
+      "gridPos": {"x": 15, "y": 0, "w": 5, "h": 4},
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_gc_heap_allocated_bytes_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "noValue": "Нет данных",
+          "color": {"mode": "fixed", "fixedColor": "purple"},
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Паузы GC",
+      "description": "Средняя по процессам доля времени, на которое GC приостановил выполнение управляемого кода.",
+      "gridPos": {"x": 20, "y": 0, "w": 4, "h": 4},
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "avg (rate(dotnet_gc_pause_time_seconds_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "Нет данных",
+          "color": {"mode": "fixed", "fixedColor": "orange"},
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "title": "CPU · занятые ядра",
+      "description": "Процессорное время за секунду, сгруппированное по режиму. Значение 1 соответствует полной загрузке одного логического ядра.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum by (cpu_mode) (rate(dotnet_process_cpu_time_seconds_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{cpu_mode}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 35,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "normal", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "system"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "user"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Память процесса и GC",
+      "description": "Рабочий набор включает нативную память. Размер управляемой кучи включает фрагментацию. Показатели GC обновляются при сборках. Значения не складываются.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (dotnet_process_memory_working_set_bytes{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Рабочий набор"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "B",
+          "expr": "sum (dotnet_gc_last_collection_memory_committed_size_bytes{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Выделено GC"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "C",
+          "expr": "sum (dotnet_gc_last_collection_heap_size_bytes{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Управляемая куча"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Рабочий набор"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Выделено GC"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Управляемая куча"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "title": "Управляемая куча · по поколениям",
+      "description": "Размер после последней сборки с учётом фрагментации. LOH — куча больших объектов, POH — куча закреплённых объектов.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum by (gc_heap_generation) (dotnet_gc_last_collection_heap_size_bytes{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{gc_heap_generation}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 35,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "normal", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "gen0"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "light-blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen1"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen2"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "loh"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "poh"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Выделение памяти",
+      "description": "Скорость выделения памяти в управляемой куче, без нативных аллокаций.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_gc_heap_allocated_bytes_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Байт в секунду"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Байт в секунду"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 9,
+      "title": "Сборки мусора в секунду",
+      "description": "Группировка по старшему поколению, затронутому сборкой. Сборка gen2 также обрабатывает gen0 и gen1.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 22, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum by (gc_heap_generation) (rate(dotnet_gc_collections_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{gc_heap_generation}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:сборок/с",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "gen0"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "light-blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen1"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen2"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 10,
+      "title": "Время в паузах GC",
+      "description": "Средняя и максимальная доля времени в паузах по процессам. Максимум отражает процесс с самой высокой долей пауз за интервал.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 22, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "avg (rate(dotnet_gc_pause_time_seconds_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "В среднем"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "B",
+          "expr": "max (rate(dotnet_gc_pause_time_seconds_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Максимум"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "В среднем"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Максимум"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 11,
+      "title": "Фрагментация кучи",
+      "description": "Доля фрагментированной памяти в размере каждого поколения после последней сборки. Пустые поколения исключены.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 31, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum by (gc_heap_generation) (dotnet_gc_last_collection_heap_fragmentation_size_bytes{job=\"api\",deployment_environment=\"$environment\"}) / (sum by (gc_heap_generation) (dotnet_gc_last_collection_heap_size_bytes{job=\"api\",deployment_environment=\"$environment\"}) > 0)",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{gc_heap_generation}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "gen0"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "light-blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen1"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "gen2"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "loh"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "poh"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 12,
+      "title": "Исключения в секунду",
+      "description": "Десять наиболее частых типов за каждый интервал. Учитываются и перехваченные исключения. До первого исключения ряд может отсутствовать.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 31, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "topk(10, sum by (error_type) (rate(dotnet_exceptions_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval])))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{error_type}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:искл./с",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 13,
+      "title": "ThreadPool · потоки и очередь",
+      "description": "Текущее число потоков пула и количество задач, ожидающих выполнения. Важен устойчивый рост очереди.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (dotnet_thread_pool_thread_count{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Потоки"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "B",
+          "expr": "sum (dotnet_thread_pool_queue_length{job=\"api\",deployment_environment=\"$environment\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "В очереди"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Потоки"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "В очереди"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 14,
+      "title": "ThreadPool · выполненные задачи",
+      "description": "Число завершённых элементов работы пула потоков за секунду.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_thread_pool_work_item_count_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Завершено"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:задач/с",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Завершено"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 15,
+      "title": "Ожидание блокировок Monitor",
+      "description": "Число конфликтов при захвате блокировок Monitor за секунду. Длительность ожидания в этот счётчик не входит.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 49, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_monitor_lock_contentions_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Конфликты"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:конфл./с",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Конфликты"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 16,
+      "title": "JIT · компиляция методов",
+      "description": "Число компиляций методов за секунду, включая повторную компиляцию.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 49, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "ib-prom"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "ib-prom"},
+          "refId": "A",
+          "expr": "sum (rate(dotnet_jit_compiled_methods_total{job=\"api\",deployment_environment=\"$environment\"}[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Компиляции"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:методов/с",
+          "min": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "stacking": {"mode": "none", "group": "A"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Компиляции"},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"showLegend": true, "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}

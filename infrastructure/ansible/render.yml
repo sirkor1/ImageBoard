@@ -40,9 +40,15 @@
         src: ../monitoring/rules.yml
         dest: "{{ output }}/rules.yml"
         mode: '0644'
+    - ansible.builtin.import_tasks: roles/monitoring/tasks/dashboards.yml
+      vars:
+        dashboard_root: "{{ output }}/dashboards"
     - name: Проверить UID, том и цели MON
       ansible.builtin.assert:
         that:
           - (lookup('file', output + '/config.json') | from_json)['keys'] == 'ib-demo-keys'
           - (lookup('file', output + '/provisioning/alerting/alerts.yml') | from_yaml).groups[0].rules[0].uid == 'ib-incident'
           - "'node:9100' in lookup('file', output + '/prometheus.yml')"
+          - (lookup('file', output + '/dashboards/overview.json') | from_json).uid == 'ib-overview'
+          - (lookup('file', output + '/dashboards/ImageBoard/api.json') | from_json).uid == 'ib-api'
+          - (lookup('file', output + '/dashboards/ImageBoard/dotnet-runtime.json') | from_json).uid == 'ib-dotnet-runtime'

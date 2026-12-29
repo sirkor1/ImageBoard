@@ -31,6 +31,7 @@ public static class ServiceDefaults
         var telemetry = builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics => metrics
                 .AddMeter(OperationObserver.SourceName, PostgresConnectionMetrics.MeterName)
+                .AddMeter("System.Runtime")
                 .AddInstrumentation(static () => new PostgresConnectionMetrics())
                 // Exemplars могут вернуть отфильтрованные метки через Exemplar.FilteredTags.
                 .SetExemplarFilter(ExemplarFilterType.AlwaysOff)

@@ -20,4 +20,6 @@ APP получает коммит по полному SHA в отдельный 
 
 ## Связи
 
+[ADR-0013](0013-cicd-operations.md) предлагает отдельно проверять происхождение выбранного кандидата и версию установленного пакета Ansible.
+
 [Контракт](../specifications/0026-hosted-wireguard.md) · [Решение в Confluence](https://sirkor.atlassian.net/wiki/spaces/DVP/pages/2785281) · [Проверка](../TESTING.md)

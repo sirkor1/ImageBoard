@@ -277,6 +277,9 @@ def configure(directory, state, hosts, configs, inventory, mode, node, profile, 
         report = {"mode": mode, "stage": "access", "target": node or "demo",
                   "fingerprint": digest, "revision": revision, "checked": list(targets),
                   "changes": changes, "unknown": ["application", "release", "health"]}
+        if mode == "Reconcile" and complete:
+            require(not changes, "access_not_installed")
+            return complete(lock, machines, report)
         if complete:
             report["release"] = selection["version"]
             report["commit"] = selection["sha"]

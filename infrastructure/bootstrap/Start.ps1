@@ -74,6 +74,8 @@ if ($Example) {
 } elseif ($accessEnabled) {
     $options += @('--cap-add','NET_ADMIN')
     if (-not $PlanOnly) { $options += '--interactive' }
+} elseif ($Mode -eq 'Reconcile' -and -not $PlanOnly) {
+    $options += '--interactive'
 }
 docker run @options @mounts -w /work/infrastructure/bootstrap $image @command
 exit $LASTEXITCODE

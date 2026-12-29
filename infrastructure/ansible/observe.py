@@ -1,0 +1,179 @@
+"""Только чтение. Передаётся по SSH без установки на диск и без вывода переменных Docker."""
+import hashlib
+import json
+from pathlib import Path
+import pwd
+import subprocess
+import sys
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def regular(path):
+    check(path.is_file() and not path.is_symlink() and path.stat().st_size <= 4 * 1024**2, "file")
+    return path.read_bytes()
+
+
+def owner(path):
+    check(not path.is_symlink(), "link")
+    return pwd.getpwuid(path.stat().st_uid).pw_name
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], timeout=35, stderr=subprocess.DEVNULL)
+
+
+def service(container):
+    labels = container["Config"]["Labels"] or {}
+    return labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+
+
+def volume(containers, expected, destination):
+    mounts = [(row, m) for row in containers for m in row["Mounts"]
+              if m.get("Name") == expected or (m["Destination"] == destination
+                                              and service(row)[0] == project + ("-app" if app else "-db"))]
+    check(len(mounts) == 1, "volume_consumers")
+    row, mount = mounts[0]
+    info, = json.loads(docker("volume", "inspect", expected))
+    folder = Path(info["Mountpoint"])
+    check(info["Driver"] == "local" and not info["Options"] and mount["Source"] == str(folder)
+          and mount["Type"] == "volume" and folder.resolve() == folder, "volume_source")
+    if app:
+        files = sorted(folder.glob("key-*.xml"))
+        populated = bool(files) and all(p.is_file() and not p.is_symlink() and p.stat().st_size > 0 for p in files)
+        resource = digest(b"".join(regular(p) for p in files))
+    else:
+        markers = list(folder.glob("*/docker/PG_VERSION"))
+        populated = len(markers) == 1 and regular(markers[0]).strip() == b"18"
+        resource = str(folder.stat().st_ino)
+    return dict(name=info["Name"], destination=mount["Destination"], consumer=service(row)[1], number=len(mounts),
+                owner=(info["Labels"] or {}).get("ib.install", ""), writable=mount["RW"],
+                populated=populated, resource=resource, created=info["CreatedAt"])
+
+
+def settings(unit, path, row=None):
+    check(owner(path) == "root" and path.resolve() == path, "config_owner")
+    raw = regular(path)
+    content = raw.replace(b"\r\n", b"\n")
+    pending = Path("/var/lib/imageboard-reconcile") / (unit + ".json")
+    state = digest(regular(pending)) if pending.exists() else ""
+    live, label = True, ""
+    if row:
+        mount, = [m for m in row["Mounts"] if m["Destination"] == "/etc/" + unit + ".yml"]
+        check(mount["Source"] == str(path) and not mount["RW"], "config_mount")
+        label = row["Config"]["Labels"].get("ib.config", "")
+        live = row["State"]["Status"] == "running"
+        if live:
+            active = Path("/proc") / str(row["State"]["Pid"]) / "root" / mount["Destination"][1:]
+            live = regular(active).replace(b"\r\n", b"\n") == content and active.samefile(path)
+    return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state)
+
+
+def collect():
+    expected_owner = "ib_release" if app else "root"
+    check(owner(root) == expected_owner and root.resolve() == root and owner(root / "state") == expected_owner,
+          "owner")
+    ids = docker("ps", "-aq", "--no-trunc").decode().split()
+    check(ids, "no_containers")
+    rows = json.loads(docker("inspect", *ids))
+    expected = {"-host": ["node", "containers"]}
+    if app:
+        expected["-host"].append("ib-telemetry")
+        expected["-app"] = ["api", "web"]
+    elif db:
+        expected["-db"] = ["database", "exporter"]
+    else:
+        expected["-mon"] = ["collector", "prometheus", "blackbox", "loki", "grafana"]
+    services = {}
+    for row in rows:
+        name, unit = service(row)
+        if name in [project + suffix for suffix in expected]:
+            check(unit in expected[name[len(project):]] or
+                  (db and unit == "ib-telemetry" and name == project + "-host"), "unknown_service")
+            check(unit not in services, "duplicate_service")
+            services[unit] = row
+    for names in expected.values():
+        for unit in names:
+            check(unit in services, "missing_service")
+            if unit not in ("collector", "ib-telemetry"):
+                check(services[unit]["State"]["Status"] == "running", "service_down")
+    result = dict(owner=expected_owner, units={}, forwarding=False,
+                  services={k: [r["Id"], r["Image"], r["State"]["StartedAt"], r["State"]["Status"]]
+                            for k, r in services.items()})
+    secret_dir = root / "secrets"
+    check(owner(secret_dir) == expected_owner and secret_dir.is_dir(), "secrets_owner")
+    files = sorted(secret_dir.iterdir())
+    required = ({"roles.env", "api.env"} if app else
+                {"roles.env", "postgres", "exporter", "backup", "server.crt", "server.key"} if db else
+                {"grafana", "telegram"})
+    certs = {"cert.pem", "key.pem", "ca.pem"}
+    check(required | certs <= {p.name for p in files}
+          and all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in files), "secrets")
+    if not db:
+        check(all(regular(mon / "tls" / name) == regular(secret_dir / name) for name in certs), "tls_source")
+    result["keys"] = digest(b"".join(p.name.encode() + regular(p) for p in files))
+    if app or db:
+        result["volume"] = volume(rows, profile["keys"] if app else profile["db_volume"],
+                                  "/home/app/.aspnet/DataProtection-Keys" if app else "/var/lib/postgresql")
+    if app:
+        lock = root / "environment.lock"
+        check(lock.is_file() and owner(lock) == "ib_release" and lock.stat().st_nlink == 1, "release_lock")
+        result["lock"] = lock.stat().st_ino
+        history = root / "state"
+        current = json.loads(regular(history / "current.json"))
+        check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
+              and owner(history / "events.jsonl") == expected_owner, "history")
+        for name in ["api", "web"]:
+            check(current["images"][name] == services[name]["Config"]["Image"], "release_image")
+        result["version"] = current["version"]
+        result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
+        result["events"] = (history / "events.jsonl").stat().st_size
+        result["units"]["nginx"] = settings("nginx", Path("/etc/nginx/conf.d") / (project + ".conf"))
+    if db:
+        status = services.get("ib-telemetry", {}).get("State", {}).get("Status", "absent")
+        check(status in ("absent", "running", "exited", "created"), "forward_state")
+        result["forwarding"] = status == "running"
+        for port in (profile["exporter_port"], 9100, 8081):
+            import socket
+            with socket.create_connection((address, port), 5):
+                pass
+    else:
+        unit = "agent" if app else "collector"
+        row = services["ib-telemetry" if app else "collector"]
+        result["units"][unit] = settings(unit, mon / (unit + ".yml"), row)
+        result["image"] = row["Config"]["Image"]
+        file = mon / ("host.yml" if app else "compose.yml")
+        check(owner(file) == "root" and file.resolve() == file, "compose_owner")
+        result["raw_compose"] = digest(regular(file))
+        result["compose"] = digest(regular(file).replace(b"\r\n", b"\n"))
+        check(json.loads(docker("image", "inspect", result["image"]))[0]["Id"] == row["Image"], "image_tag")
+    if not app and not db:
+        archive = Path("/var/lib/imageboard-backup")
+        check(owner(archive) == "ib_archive" and archive.resolve() == archive, "archive_owner")
+        files = sorted(archive.glob("*.dump.age"))
+        check(all(owner(f) == "ib_archive" and f.is_file() for f in files), "archive_file")
+        result["archives"] = len(files)
+        result["store"] = digest(str([(p.name, p.stat().st_size, p.stat().st_ino) for p in files]).encode())
+    return result
+
+
+if __name__ == "__main__":
+    node, address, raw = sys.argv[1:]
+    profile = json.loads(raw)
+    app, db = node == "APP-01", node == "DB-01"
+    project = profile["project"]
+    root = Path(profile["root"])
+    mon = root / "monitoring"
+    try:
+        print(json.dumps(collect()))
+    except Exception as exc:
+        # Не раскрывать секреты, пути и Docker inspect.
+        print(json.dumps({"blocked": str(exc) if type(exc) is ValueError and str(exc).isidentifier()
+                           else "incomplete_observation"}))

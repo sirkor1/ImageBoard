@@ -65,6 +65,12 @@ def plan_steps(mode, node, observations, files):
     return steps
 
 
+def confirm_reconcile(report):
+    print(json.dumps(report, sort_keys=True), flush=True)
+    prompt = "Для применения указанных изменений введите первые 12 символов отпечатка: "
+    return input(prompt).strip() == report["fingerprint"][:12]
+
+
 def confirm_access(report):
     print(json.dumps(report, sort_keys=True), flush=True)
     print("Сверьте план, консоль и версию перед изменением узлов и закрытием первичного SSH.")
@@ -89,6 +95,11 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     configs[manifest.DB] = {**configs[manifest.DB], "project": demo["project"]}
     domain = demo["domain"]
     facts = {}
+    if not example and mode == "Reconcile" and not (INPUT / "access.yml").exists() and all(
+            h["user"] == "ib_infra" for h in hosts.values()):
+        from reconcile import legacy
+        return legacy(INPUT, STATE, hosts, configs, inventory, profile, files, plan_only,
+                      confirm_reconcile, installed)
     if not example and (INPUT / "access.yml").exists():
         if domain == "example.org" or domain.endswith(".example.org"):
             raise Blocked("example_domain")
@@ -117,11 +128,13 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
 
             def complete(lock, machines, report):
                 return install(STATE, lock, machines, profile, report, settings, api, main, files, package)
-        access = configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
-                           fingerprint(files), plan_only, confirm_access, facts, complete, selection)
-        if mode != "Reconcile" or access["changes"]:
-            return access
-        external_checks(domain, mode)
+        if mode == "Reconcile":
+            from reconcile import reconcile
+
+            def complete(lock, machines, report):
+                return reconcile(machines, STATE, files, plan_only, confirm_reconcile, installed)
+        return configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
+                         fingerprint(files), plan_only, confirm_access, facts, complete, selection)
     elif not example:
         facts = inspect_hosts(profile, hosts, configs, domain, mode)
     code = fingerprint(files)

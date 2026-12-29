@@ -69,6 +69,11 @@ systemctl is-enabled --quiet imageboard-backup.timer
 systemctl cat imageboard-backup.timer | grep -qx 'OnCalendar=\\*-\\*-\\* 02:00:00 UTC'
 test -r /etc/imageboard-backup/pull
 find /var/lib/imageboard-backup -name '*.dump.age' -type f -print -quit""", "backup_timer")
+    check_targets(mon, prometheus)
+    return "present" if result else "awaiting_first_night"
+
+
+def check_targets(mon, prometheus):
     query = """from urllib.request import urlopen
 import json
 def values(name):
@@ -90,4 +95,3 @@ assert values('http_server_request_duration_seconds_count')
             if attempt == 11:
                 raise
             time.sleep(5)
-    return "present" if result else "awaiting_first_night"

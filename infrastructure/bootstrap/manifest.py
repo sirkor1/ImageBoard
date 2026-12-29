@@ -36,10 +36,10 @@ register("loki", [MON], mon, "loki.yml")
 register("grafana", [MON], mon + "/grafana",
          "alerts.yml.j2 overview.json provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
 register("external", [], mon, "external.sh")
-register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml")
+register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml tasks/reconcile.yml")
 register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml tasks/access.yml templates/access.nft.j2")
-register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml")
-register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2")
+register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml tasks/reconcile.yml tasks/configuration.yml")
+register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2 tasks/reconcile.yml")
 register("application", [APP], roles + "/application", "tasks/main.yml tasks/first_release.yml templates/config.json.j2")
 register("database", [DB], roles + "/database", "tasks/main.yml")
 register("database", [DB], "infrastructure/database",
@@ -64,13 +64,14 @@ register("pipeline", [], ".github/workflows",
          "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
-         "inputs.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py Start.ps1")
+         "inputs.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
-         "control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
+         "observe.py control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")
 
 EXCLUDED = {
     "infrastructure/bootstrap/lab/boot.py", "infrastructure/bootstrap/lab/Dockerfile",
+    "infrastructure/bootstrap/lab/maintenance.py",
     "infrastructure/bootstrap/lab/acceptance.py", "infrastructure/bootstrap/lab/signing.py",
     "infrastructure/bootstrap/lab/services.py", "infrastructure/bootstrap/lab/registry.py", "infrastructure/bootstrap/lab/trial.py",
     "infrastructure/bootstrap/Test-VM.ps1",

@@ -1,0 +1,19 @@
+---
+- name: Ограничить цель ранее согласованной службой
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - change_phase in ['apply', 'rollback', 'finish']
+      - change_unit in {'APP-01':['agent','nginx'], 'MON-01':['collector'], 'DB-01':['forward']}[inventory_hostname]
+- name: Остановить только прежнего отправителя DB
+  ansible.builtin.command:
+    argv: [docker, stop, "{{ forward_id }}"]
+  when: change_unit == 'forward' and change_phase == 'apply'
+- name: Обновить только согласованную конфигурацию
+  ansible.builtin.include_tasks: configuration.yml
+  vars:
+    stash: /var/lib/imageboard-reconcile
+    backup: "{{ stash }}/{{ change_unit }}.previous"
+    marker: "{{ stash }}/{{ change_unit }}.json"
+    destination: "{{ '/etc/nginx/conf.d/' + profile.project + '.conf' if change_unit == 'nginx' else profile.root + '/monitoring/' + change_unit + '.yml' }}"
+  when: change_unit != 'forward'

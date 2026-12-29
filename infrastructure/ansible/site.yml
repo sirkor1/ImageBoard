@@ -41,6 +41,11 @@
         name: application
         tasks_from: first_release
       when: operation in ['stage_release', 'close_release'] and 'application' in group_names
+    - name: Применить или вернуть одно согласованное изменение
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: reconcile
+      when: operation == 'reconcile'
   roles:
     - role: network
       when: operation in ['address', 'restrict', 'access_prepare', 'access_trial', 'access_confirm']

@@ -33,23 +33,37 @@ class Remote(unittest.TestCase):
             check.side_effect = ValueError()
             self.assertEqual(check_environments.main(), 1)
 
-    def test_installed_copy_must_match_the_authorized_revision(self):
+    def test_release_uses_pinned_handler_independent_of_run_sha(self):
+        pinned = "b" * 40
         with TemporaryDirectory() as folder, patch.object(remote, "ROOT", Path(folder)), \
                 patch.object(remote, "authenticate"), patch.object(remote, "check_environment"), \
                 patch.object(remote, "public"), patch.object(remote, "check_run"), \
-                patch.object(remote, "rollback") as rollback:
+                patch.object(remote, "rollback") as rollback, patch.object(remote, "complete") as publish, \
+                patch.object(remote, "GitHub"), patch.object(remote, "control") as control, \
+                patch.object(remote, "INSTALLED", Path("/opt/imageboard") / pinned):
             root = Path(folder) / "staging"
             root.mkdir()
             (root / "environment.lock").touch()
             msg = request(operation="rollback", version="v0.1.0")
-            for head, changes in (("b"*40, ""), (msg["sha"], " M scripts/release/deploy.py")):
+            for head, changes in ((msg["sha"], ""), (pinned, " M scripts/release/deploy.py")):
                 with patch("remote.subprocess.check_output", side_effect=[head+"\n", changes]), \
                         self.assertRaisesRegex(ValueError, "ревиз"):
                     remote.dispatch("staging", msg)
             rollback.assert_not_called()
-            with patch("remote.subprocess.check_output", side_effect=[msg["sha"]+"\n", ""]):
+            with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""] * 2):
                 remote.dispatch("staging", msg)
+                remote.dispatch("staging", dict(msg, operation="publish"))
             rollback.assert_called_once()
+            publish.assert_called_once()
+            for scope in ("infra-plan", "infra-apply"):
+                infra = dict(msg, operation="infrastructure")
+                with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""]), \
+                        self.assertRaisesRegex(ValueError, "ревиз"):
+                    remote.dispatch(scope, infra)
+                control.assert_not_called()
+            with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""]):
+                remote.dispatch("infra-plan", dict(infra, sha=pinned))
+            control.assert_called_once()
 
     def test_scope_binds_peer_command_and_request(self):
         data = request()
@@ -126,13 +140,16 @@ class Remote(unittest.TestCase):
             listing = "".join(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
                               for f in [manifest, notes])
             msg = request(checksum=hashlib.sha256(listing.encode()).hexdigest())
-            self.assertEqual(remote.candidate(root, msg), data)
+            reviewed = catalog()
+            self.assertEqual(remote.candidate(root, msg, reviewed), data)
+            with self.assertRaises(ValueError):
+                remote.candidate(root, msg, {})
             for change in (dict(sha="f"*40), dict(run="43")):
                 with self.assertRaises(ValueError):
-                    remote.candidate(root, dict(msg, **change))
+                    remote.candidate(root, dict(msg, **change), reviewed)
             notes.write_bytes(b"changed")
             with self.assertRaises(ValueError):
-                remote.candidate(root, msg)
+                remote.candidate(root, msg, reviewed)
 
     @unittest.skipIf(os.name == "nt", "flock используется на Linux")
     def test_control_and_release_contend_on_staging(self):

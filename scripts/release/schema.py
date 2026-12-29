@@ -29,21 +29,29 @@ def dangerous(sql):
                           up, re.I))
 
 
+def migration(path, sql):
+    phase = "bootstrap" if path.parts[0] == "database" else re.sub(
+        r"(?<!^)(?=[A-Z])", "_", path.parts[2]).lower()
+    version = path.name.split("_")[0]
+    return f"{phase}/{version}", sql, hashlib.sha256(sql.encode()).hexdigest(), path.name
+
+
 def sources():
     paths = [*Path("database/bootstrap").glob("*.sql"),
              *Path("src/Modules").glob("*/Persistence/Migrations/*.sql")]
     for path in sorted(paths):
-        phase = "bootstrap" if path.parts[0] == "database" else re.sub(
-            r"(?<!^)(?=[A-Z])", "_", path.parts[2]).lower()
-        version = path.name.split("_")[0]
-        sql = path.read_text(encoding="utf-8")
-        yield f"{phase}/{version}", sql, hashlib.sha256(sql.encode()).hexdigest(), path.name
+        yield migration(path, path.read_text(encoding="utf-8"))
 
 
 def catalog():
-    reviews = read(Path("infrastructure/release/migrations.json"))
+    return validate_catalog(read(Path("infrastructure/release/migrations.json")), sources())
+
+
+def validate_catalog(reviews, entries):
+    if not isinstance(reviews, dict):
+        raise ValueError("Нет реестра миграций SQL")
     result = {}
-    for key, sql, checksum, filename in sources():
+    for key, sql, checksum, filename in entries:
         record = reviews.get(key, {})
         risk = record.get("risk")
         if (key in result or record.get("hash") != checksum or record.get("file") != filename
@@ -100,10 +108,10 @@ def current(root, image):
     return known
 
 
-def migrate(root, data):
+def migrate(root, data, *, reviewed_schema=None):
     image = data["images"]["migrator"]
     target = data["schema"]
-    if target != catalog():
+    if target != (catalog() if reviewed_schema is None else reviewed_schema):
         raise ValueError("Каталог не соответствует кандидату")
     known = current(root, image)
     pending = compare(target, known, list(known))

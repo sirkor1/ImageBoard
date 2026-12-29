@@ -46,9 +46,13 @@ def plan_steps(mode, node, observations, files):
         for field in ("address", "docker"):
             status = "ready" if facts[field] else "missing"
             steps.append(Step(f"{name}/{field}", lambda status=status: status))
-        config = manifest.TELEMETRY[name]
-        expected = files[f"infrastructure/monitoring/{config}"]["sha256"]
-        status = "ready" if facts["telemetry"] == expected else "missing"
+        if name == manifest.DB:
+            config = "stop_ib-telemetry"
+            status = {"running": "missing", "stopped": "ready"}.get(facts["telemetry"], "unknown")
+        else:
+            config = manifest.TELEMETRY[name]
+            expected = files[f"infrastructure/monitoring/{config}"]["sha256"]
+            status = "ready" if facts["telemetry"] == expected else "missing"
         steps.append(Step(f"{name}/{config}", lambda status=status: status))
     pending = {
         "Install": ["access", "secrets", "github_permissions", "dns", "release", "health"],
@@ -74,7 +78,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     summary = [{"file": item["file"], "action": item["action"],
                 "unit": (item["after"] or item["before"])["unit"],
                 "nodes": (item["after"] or item["before"])["nodes"]} for item in diff]
-    domain = inventory["all"]["vars"]["profiles"]["demo"]["domain"]
+    demo = inventory["all"]["vars"]["profiles"]["demo"]
+    configs[manifest.DB] = {**configs[manifest.DB], "project": demo["project"]}
+    domain = demo["domain"]
     facts = {} if example else inspect_hosts(profile, hosts, configs, domain, mode)
     code = fingerprint(files)
     operation = fingerprint({"mode": mode, "node": node, "revision": code,

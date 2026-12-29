@@ -11,7 +11,7 @@ class Manifest(unittest.TestCase):
     def test_inventory_covers_deployed_files_and_their_consumers(self):
         files = manifest.build()
         cases = {
-            "infrastructure/monitoring/agent.yml": ("ib-telemetry", ["APP-01", "DB-01"]),
+            "infrastructure/monitoring/agent.yml": ("ib-telemetry", ["APP-01"]),
             "infrastructure/monitoring/collector.yml": ("collector", ["MON-01"]),
             "infrastructure/monitoring/rules.yml": ("prometheus", ["MON-01"]),
             "infrastructure/monitoring/host.yml": ("host", ["APP-01", "DB-01", "MON-01"]),

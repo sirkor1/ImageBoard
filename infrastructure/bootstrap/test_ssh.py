@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from operations import Blocked
-from preflight import probe
+from preflight import READ_HOST, probe
 
 
 class SSH(unittest.TestCase):
@@ -57,3 +57,15 @@ AuthorizedKeysFile {root}/authorized_keys
         with self.assertRaises(Blocked) as error:
             probe("APP-01", self.host, self.config, self.key)
         self.assertEqual("APP-01:privilege", str(error.exception))
+
+    def test_db_reports_forwarder_status_instead_of_reading_agent_file(self):
+        subprocess.run(["sh", "-n"], input=READ_HOST.encode(), check=True)
+        config = {**self.config, "project": "ib-demo"}
+        self.response.write_text(
+            'cat >/dev/null\ncase "$SSH_ORIGINAL_COMMAND" in\n'
+            '  *" disabled ib-demo") echo ready ready 20000000000 stopped ;;\n'
+            '  *) exit 44 ;;\nesac\n')
+        self.assertEqual("stopped", probe("DB-01", self.host, config, self.key)["telemetry"])
+        self.response.write_text('cat >/dev/null\necho ready ready 20000000000 missing\n')
+        with self.assertRaisesRegex(Blocked, "unexpected_probe"):
+            probe("DB-01", self.host, config, self.key)

@@ -133,11 +133,12 @@ class Inputs(unittest.TestCase):
             run.run(self.profile, "Install", None, False)
         self.assertEqual([], list((self.root / "state").iterdir()))
 
-    def test_reconcile_distinguishes_two_agents_and_central_collector(self):
-        desired = {"APP-01": "agent.yml", "DB-01": "agent.yml", "MON-01": "collector.yml"}
+    def test_reconcile_distinguishes_app_agent_and_central_collector_and_disables_db(self):
+        desired = {"APP-01": "agent.yml", "MON-01": "collector.yml"}
         monitoring = Path("../monitoring")
         observed = {name: manifest.digest(monitoring / file)
                     for name, file in desired.items()}
+        observed["DB-01"] = "stopped"
 
         def observe(name, host, config, key):
             return {"docker": True, "address": True, "free": 20_000_000_000,
@@ -146,10 +147,17 @@ class Inputs(unittest.TestCase):
         self.ssh.side_effect = observe
         clean = run.run(self.profile, "Reconcile", None, True)
         self.assertEqual([], clean["changes"])
-        with patch.dict(observed, {"APP-01": "0" * 64, "DB-01": "0" * 64}):
+        with patch.dict(observed, {"APP-01": "0" * 64}):
             plan = run.run(self.profile, "Reconcile", None, True)
-            self.assertEqual(["APP-01/agent.yml", "DB-01/agent.yml"], plan["changes"])
+            self.assertEqual(["APP-01/agent.yml"], plan["changes"])
             self.assertNotEqual(clean["fingerprint"], plan["fingerprint"])
+        with patch.dict(observed, {"DB-01": "running"}):
+            plan = run.run(self.profile, "Reconcile", None, True)
+            self.assertEqual(["DB-01/stop_ib-telemetry"], plan["changes"])
+        with patch.dict(observed, {"DB-01": "unknown"}):
+            plan = run.run(self.profile, "Reconcile", None, True)
+            self.assertIn("DB-01/stop_ib-telemetry", plan["unknown"])
+            self.assertEqual([], plan["changes"])
         with patch.dict(observed, {"MON-01": "0" * 64}):
             plan = run.run(self.profile, "Reconcile", None, True)
             self.assertEqual(["MON-01/collector.yml"], plan["changes"])
@@ -178,7 +186,6 @@ class Inputs(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "invalid_manifest"):
             run.run(self.profile, "Reconcile", None, True)
         self.assertEqual(1, self.external.call_count)
-
 
     def test_unavailable_dependencies_or_privileges_cannot_start_apply(self):
         self.external.side_effect = Blocked("github")

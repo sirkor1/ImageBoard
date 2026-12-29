@@ -4,7 +4,7 @@ const apiOrigin = new URL(process.env.IMAGEBOARD_API_URL ?? "http://localhost:52
 
 const config: NextConfig = {
   agentRules: false,
-  logging: { incomingRequests: { ignore: [/^\/(?:api\/(?:reading-history|me\/ignored-tags|posts\/by-tag)|tags\/)/] } },
+  logging: { incomingRequests: false, browserToTerminal: false, serverFunctions: false },
   experimental: { agentUpgrade: false },
   async rewrites() {
     return [

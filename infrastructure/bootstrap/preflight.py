@@ -6,7 +6,7 @@ import socket
 import subprocess
 import tempfile
 
-from manifest import TELEMETRY
+from manifest import DB, TELEMETRY
 from operations import Blocked
 
 
@@ -31,7 +31,7 @@ def external_checks(domain, mode):
             connection.close()
 
 
-# $1 и $2 берутся из проверенного инвентаря, $3 из проверенного профиля.
+# $1, $2 и $5 берутся из проверенного инвентаря, $3 из профиля, $4 из перечня ролей.
 READ_HOST = r"""
 set -eu
 . /etc/os-release
@@ -49,8 +49,15 @@ docker=missing
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then docker=ready; fi
 file="/srv/imageboard/staging/monitoring/$4"
 telemetry=missing
-if [ -L "$file" ]; then exit 46; fi
-if [ -f "$file" ]; then
+if [ "$4" = disabled ]; then
+    # DVP-163. Устаревший agent.yml на диске не означает, что пересылка активна.
+    telemetry=unknown
+    if ids=$(docker ps -q --filter "label=com.docker.compose.project=$5-host" \
+            --filter label=com.docker.compose.service=ib-telemetry 2>/dev/null); then
+        if [ -n "$ids" ]; then telemetry=running; else telemetry=stopped; fi
+    fi
+elif [ -L "$file" ]; then exit 46
+elif [ -f "$file" ]; then
     telemetry=$(python3 -c 'import hashlib,sys
 with open(sys.argv[1], "rb") as f:
     print(hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest())' "$file")
@@ -78,7 +85,7 @@ def probe(name, host, config, key):
         if host["user"] != "root":
             args += ["sudo", "-n"]
         args += ["sh", "-s", "--", config["private_interface"], config["ansible_host"],
-                 host["private_mac"], TELEMETRY[name]]
+                 host["private_mac"], TELEMETRY.get(name, "disabled"), config.get("project", "unused")]
         try:
             call = subprocess.run(args, input=READ_HOST.encode(), capture_output=True, timeout=30)
         except subprocess.TimeoutExpired:
@@ -93,8 +100,9 @@ def probe(name, host, config, key):
                 code = "ssh_identity"
             raise Blocked(f"{name}:{code}")
         values = call.stdout.split()
+        pattern = rb"stopped|running|unknown" if name == DB else rb"[0-9a-f]{64}|missing"
         if (len(values) != 4 or not set(values[:2]) <= {b"ready", b"missing"}
-                or not values[2].isdigit() or not re.fullmatch(rb"[0-9a-f]{64}|missing", values[3])):
+                or not values[2].isdigit() or not re.fullmatch(pattern, values[3])):
             raise Blocked(f"{name}:unexpected_probe")
         return {"address": values[0] == b"ready", "docker": values[1] == b"ready",
                 "free": int(values[2]), "telemetry": values[3].decode()}

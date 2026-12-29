@@ -19,16 +19,10 @@ processors:
     log_statements:
       - context: resource
         statements:
-          - keep_keys(attributes, ["service.name"])
           - set(attributes["deployment.environment.name"], "${env:DEPLOYMENT_ENVIRONMENT}")
-      - context: log
-        statements:
-          - keep_keys(attributes, ["event.name", "EventId", "EventName"])
-          - set(body, "service event")
     metric_statements:
       - context: datapoint
         statements:
-          - keep_keys(attributes, ["operation", "outcome", "reason", "http.response.status_code", "http.request.method"])
           - set(attributes["deployment_environment"], "${env:DEPLOYMENT_ENVIRONMENT}")
   batch:
     timeout: 2s

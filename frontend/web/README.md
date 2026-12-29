@@ -131,11 +131,16 @@ npm run dev
 npm ci
 npm run lint
 npm run typecheck
+$env:IMAGEBOARD_API_URL = 'http://127.0.0.1:1'
 npm run build
+node --test tools/check-proxy-logs.mjs
+Remove-Item Env:IMAGEBOARD_API_URL
 npx playwright install chromium
 npm test -- --workers=2
 npm run test:production
 ```
+
+[Проверка журналов](tools/check-proxy-logs.mjs) запускает тестовую сборку на свободном локальном порту. При недоступном API ожидается одна запись `WebProxyFailed` без URL и текста исключения. После обновления Next.js проверь этот сценарий, поскольку [обработчик](instrumentation.ts) учитывает формат диагностики прокси в Next.js 16.5. В разработке выключена печать входящих запросов и пересылка сообщений браузера в терминал. Перед обычным запуском пересобери Web с адресом своего API.
 
 ESLint проверяет приложение, каталог, тесты и конфигурацию. Предупреждение о коде останавливает проверку. В lock-файле зафиксирована ветка ESLint 9 из-за совместимости плагинов React, JSX a11y и import. npm предупреждает о завершении её поддержки. Обновлять вместе с плагинами.
 

@@ -9,7 +9,7 @@ from operations import Blocked
 ROOT = Path(__file__).resolve().parents[2]
 APP, DB, MON = "APP-01", "DB-01", "MON-01"
 ALL = [APP, DB, MON]
-TELEMETRY = {APP: "agent.yml", DB: "agent.yml", MON: "collector.yml"}
+TELEMETRY = {APP: "agent.yml", MON: "collector.yml"}
 
 # Пустой список узлов означает вход сборки, проверки или расчёта плана.
 # Точный список нужен, чтобы новая конфигурация не прошла без определения потребителя.
@@ -26,7 +26,7 @@ def register(unit, nodes, directory, filenames):
 
 roles = "infrastructure/ansible/roles"
 mon = "infrastructure/monitoring"
-register("ib-telemetry", [APP, DB], mon, "agent.yml")
+register("ib-telemetry", [APP], mon, "agent.yml")
 register("collector", [MON], mon, "collector.yml")
 register("host", ALL, mon, "host.yml")
 register("monitoring", [MON], mon, "compose.yml")

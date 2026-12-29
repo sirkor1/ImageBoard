@@ -12,6 +12,7 @@ const url = "/api/me/ignored-tags";
 const changed = "ignored-tags";
 
 type Preferences = {
+  viewerId?: string;
   status: "loading" | "guest" | "failed" | "ready";
   keys: Set<string>;
   pending: boolean;
@@ -51,6 +52,7 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
   const writing = useRef(false);
   const refreshAfterSave = useRef(false);
   const current = snapshot?.session === signal ? snapshot : undefined;
+  const viewerId = userId && userId !== "loading" && userId !== "failed" ? userId : undefined;
   const keys = current?.keys;
   const status = userId === null ? "guest" : userId === "failed" || keys === null ? "failed"
     : keys ? "ready" : "loading";
@@ -69,7 +71,7 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
   }, [reload]);
 
   useEffect(() => {
-    if (!userId || userId === "loading" || userId === "failed") return;
+    if (!viewerId) return;
     const request = new AbortController();
     async function read(id: string, token: AbortSignal) {
       let result: Set<string> | null = null;
@@ -90,9 +92,9 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
         setError(false);
       }
     }
-    void read(userId, request.signal);
+    void read(viewerId, request.signal);
     return () => request.abort();
-  }, [userId, signal, attempt]);
+  }, [viewerId, signal, attempt]);
 
   async function save(key: string, ignore: boolean) {
     const token = current?.signal;
@@ -129,7 +131,7 @@ function PreferencesProvider({ children, onSaved, userId, signal, attempt, refre
   }
 
   return (
-    <Context.Provider value={{ status, keys: keys ?? new Set(), pending, error, save, retry: refresh }}>
+    <Context.Provider value={{ viewerId, status, keys: keys ?? new Set(), pending, error, save, retry: refresh }}>
       {children}
       {status === "ready" && error && <Message kind="error">Изменение не сохранено. Попробуйте ещё раз.</Message>}
     </Context.Provider>

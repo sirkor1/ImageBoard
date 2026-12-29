@@ -4,7 +4,7 @@ import { useCardHistory } from "../history/use-reading";
 import { useHeaderAccount } from "../header-account";
 import { useSession } from "../use-session";
 import { accountChanges, onSessionChange } from "../account-changes";
-import { IgnoreButton, TagPreferences } from "../tags/preferences";
+import { IgnoreButton, TagPreferences, usePreferences } from "../tags/preferences";
 import { isTagKey } from "../tags/tag-key";
 import { PostTags } from "../tags/post-tags";
 import { Vote, useVoteStore } from "../voting/votes";
@@ -95,10 +95,12 @@ function Entries({ url, communityId, tag, confirmed = true, owner, refresh }: Li
     usePostPages(url, parse, owner, !owner && !tag);
   const showPosts = confirmed && state !== "loading" && state !== "failed" && state !== "missing" &&
     state !== "sessionChanged";
-  const { session, signal } = useSession(!owner && (!!tag || (showPosts && page.readerId === undefined)));
-  const sessionId = typeof session === "object" && !signal?.aborted ? session?.userId ?? null : undefined;
+  const preferences = usePreferences();
+  const { session, signal } = useSession(!owner && !tag && showPosts && page.readerId === undefined);
+  const sessionId = tag ? preferences?.viewerId :
+    typeof session === "object" && !signal?.aborted ? session?.userId ?? null : undefined;
   const viewerId = page.readerId === undefined ? sessionId : page.readerId;
-  useHeaderAccount(!tag && state !== "sessionChanged" && !!(owner || viewerId));
+  useHeaderAccount(!tag && (owner ? state !== "sessionChanged" : showPosts && !!viewerId));
   const register = useCardHistory(showPosts && !owner ? viewerId ?? undefined : undefined);
   useEffect(() => {
     if (tag || owner) return;
@@ -157,7 +159,7 @@ function Entries({ url, communityId, tag, confirmed = true, owner, refresh }: Li
           : <Message kind="empty">{owner ? "За последние 30 дней нет просмотренных постов." :
             tag ? "Постов с этим тегом пока нет" : "Здесь пока нет постов."}</Message>
         : !owner && !tag
-          ? <TagPreferences viewerId={page.items.some(post => post.tags?.length) ? viewerId : null}
+          ? <TagPreferences viewerId={page.items.some(post => post.tags?.length) ? viewerId ?? null : null}
               onSaved={restartFeed}>{list}</TagPreferences>
           : list)}
       {state === "appendFailed" && <Message kind="error">Не удалось загрузить предыдущие посты.</Message>}

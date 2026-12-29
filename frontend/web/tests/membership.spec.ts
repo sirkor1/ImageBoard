@@ -174,21 +174,31 @@ test("после отказа в выходе владелец видит при
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
 });
 
-test("без сессии и при её истечении остаются правила и ссылка на вход", async ({ page }) => {
-  let signedIn = true;
-  await page.route(membership, (route) => {
-    if (route.request().method() === "PUT") signedIn = false;
-    return route.fulfill(signedIn ? { json: none } : { status: 401 });
+for (const action of ["вступление", "возврат фокуса"]) {
+  test(`при истечении сессии шапка и участие предлагают войти, правила остаются доступны — ${action}`, async ({ page }) => {
+    let signedIn = true;
+    await page.route("**/api/posts/community/*", route => route.fulfill({
+      headers: { "X-Reading-User-Id": signedIn ? "052360a7-2e6a-4a2e-8e17-dacfbce1b594" : "guest" },
+      json: { items: [], hasMore: false },
+    }));
+    await page.route(membership, route => route.fulfill(signedIn ? { json: none } : { status: 401 }));
+    await page.goto(path);
+    const account = page.getByRole("banner").locator('a[href="/login"]');
+    await expect(account).toHaveText("Мой аккаунт");
+    const join = page.getByRole("button", { name: "Вступить в сообщество" });
+    await expect(join).toBeVisible();
+    signedIn = false;
+    if (action === "вступление") await join.click();
+    else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const login = page.getByRole("link", { name: "Войдите" });
+    await expect(login).toHaveAttribute("href", "/login");
+    await expect(account).toHaveText("Войти");
+    await page.reload();
+    await expect(login).toBeVisible();
+    await expect(page.getByText(community.rules)).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
   });
-  await page.goto(path);
-  await page.getByRole("button", { name: "Вступить в сообщество" }).click();
-  const login = page.getByRole("link", { name: "Войдите" });
-  await expect(login).toHaveAttribute("href", "/login");
-  await page.reload();
-  await expect(login).toBeVisible();
-  await expect(page.getByText(community.rules)).toBeVisible();
-  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
-});
+}
 
 test("после ошибки повторяется только чтение, правила остаются доступны", async ({ page }) => {
   let writes = 0;

@@ -2,8 +2,8 @@
 
 import { ActionLink, Button, Message } from "../../../components/ui/controls";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { accountChanges } from "../../account-changes";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { accountChanges, invalidateSession } from "../../account-changes";
 
 type Membership = { role: "none" | "member" | "owner"; canPublish: boolean };
 type State = Membership | "loading" | "guest" | "failed" | "unconfirmed" | "missing" | "joining" | "leaving";
@@ -20,6 +20,14 @@ export function MembershipPanel({ id, confirmed }: { id: string; confirmed: bool
   const [readVersion, setReadVersion] = useState(0);
   const [clickLocked, setClickLocked] = useState(false);
   const changing = state === "joining" || state === "leaving";
+  const signedIn = useRef(false);
+
+  const showGuest = useCallback(() => {
+    setState("guest");
+    // Обновляем ленту при потере сессии, но не повторяем её загрузку для каждого гостя.
+    if (signedIn.current) invalidateSession();
+    signedIn.current = false;
+  }, []);
 
   const reload = useCallback(() => {
     setState("loading");
@@ -59,10 +67,13 @@ export function MembershipPanel({ id, confirmed }: { id: string; confirmed: bool
       try {
         const response = await fetch(url, { cache: "no-store", signal: request.signal });
         if (request.signal.aborted) return;
-        if (response.status === 401) return setState("guest");
+        if (response.status === 401) return showGuest();
         if (response.status === 404) return setState("missing");
         const body: unknown = response.status === 200 ? await response.json() : null;
-        if (!request.signal.aborted) setState(isMembership(body) ? body : "failed");
+        if (request.signal.aborted) return;
+        if (!isMembership(body)) return setState("failed");
+        signedIn.current = true;
+        setState(body);
       } catch {
         if (!request.signal.aborted) setState("failed");
       }
@@ -70,14 +81,14 @@ export function MembershipPanel({ id, confirmed }: { id: string; confirmed: bool
 
     void read();
     return () => request.abort();
-  }, [readVersion, url]);
+  }, [readVersion, url, showGuest]);
 
   async function change(method: "PUT" | "DELETE") {
     setClickLocked(true);
     setState(method === "PUT" ? "joining" : "leaving");
     try {
       const response = await fetch(url, { method, cache: "no-store" });
-      if (response.status === 401) return setState("guest");
+      if (response.status === 401) return showGuest();
       if (response.status === 404) return setState("missing");
       if (response.status === 204) accountChanges?.postMessage(id);
       // При конфликте роль могла измениться в другой сессии.

@@ -22,7 +22,6 @@ function focusButton(button: HTMLButtonElement | null) {
 
 export function ReportQueue() {
   const { session, refresh } = useSession();
-  useHeaderAccount(!!session && typeof session === "object");
   if (session === "loading") return <Message>Проверяем сессию…</Message>;
   if (session === "failed") return (
     <>
@@ -41,6 +40,8 @@ function Queue({ userId, refresh }: { userId: string; refresh: () => void }) {
   const [pending, setPending] = useState<{ id: string; action: Decision } | null>(null);
   const [failure, setFailure] = useState<Exclude<DecisionResult, "applied"> | null>(null);
   const [notice, setNotice] = useState("");
+  const sessionChanged = state === "sessionChanged" || failure === "sessionChanged";
+  useHeaderAccount(!sessionChanged);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -62,7 +63,7 @@ function Queue({ userId, refresh }: { userId: string; refresh: () => void }) {
   if (state === "missing" || failure === "missing") {
     return <Message kind="error">Очередь доступна только модераторам.</Message>;
   }
-  if (state === "sessionChanged" || failure === "sessionChanged") return (
+  if (sessionChanged) return (
     <>
       <Message kind="error">Сессия завершена или аккаунт изменился.</Message>
       <Button variant="secondary" ref={focusButton} onClick={refresh}>Проверить сессию</Button>

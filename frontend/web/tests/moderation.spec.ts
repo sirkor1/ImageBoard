@@ -286,6 +286,7 @@ test("сбой догрузки не дублирует строки, смена
   status = 409;
   await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
   await expect(items).toHaveCount(0);
+  await expect(page.getByRole("banner").getByRole("link", { name: "Войти" })).toBeVisible();
   await page.route(session, route => route.fulfill({ status: 401 }));
   await page.getByRole("button", { name: "Проверить сессию" }).press("Enter");
   await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
@@ -577,6 +578,8 @@ for (const [status, code, message] of [
     await dismiss.press("Enter");
     await expect(page.getByRole("main").getByRole("alert")).toContainText(message);
     await expect(page.getByRole("listitem")).toHaveCount(0);
+    const changed = status === 401 || (status === 409 && code !== "decision_conflict");
+    await expect(page.getByRole("banner").locator('a[href="/login"]')).toHaveText(changed ? "Войти" : "Мой аккаунт");
     if (status === 400 || status === 404 || status === 503 || code === "decision_conflict") {
       await page.getByRole("button", { name: "Обновить очередь" }).press("Enter");
       await expect(page.getByText("Пока нет жалоб.")).toBeVisible();

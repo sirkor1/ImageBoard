@@ -33,9 +33,11 @@ test("базовая шкала соответствует DESIGN.md, дейст
 
 test("шапка сохраняет ссылки и порядок фокуса на всех маршрутах", async ({ page }) => {
   const id = "30000000-0000-4000-8000-000000000001";
+  const viewport = page.viewportSize()!;
   await page.route("**/api/**", route => route.fulfill({ status: 404 }));
   for (const path of ["/", "/feed/fresh", "/feed/hot", "/register", "/login", "/users/" + id, "/posts/new", "/posts/" + id,
     "/communities/new", "/communities/" + id, "/moderation", "/history", "/settings/ignored-tags", "/tags/test"]) {
+    await page.setViewportSize(viewport);
     await page.goto(path);
     const header = page.getByRole("banner");
     await expect(header).toHaveCount(1);
@@ -62,6 +64,7 @@ test("шапка сохраняет ссылки и порядок фокуса 
       await page.keyboard.press("Tab");
       await expect(account).toBeFocused();
       await expect(account).toHaveAttribute("href", "/login");
+      await expect(account).toHaveText("Войти");
     }
     await page.setViewportSize({ width: 320, height: 640 });
     await page.locator("html").evaluate(root => { root.style.fontSize = "150%"; });
@@ -99,6 +102,24 @@ test("шапка ленты учитывает вход и истечение с
   await expect(header.getByRole("link", { name: "Мой аккаунт" })).toHaveCount(0);
   expect((await header.boundingBox())!.height).toBe(signedInHeight);
   expect(reads).toBe(0);
+});
+
+test("после выхода и сбоя обновления ленты шапка не использует прежнюю сессию", async ({ page }) => {
+  let failed = false;
+  await page.route("**/api/feed/hot", route => route.fulfill(failed ? { status: 503 } : {
+    headers: { "X-Reading-User-Id": "30000000-0000-4000-8000-000000000001" },
+    json: { items: [], nextCursor: null },
+  }));
+  await page.goto("/feed/hot");
+  const account = page.getByRole("banner").locator('a[href="/login"]');
+  await expect(account).toHaveText("Мой аккаунт");
+  failed = true;
+  await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
+  await expect(page.getByText("Не удалось загрузить ленту.")).toBeVisible();
+  await expect(account).toHaveText("Войти");
+  failed = false;
+  await page.getByRole("button", { name: "Попробовать ещё раз" }).click();
+  await expect(account).toHaveText("Мой аккаунт");
 });
 
 test("формы при 320 px и 200% сохраняют подписи и доступные действия без прокрутки по горизонтали", async ({ page }) => {

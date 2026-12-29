@@ -103,11 +103,11 @@ def replace(root, data):
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
 
 
-def install(root, data):
+def install(root, data, *, reviewed_schema=None):
     state = root / "state"
     if (state / "current.json").exists():
         save(state / "previous.json", read(state / "current.json"))
-    migrate(root, data)
+    migrate(root, data, reviewed_schema=reviewed_schema)
     replace(root, data)
 
 
@@ -123,7 +123,7 @@ def confirm(root, data, ids):
     return observed
 
 
-def deploy(root, data, repository, rollback_run=None):
+def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
@@ -145,7 +145,7 @@ def deploy(root, data, repository, rollback_run=None):
             replace(root, data)
         else:
             save(attempt, data)
-            install(root, data)
+            install(root, data, reviewed_schema=reviewed_schema)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
         event["result"] = "verified"
@@ -163,12 +163,12 @@ def deploy(root, data, repository, rollback_run=None):
     return event
 
 
-def release(root, directory, data, repository, api=None):
+def release(root, directory, data, repository, api=None, *, reviewed_schema=None):
     """Вызывающий удерживает блокировку от проверки кандидата до публикации."""
     folder = root / "state/verified" / data["version"]
     if not re.fullmatch(VERSION, data["version"]) or folder.exists():
         raise ValueError("Версия уже проверена или недопустима")
-    proof = deploy(root, data, repository)
+    proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
     folder.mkdir(parents=True)
     for file in ("manifest.json", "notes.md"):
         shutil.copyfile(directory / file, folder / file)

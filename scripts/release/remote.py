@@ -15,11 +15,13 @@ from images import validate
 from identity import authenticate
 from publish import GitHub, complete
 from rollback import rollback
-from schema import catalog, read
+from revision import checked_catalog
+from schema import read
 
 REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
+INSTALLED = Path(__file__).resolve().parents[2]
 WORKFLOWS = dict(deploy="create-release", publish="publish-release",
                  rollback="rollback", infrastructure="infrastructure")
 HEX = r"[0-9a-f]{64}"
@@ -85,7 +87,7 @@ def check_environment(scope):
     check_policy(public(path), public(path + "/deployment-branch-policies"))
 
 
-def candidate(folder, msg):
+def candidate(folder, msg, reviewed_schema):
     listing = ""
     for name in ("manifest.json", "notes.md"):
         path = folder / name
@@ -96,7 +98,7 @@ def candidate(folder, msg):
         raise ValueError("Изменён артефакт")
     data = read(folder / "manifest.json")
     validate(data, REGISTRY)
-    if (data["sha"] != msg["sha"] or data["schema"] != catalog()
+    if (data["sha"] != msg["sha"] or data["schema"] != reviewed_schema
             or not re.fullmatch(VERSION, data["version"], re.ASCII)
             or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"):
         raise ValueError("Кандидат другого запуска или каталога SQL")
@@ -110,12 +112,14 @@ def operation_lock(base, scope):
     return locked(root)
 
 
-def check_revision(sha):
-    """entry.sh выбрал физический каталог. Все команды используют именно эту ревизию."""
+def check_revision(required_sha=None):
+    """Версию обработчика закрепляет имя каталога root. Ansible исполняет точный SHA задания."""
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=15).strip()
-    if head != sha or subprocess.check_output(
-            ["git", "--no-optional-locks", "status", "--porcelain"], text=True, timeout=30):
-        raise ValueError("Локальная ревизия APP не совпадает с чистой копией запуска")
+    if (not re.fullmatch("[a-f0-9]{40}", head) or INSTALLED != Path("/opt/imageboard") / head
+            or (required_sha is not None and head != required_sha)
+            or subprocess.check_output(
+                ["git", "--no-optional-locks", "status", "--porcelain"], text=True, timeout=30)):
+        raise ValueError("Неверная ревизия или изменённая установка APP")
 
 
 def control(msg):
@@ -134,7 +138,7 @@ def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
         authenticate(scope, msg, WORKFLOWS[msg["operation"]])
-        check_revision(msg["sha"])
+        check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
         check_environment(scope)
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":
@@ -153,15 +157,16 @@ def dispatch(scope, msg):
                             "--name", msg["artifact"], "--dir", tmp], check=True, timeout=120,
                            env={"PATH": "/usr/bin:/bin", "HOME": tmp, "GH_TOKEN": api.token,
                                 "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-            data = candidate(folder, msg)
+            reviewed_schema = checked_catalog(msg["sha"])
+            data = candidate(folder, msg, reviewed_schema)
             if api.ref("heads/" + PREFIX + data["version"]) != data["sha"]:
                 raise ValueError("Не подтверждён резерв версии")
-            release(root, folder, data, REGISTRY, api)
+            release(root, folder, data, REGISTRY, api, reviewed_schema=reviewed_schema)
 
 
 def main(scope):
     os.umask(0o077)
-    os.chdir(Path(__file__).resolve().parents[2])
+    os.chdir(INSTALLED)
     if os.getenv("SSH_ORIGINAL_COMMAND") == "imageboard-check":
         print("imageboard", scope)
         return

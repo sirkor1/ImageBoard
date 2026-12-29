@@ -14,7 +14,7 @@ groups:
         expr: sum by (deployment_environment) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum by (deployment_environment) (rate(http_server_request_duration_seconds_count[5m])) > 0.05
         for: 5m
       - alert: DiskReserve
-        expr: min by(instance)(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}) < 10000000000
+        expr: min by(instance)(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs",mountpoint!~"/boot(/.*)?|/etc/(hostname|hosts|resolv[.]conf)"}) < 10000000000
         for: 5m
       - alert: MetricsMissing
         expr: up == 0 or absent(up{job="database"}) or absent(probe_success{job="live"}) or absent(probe_success{job="ready"})

@@ -46,8 +46,11 @@ def prepare():
     return profile
 
 
-def start(role, host):
-    disk = LAB / (role + ".raw")
+def start(role, host, *, replacement=False):
+    name = role + ("-new" if replacement else "")
+    disk = LAB / (name + ".raw")
+    if disk.exists():
+        raise RuntimeError("Повторное использование диска ВМ запрещено")
     with subprocess.Popen(["gzip", "-dc", "/vm/ubuntu.ext4.gz"], stdout=subprocess.PIPE) as unzip:
         subprocess.run(["dd", "bs=1M", "conv=sparse", "status=none", f"of={disk}"],
                        stdin=unzip.stdout, check=True)
@@ -59,8 +62,8 @@ def start(role, host):
     network.write_text(f"[Match]\nName=eth0\n[Network]\nAddress={host['address']}/24\nLinkLocalAddressing=no\n")
     hostname = LAB / (role + ".hostname")
     hostname.write_text(role.lower() + "\n")
-    files = {f"{KEYS}/{role}": "/etc/ssh/ssh_host_ed25519_key",
-             f"{KEYS}/{role}.pub": "/etc/ssh/ssh_host_ed25519_key.pub",
+    files = {f"{KEYS}/{name}": "/etc/ssh/ssh_host_ed25519_key",
+             f"{KEYS}/{name}.pub": "/etc/ssh/ssh_host_ed25519_key.pub",
              f"{KEYS}/{host['key']}.pub": "/root/.ssh/authorized_keys",
              network: "/etc/systemd/network/10-wan.network", hostname: "/etc/hostname"}
     hostfile = LAB / (role + ".hosts")
@@ -77,7 +80,7 @@ def start(role, host):
         mac = host["private_mac"] if adapter else host["private_mac"].replace("02:", "06:", 1)
         ports.extend(["-netdev", f"tap,id={tap},ifname={tap},script=no,downscript=no",
                       "-device", f"virtio-net-pci,netdev={tap},mac={mac}"])
-    with (LAB / f"{role}.log").open("wb") as out:
+    with (LAB / f"{name}.log").open("wb") as out:
         return subprocess.Popen([
             "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-smp", "2",
             "-m", "3072", "-display", "none", "-serial", "stdio", "-monitor", "none",

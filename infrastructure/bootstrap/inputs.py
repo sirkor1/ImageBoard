@@ -84,7 +84,11 @@ def check_profile(profile, mode, node):
                                         serialization.PublicFormat.OpenSSH)
         require(canonical == host["host_key"].encode(), "host_key")
     for field in ("address", "private_mac", "host_key"):
-        require(len({h[field] for h in targets}) == len(targets), "duplicate_" + field)
+        # Публичный адрес можно перенести после изоляции прежнего узла. Ключ и MAC всегда новые.
+        checked = targets
+        if mode == "Replace" and node in ("APP-01", "MON-01") and field == "address":
+            checked = list(hosts.values())
+        require(len({h[field] for h in checked}) == len(checked), "duplicate_" + field)
     return hosts
 
 

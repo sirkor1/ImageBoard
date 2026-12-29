@@ -81,6 +81,10 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     if example and not plan_only:
         raise Blocked("example_read_only")
     inventory = read_yaml((ANSIBLE if example else INPUT) / "inventory.yml")
+    policy = None
+    if not example and (INPUT / "access.yml").exists():
+        from replace import resolve
+        profile, policy = resolve(profile, INPUT, STATE, node)
     hosts, configs = inputs(profile, inventory, mode, node)
     for binary in ("ansible-playbook", "ssh", "ssh-keygen"):
         if not shutil.which(binary):
@@ -95,6 +99,11 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     configs[manifest.DB] = {**configs[manifest.DB], "project": demo["project"]}
     domain = demo["domain"]
     facts = {}
+    if not example and mode == "Replace" and node in (manifest.APP, manifest.MON):
+        from replace import replace
+        require(policy, "replacement_access")
+        return replace(INPUT, STATE, profile, node, hosts, configs, inventory, policy, files,
+                       plan_only, confirm_reconcile)
     if not example and mode == "Reconcile" and not (INPUT / "access.yml").exists() and all(
             h["user"] == "ib_infra" for h in hosts.values()):
         from reconcile import legacy
@@ -132,9 +141,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             from reconcile import reconcile
 
             def complete(lock, machines, report):
-                return reconcile(machines, STATE, files, plan_only, confirm_reconcile, installed)
+                return reconcile(machines, STATE, files, plan_only, confirm_reconcile, installed, lock)
         return configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
-                         fingerprint(files), plan_only, confirm_access, facts, complete, selection)
+                         fingerprint(files), plan_only, confirm_access, facts, complete, selection, policy)
     elif not example:
         facts = inspect_hosts(profile, hosts, configs, domain, mode)
     code = fingerprint(files)

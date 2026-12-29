@@ -200,8 +200,11 @@ class Machine:
                 variables.update(operation=phase, **options)
             (root / "inventory.yml").write_text(json.dumps(self.inventory))
             (root / "vars.json").write_text(json.dumps(variables))
+            # При замене MON включаем таймер только после проверки архивов и нового ключа.
+            defer_timer = phase == "install" and self.name == "MON-01" and options.get("replacing")
             result = subprocess.run(
                 ["ansible-playbook", "-i", str(root / "inventory.yml"), "site.yml",
+                 *(["--skip-tags", "systemd"] if defer_timer else []),
                  "--limit", self.name, "-e", "@" + str(root / "vars.json")], cwd=ANSIBLE,
                 env={**os.environ, "ANSIBLE_HOST_KEY_CHECKING": "True", "ANSIBLE_PIPELINING": "True",
                      "ANSIBLE_SSH_ARGS": f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s "
@@ -244,10 +247,10 @@ def failure(result):
 
 
 def configure(directory, state, hosts, configs, inventory, mode, node, profile, revision,
-              plan_only, approve, observed, complete=None, selection=None):
+              plan_only, approve, observed, complete=None, selection=None, policy=None):
     """Весь первый доступ под одной блокировкой. Ключи появляются только после допуска."""
     targets = {node: hosts[node]} if node else hosts
-    peers = permissions(read_yaml(directory / "access.yml"), targets,
+    peers = permissions(policy or read_yaml(directory / "access.yml"), targets,
                         profile["nodes"][node] if node else None)
     with ExitStack() as stack:
         lock = os.open(state, os.O_DIRECTORY | os.O_RDONLY)

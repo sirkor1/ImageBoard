@@ -41,9 +41,7 @@ test ! -e /var/lib/docker/volumes/{volume}
 """, "volume_probe") or None
 
 
-def check_clean(nodes):
-    for node in nodes:
-        inspect(node, """
+CLEAN_HOST = """
 test ! -e /srv/imageboard/staging
 test ! -L /srv/imageboard/staging
 test ! -e /var/lib/postgresql
@@ -55,7 +53,12 @@ if command -v docker >/dev/null; then
 else
     test ! -e /var/lib/docker
 fi
-""", "occupied")
+"""
+
+
+def check_clean(nodes):
+    for node in nodes:
+        inspect(node, CLEAN_HOST, "occupied")
 
 
 def parallel(nodes, task):
@@ -183,5 +186,7 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         persist()
     if not (state / "installed.json").exists():
         save(state / "installed.json", lock, files)
+    from recovery import capture
+    capture(state, lock, app, demo, journal["manifest"])
     return {**result, "stage": "health", "result": "verified", "unknown": [],
             "run": journal["dispatch"], "backup": backup, "recovery": "not_rehearsed"}

@@ -112,12 +112,14 @@ def snapshot(nodes, demo, files, journal):
 
 
 @contextmanager
-def environment_lock(app):
+def environment_lock(app, *, directory=False):
     """Тот же flock, что у deploy.locked и DVP-151. Завершение SSH снимает захват."""
     with app.connection(True) as root:
+        resource = ("'/etc/imageboard-backup',os.O_RDONLY|os.O_DIRECTORY" if directory else
+                    "'/srv/imageboard/staging/environment.lock',os.O_RDWR")
         remote = ("sudo -k -S -p '' python3 -I -c " + shlex.quote(
             "import os,fcntl,sys; "
-            "fd=os.open('/srv/imageboard/staging/environment.lock',os.O_RDWR|os.O_NOFOLLOW); "
+            f"fd=os.open({resource}|os.O_NOFOLLOW); "
             "fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB); print('locked',flush=True); sys.stdin.read()"))
         with subprocess.Popen(["ssh", "-T", "-F", root / "ssh", app.name, remote],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -125,9 +127,9 @@ def environment_lock(app):
                 proc.stdin.write((app.keys["password"] + "\n").encode())
                 proc.stdin.flush()
                 require(select.select([proc.stdout], [], [], 30)[0] and proc.stdout.readline() == b"locked\n",
-                        "APP-01:environment_busy")
+                        app.name + ":environment_busy")
                 yield proc
-                require(proc.poll() is None, "APP-01:lock_lost")
+                require(proc.poll() is None, app.name + ":lock_lost")
             finally:
                 proc.stdin.close()
                 try:
@@ -275,7 +277,7 @@ def converge(nodes, demo, desired, plan, before, refresh, lock):
         apply_change(nodes, item, before, desired, "finish")
 
 
-def reconcile(machines, state, files, plan_only, approve, installed):
+def reconcile(machines, state, files, plan_only, approve, installed, directory_lock=None):
     nodes = {m.name: m for m in machines}
     inventory = nodes[APP].inventory
     demo = inventory["all"]["vars"]["profiles"]["demo"]
@@ -290,6 +292,7 @@ def reconcile(machines, state, files, plan_only, approve, installed):
                 and item["file"] not in ("infrastructure/monitoring/agent.yml",
                                           "infrastructure/monitoring/collector.yml",
                                           "infrastructure/ansible/roles/application/templates/site.conf.j2")
+                and item["after"]["unit"] != "replace"
                 and not item["file"].endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml"))]
     desired = desired_files(demo, nodes, files)
     inputs = dict(inventory=inventory, access={name: m.revision for name, m in nodes.items()},
@@ -322,6 +325,9 @@ def reconcile(machines, state, files, plan_only, approve, installed):
             require(not build_plan(desired, final, inputs, secrets)["changes"], "not_converged")
         else:
             check_running(nodes, demo, actual, False)
+        if journal and directory_lock is not None:
+            from recovery import capture
+            capture(state, directory_lock, nodes[APP], demo)
     return dict(report, result="verified")
 
 

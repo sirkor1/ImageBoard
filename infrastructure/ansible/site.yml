@@ -46,6 +46,16 @@
         name: base
         tasks_from: reconcile
       when: operation == 'reconcile'
+    - name: Вернуть проверенную версию на заменённый APP
+      ansible.builtin.include_role:
+        name: application
+        tasks_from: restore
+      when: operation == 'restore_app' and inventory_hostname == 'APP-01'
+    - name: Восстановить архивы или переключить получателя
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: replace
+      when: operation in ['restore_archives', 'authorize_receiver', 'enable_receiver']
   roles:
     - role: network
       when: operation in ['address', 'restrict', 'access_prepare', 'access_trial', 'access_confirm']

@@ -36,13 +36,23 @@ if (-not $Example) {
     $files = @('profile.yml','inventory.yml','keys','state')
     $accessEnabled = Test-Path -LiteralPath (Join-Path $profileDir.FullName 'access.yml')
     if ($accessEnabled) { $files += 'access.yml' }
-    if ($Mode -eq 'Install' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml'))) {
+    $replaceHost = $Mode -eq 'Replace' -and $Node -in 'APP-01','MON-01'
+    if ($replaceHost) {
+        $files += 'replace.yml'
+        if ($Node -eq 'MON-01' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'archives'))) {
+            $files += 'archives'
+        }
+    } elseif ($Mode -in 'Install','Reconcile' -and -not $PlanOnly -and
+              (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'continuity.yml'))) {
+        $files += 'continuity.yml'
+    }
+    if ($replaceHost -or ($Mode -eq 'Install' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml')))) {
         if (-not $accessEnabled) { throw 'Для Install нужен access.yml.' }
         $files += 'install.yml'
     }
     foreach ($name in $files) {
         $item = Get-Item -LiteralPath (Join-Path $profileDir.FullName $name) -ErrorAction SilentlyContinue
-        if (-not $item -or $item.LinkType -or $item.PSIsContainer -ne ($name -in 'keys','state')) {
+        if (-not $item -or $item.LinkType -or $item.PSIsContainer -ne ($name -in 'keys','state','archives')) {
             throw "Проверьте элемент защищённого профиля $name."
         }
         $access = if ($name -eq 'state' -and -not $PlanOnly) { '' } else { ',readonly' }

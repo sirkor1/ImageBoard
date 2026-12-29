@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$Install, [switch]$Reconcile)
+param([switch]$Install, [switch]$Reconcile, [switch]$Replace)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -22,8 +22,8 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
 $module = 'lab.trial'
 $images = $null
 try {
-    if ($Install -or $Reconcile) {
-        $module = if ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+    if ($Install -or $Reconcile -or $Replace) {
+        $module = if ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         $images = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid()))
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'

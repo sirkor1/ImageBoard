@@ -1,0 +1,76 @@
+---
+- name: Разрешить только операцию выбранного узла
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - (operation == 'authorize_receiver' and inventory_hostname == 'DB-01') or
+        (operation in ['restore_archives', 'enable_receiver'] and inventory_hostname == 'MON-01')
+- name: Сменить только ключ получателя
+  when: operation == 'authorize_receiver'
+  block:
+    - name: Сверить исходный ключ получателя на DB
+      ansible.builtin.stat:
+        path: /etc/imageboard-backup/authorized_keys
+        checksum_algorithm: sha256
+      register: receiver
+    - name: Запретить изменение неизвестного доступа
+      ansible.builtin.assert:
+        that:
+          - receiver.stat.isreg and receiver.stat.uid == 0 and receiver.stat.checksum == previous_digest
+          - receiver_key is match('^restrict ssh-ed25519 [A-Za-z0-9+/]{68} ib_archive\n$')
+    - name: Атомарно заменить разрешённый открытый ключ
+      ansible.builtin.copy:
+        dest: /etc/imageboard-backup/authorized_keys
+        content: "{{ receiver_key }}"
+        owner: root
+        mode: '0644'
+- name: Восстановить доступные зашифрованные копии
+  when: operation == 'restore_archives'
+  block:
+    - name: Скопировать архивы без перезаписи
+      ansible.builtin.copy:
+        src: "{{ archive_dir }}/{{ item }}"
+        dest: "/var/lib/imageboard-backup/{{ item }}"
+        owner: ib_archive
+        mode: '0600'
+        force: false
+      loop: "{{ archive_names }}"
+    - name: Проверить SHA256 на новом MON и сохранить исходное время выгрузки
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - -c
+          - |
+            import hashlib, os, pathlib, re, sys
+            name = sys.argv[1]
+            match = re.fullmatch(r"(\d{19})-([0-9a-f]{64})\.dump\.age", name)
+            path = pathlib.Path("/var/lib/imageboard-backup") / name
+            if not match or path.is_symlink():
+                raise ValueError("archive")
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != match[2]:
+                    raise ValueError("checksum")
+            stamp = int(match[1])
+            os.utime(path, ns=(stamp, stamp))
+          - "{{ item }}"
+      loop: "{{ archive_names }}"
+- name: Проверить аутентификацию без запроса выгрузки и включить таймер
+  when: operation == 'enable_receiver'
+  block:
+    - name: Проверить SSH без открытия канала команды
+      ansible.builtin.shell: |
+        set -eu
+        dir=$(mktemp -d)
+        trap 'rm -f "$dir/socket"; rmdir "$dir"' EXIT
+        ssh -F /etc/imageboard-backup/client.conf -MNf -o ControlPersist=10 -S "$dir/socket" source
+        ssh -F /etc/imageboard-backup/client.conf -S "$dir/socket" -O check source
+        ssh -F /etc/imageboard-backup/client.conf -S "$dir/socket" -O exit source
+      become_user: ib_archive
+      changed_when: false
+    - name: Включить только расписание без немедленной выгрузки
+      ansible.builtin.systemd_service:
+        name: imageboard-backup.timer
+        daemon_reload: true
+        enabled: true
+        state: started

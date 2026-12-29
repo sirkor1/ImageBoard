@@ -45,6 +45,8 @@ register("database", [DB], roles + "/database", "tasks/main.yml")
 register("database", [DB], "infrastructure/database",
          "access.sh compose.yml dump.sh init.sql measure.sql start.sh")
 register("backup", [DB, MON], roles + "/backup", "tasks/main.yml")
+register("replace", [DB, MON], roles + "/backup", "tasks/replace.yml")
+register("replace", [APP], roles + "/application", "tasks/restore.yml")
 register("dump", [DB], roles + "/backup",
          "tasks/source.yml files/ib_dump files/imageboard-dump.service templates/source.sh.j2 templates/sshd.conf.j2")
 register("receiver", [MON], roles + "/backup",
@@ -64,7 +66,7 @@ register("pipeline", [], ".github/workflows",
          "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
-         "inputs.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py Start.ps1")
+         "inputs.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
          "observe.py control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")
@@ -72,6 +74,7 @@ register("database", [DB], "infrastructure/ansible", "disk.py")
 EXCLUDED = {
     "infrastructure/bootstrap/lab/boot.py", "infrastructure/bootstrap/lab/Dockerfile",
     "infrastructure/bootstrap/lab/maintenance.py",
+    "infrastructure/bootstrap/lab/replacement.py",
     "infrastructure/bootstrap/lab/acceptance.py", "infrastructure/bootstrap/lab/signing.py",
     "infrastructure/bootstrap/lab/services.py", "infrastructure/bootstrap/lab/registry.py", "infrastructure/bootstrap/lab/trial.py",
     "infrastructure/bootstrap/Test-VM.ps1",

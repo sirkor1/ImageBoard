@@ -400,11 +400,14 @@ public sealed partial class CommunityTests(IdentityPostgresFixture fixture) : IC
             Assert.NotEqual(ActivityStatusCode.Error, http.Status);
             var log = Assert.Single(signals.Logs, l => l.TraceId == operation.TraceId && l.Id.Id is 1001 or 1002);
             Assert.Equal(LogLevel.Information, log.Level);
+            Assert.Equal(log.Id.Name, log.Fields["event.name"]);
+            Assert.Equal(log.Id.Id, log.Fields["event.id"]);
             if (Equals(http.GetTagItem("http.response.status_code"), 201))
             {
                 Assert.Equal("success", operation.GetTagItem("imageboard.outcome"));
                 Assert.Equal((1001, "CommunityCreated"), (log.Id.Id, log.Id.Name));
                 Assert.Equal(id, log.Fields["CommunityId"]);
+                Assert.Contains(id.ToString(), log.Message);
             }
             else
             {

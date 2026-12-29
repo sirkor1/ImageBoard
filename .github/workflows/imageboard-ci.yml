@@ -126,6 +126,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+        env:
+          IMAGEBOARD_API_URL: http://127.0.0.1:1
+      - run: node --test tools/check-proxy-logs.mjs
       - run: npx playwright install --with-deps chromium
       - name: Functional tests (desktop and mobile)
         run: npm test -- --workers=2 | tee functional.log

@@ -3,7 +3,7 @@
     path: "{{ profile.root }}/monitoring/{{ item }}"
     state: directory
     mode: '0755'
-  loop: [tls, text, events]
+  loop: [tls, text]
 - name: Установить сертификаты взаимной аутентификации
   ansible.builtin.copy:
     remote_src: true
@@ -20,26 +20,35 @@
     dest: "{{ profile.root }}/monitoring/{{ item }}"
     mode: '0644'
   loop: [host.yml, agent.yml, compose.yml, loki.yml, collector.yml, rules.yml, blackbox.yml]
+  when: "item != 'agent.yml' or 'application' in group_names"
 - name: Задать цели Prometheus
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../monitoring/prometheus.yml.j2"
     dest: "{{ profile.root }}/monitoring/prometheus.yml"
     mode: '0644'
   when: "'monitoring' in group_names"
-- name: Запустить экспортёры и независимую очередь
-  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '' if 'monitoring' in group_names else '--profile forward' }} up -d {{ 'ib-telemetry' if target == 'load-test' else '' }}"
+- name: Остановить прежнюю пересылку на DB до подключения безопасного источника
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml --profile forward stop ib-telemetry"
   args:
     chdir: "{{ profile.root }}/monitoring"
-  environment:
+  environment: &host_environment
     AGENT_REVISION: "{{ (lookup('file', playbook_dir + '/../monitoring/agent.yml') + secret_revision) | hash('sha256') }}"
     SCRAPE_NETWORK: "{{ profile.project }}-scrape"
     HOST_IP: "{{ ansible_host }}"
     TEXT_DIR: "{{ '/var/lib/imageboard-text' if 'monitoring' in group_names else './text' }}"
     MON_IP: "{{ mon_ip }}"
-    SOURCE_NETWORK: "{{ profile.project }}-{{ 'app' if 'application' in group_names else 'db_default' }}"
-    EVENT_DIR: "{{ '/var/log/nginx' if 'application' in group_names else profile.root + '/monitoring/events' }}"
-    EVENT_FILE: "{{ profile.project + '.log' if 'application' in group_names else 'ib-*.log' }}"
+    SOURCE_NETWORK: "{{ profile.project }}-app"
+    EVENT_DIR: /var/log/nginx
+    EVENT_FILE: "{{ profile.project + '.log' }}"
     DEPLOYMENT_ENVIRONMENT: "{{ target }}"
+  when: "'database' in group_names"
+  register: stopped_forwarder
+  changed_when: "'Stopped' in stopped_forwarder.stderr"
+- name: Запустить экспортёры и очередь только для проверенных источников APP
+  ansible.builtin.command: "docker compose -p {{ profile.project }}-host -f host.yml {{ '--profile forward' if 'application' in group_names else '' }} up -d {{ 'ib-telemetry' if target == 'load-test' and 'application' in group_names else '' }}"
+  args:
+    chdir: "{{ profile.root }}/monitoring"
+  environment: *host_environment
   register: exporters
   changed_when: "'Started' in exporters.stderr"
 - name: Настроить Grafana

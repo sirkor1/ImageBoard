@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -19,15 +20,13 @@ public static class ServiceDefaults
     {
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton<OperationObserver>();
-        // Эти категории могут писать URL, SQL, значения параметров или исходные исключения.
-        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.None);
-        builder.Logging.AddFilter("Microsoft.AspNetCore.Diagnostics", LogLevel.None);
-        builder.Logging.AddFilter("Microsoft.AspNetCore.Server.Kestrel", LogLevel.None);
-        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.None);
-        builder.Logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.None);
-        builder.Logging.AddFilter("Npgsql", LogLevel.None);
-        builder.Logging.AddOpenTelemetry();
+        builder.Services.PostConfigure<LoggerFilterOptions>(RestrictLogSources);
+        builder.Logging.AddOpenTelemetry(options =>
+        {
+            options.IncludeScopes = false;
+            options.IncludeFormattedMessage = true;
+            options.AddProcessor(new EventAttributesProcessor());
+        });
 
         var telemetry = builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics => metrics
@@ -56,6 +55,22 @@ public static class ServiceDefaults
         if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
         {
             telemetry.UseOtlpExporter();
+        }
+    }
+
+    private static void RestrictLogSources(LoggerFilterOptions options)
+    {
+        // Автоматические записи и scopes могут содержать путь запроса, SQL и исходные исключения.
+        // Ограничение действует и для консоли, даже при более точном правиле провайдера.
+        options.CaptureScopes = false;
+        options.Rules.Insert(0, new(null, null, null, null));
+        for (var i = 0; i < options.Rules.Count; i++)
+        {
+            var rule = options.Rules[i];
+            options.Rules[i] = new(rule.ProviderName, rule.CategoryName, rule.LogLevel, (provider, category, level) =>
+                (category == "ImageBoard.Api.Middleware.RequestExceptionTelemetry"
+                    || category?.StartsWith("ImageBoard.Modules.", StringComparison.Ordinal) == true)
+                && (rule.Filter?.Invoke(provider, category, level) ?? true));
         }
     }
 

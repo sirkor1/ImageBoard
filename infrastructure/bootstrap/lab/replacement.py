@@ -107,10 +107,10 @@ test "$rc" = 255 && grep -q 'Permission denied' "$dir/log"
 
 def isolate(target):
     # Диск остаётся на месте. Ждём выхода старого QEMU перед созданием нового.
-    assert target in (APP, MON) and Path("/.dockerenv").exists()
+    assert target in ROLES and Path("/.dockerenv").exists()
     original = profile()
     old = original["nodes"][target]
-    new = dict(old, key=old["key"] + "-new", private_mac=old["private_mac"][:-2] + ("41" if target == APP else "43"),
+    new = dict(old, key=old["key"] + "-new", private_mac=old["private_mac"][:-2] + str(41 + ROLES.index(target)),
                host_key=ssh_key(target + "-new"))
     ssh_key(new["key"])
     with connected() as nodes:
@@ -153,7 +153,9 @@ def invoke(target, *, plan=False, consent=True, interrupt=False):
 
     def offline(machine, phase, **kwargs):
         assert machine.name == target or (
-            target == MON and machine.name == DB and phase == "authorize_receiver")
+            target == MON and machine.name == DB and phase == "authorize_receiver") or (
+            target == DB and ((machine.name == APP and phase in ("db_hold", "db_start", "db_restart")) or
+                              (machine.name == MON and phase in ("db_pin", "enable_receiver"))))
         apply(machine, phase, **kwargs)
         print(machine.name, phase, "OK", flush=True)
         if phase == "bootstrap":
@@ -162,7 +164,7 @@ def invoke(target, *, plan=False, consent=True, interrupt=False):
             raise KeyboardInterrupt()
 
     with patch.object(run, "INPUT", PROFILE), patch.object(run, "STATE", PROFILE / "state"), \
-            patch.object(run, "confirm_reconcile", return_value=consent), \
+            patch.object(run, "confirm_reconcile", side_effect=consent if callable(consent) else lambda _: consent), \
             patch.object(replace.Promotion, "request", side_effect=github), \
             patch.object(replace.Promotion, "bundle", return_value=(manifest, None)), \
             patch.object(access.Machine, "apply_role", offline):

@@ -1,0 +1,100 @@
+---
+- name: Разрешить только шаг замены DB на нужном узле
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - >-
+        (operation in ['db_hold','db_start','db_restart'] and inventory_hostname == 'APP-01')
+        or (operation in ['db_stamp','db_read','db_visibility','db_write'] and inventory_hostname == 'DB-01')
+        or (operation == 'db_pin' and inventory_hostname == 'MON-01')
+
+- name: Изменить только проверенный контейнер API
+  when: inventory_hostname == 'APP-01'
+  block:
+    - ansible.builtin.assert:
+        that: api_id is match('^[a-f0-9]{64}$')
+    - ansible.builtin.command:
+        argv: [docker, "{{ actions[operation] }}", "{{ api_id }}"]
+      vars:
+        actions: {db_hold: stop, db_start: start, db_restart: restart}
+
+- name: Сохранить интервал до установки службы выгрузки
+  when: operation == 'db_stamp'
+  block:
+    - ansible.builtin.assert:
+        that: dump_epoch | string is match('^[0-9]{10}$')
+    - name: Записать полную строку под той же блокировкой, что у imageboard-dump
+      ansible.builtin.command:
+        argv:
+          - flock
+          - -n
+          - /run/imageboard-dump.lock
+          - sh
+          - -ec
+          - |
+            umask 077
+            stamp=/var/lib/imageboard-last-dump
+            test ! -L "$stamp"
+            if test -e "$stamp"; then
+              test -f "$stamp" && test "$(cat "$stamp")" = "$1" || exit 1
+              if read -r previous < "$stamp"; then exit 0; fi
+            fi
+            tmp=$(mktemp /var/lib/.last-dump.XXXXXXXX)
+            printf '%s\n' "$1" > "$tmp"
+            mv "$tmp" "$stamp"
+            sync -f "$stamp"
+            echo saved
+          - db_stamp
+          - "{{ dump_epoch }}"
+      register: stamp_write
+      changed_when: stamp_write.stdout == 'saved'
+
+- name: Подготовить видимость восстановленных записей или сменить режим подключения API
+  when: operation in ['db_read','db_visibility','db_write']
+  block:
+    - ansible.builtin.assert:
+        that: database_id is match('^[a-f0-9]{12}$')
+    - ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -u
+          - postgres
+          - "{{ database_id }}"
+          - psql
+          - -X
+          - -v
+          - ON_ERROR_STOP=1
+          - -d
+          - "{{ profile.database }}"
+          - -c
+          - "{{ modes[operation] }}"
+      vars:
+        modes:
+          db_read: ALTER ROLE imageboard_api SET default_transaction_read_only TO on
+          # Логическая копия переносит xid8 как число из другого кластера. Обновление
+          # ограничено восстановленным томом, ролью владельца и невидимыми строками.
+          db_visibility: |
+            BEGIN;
+            SET LOCAL ROLE ib_posts;
+            UPDATE posts.posts SET created_xid = pg_current_xact_id()
+              WHERE NOT pg_visible_in_snapshot(created_xid, pg_current_snapshot());
+            COMMIT;
+          db_write: ALTER ROLE imageboard_api RESET default_transaction_read_only
+
+- name: Сменить только привязку MON к ключу новой DB
+  when: operation == 'db_pin'
+  block:
+    - ansible.builtin.stat:
+        path: /etc/imageboard-backup/known_hosts
+        checksum_algorithm: sha256
+      register: pin_file
+    - ansible.builtin.assert:
+        that:
+          - pin_file.stat.isreg and pin_file.stat.uid == 0
+          - pin_file.stat.checksum in [previous_digest, new_pin | hash('sha256')]
+    - ansible.builtin.copy:
+        content: "{{ new_pin }}"
+        dest: /etc/imageboard-backup/known_hosts
+        owner: root
+        mode: '0644'

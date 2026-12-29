@@ -11,6 +11,7 @@ import re
 import shlex
 import socket
 import tempfile
+import time
 
 from control import fingerprint
 from disk import check_space
@@ -24,9 +25,11 @@ from operations import Blocked, save
 from promotion import Promotion, docker_config, settings_valid
 import reconcile
 import recovery
+import restore_db
 
 GATE = "actions/variables/IMAGEBOARD_APPROVED_CHANGE"
 OPEN = "DVP-138"
+GROUP = {APP: "application", DB: "database", MON: "monitoring"}
 
 
 def guard(api, expected):
@@ -47,12 +50,16 @@ def set_gate(api, old, new):
 
 def admission(proof, old, new, node):
     fields = {"isolated", "console", "version"}
+    if node == DB:
+        fields.update(restore_db.FIELDS)
     if node == MON:
         fields.add("archive_loss")
         require(type(proof.get("archive_loss")) is bool, "archive_declaration")
-    require(node in (APP, MON) and proof.keys() == fields and old != new and
+    require(node in manifest.ALL and proof.keys() == fields and old != new and
             proof["isolated"] == old and proof["console"] == new, "isolation")
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", proof["version"]), "replacement_version")
+    if node == DB:
+        restore_db.validate(proof)
 
 
 def active(profile, journal, target):
@@ -102,6 +109,8 @@ def rotate_leaf(source, name, address):
 
 
 def inspect_peers(nodes, target, demo):
+    if target == DB:
+        return restore_db.peers(nodes, demo)
     peers = [n for n in nodes if n != target]
     with ThreadPoolExecutor(max_workers=2) as pool:
         facts = dict(zip(peers, pool.map(lambda n: reconcile.observe(nodes[n], demo), peers), strict=True))
@@ -129,7 +138,7 @@ def sha(value):
 
 
 def validate_target(node, proof, state, archives):
-    if node == APP:
+    if node in (APP, DB):
         bundle = read_state(state / "recovery.json")
         current = json.loads(bundle["history"]["current.json"])
         recovery.validate(bundle, current)
@@ -149,7 +158,7 @@ def restore_app(app, settings, journal, bundle, tmp):
 
 
 def install_node(machine, journal, settings, job, persist, demo, peak, bundle, archive_dir, names):
-    role = "application" if machine.name == APP else "monitoring"
+    role = GROUP[machine.name]
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         source = deepcopy(journal["material"])
@@ -168,12 +177,20 @@ def install_node(machine, journal, settings, job, persist, demo, peak, bundle, a
             machine.apply_role("bootstrap", **options)
             job["bootstrap"] = True
             persist()
+        if machine.name == DB:
+            restore_db.set_stamp(machine, job)
         if not job.get("installed"):
-            volume = storage(machine, demo["keys"]) if machine.name == APP else None
+            volume = None
+            if machine.name == APP:
+                volume = storage(machine, demo["keys"])
+            if machine.name == DB:
+                volume = storage(machine, demo["db_volume"])
             require(not volume or volume.startswith(journal["id"] + "@"), "foreign_volume")
-            machine.apply_role("install", initial_volume=machine.name == APP and not volume, **options)
+            machine.apply_role("install", initial_volume=machine.name in (APP, DB) and not volume, **options)
             job["installed"] = True
             persist()
+        if machine.name == DB:
+            return
         if machine.name == APP:
             if not job.get("restored"):
                 restore_app(machine, settings, journal, bundle, folder)
@@ -233,7 +250,7 @@ def local_digest(directory, state, new):
     paths.extend([state / "install.json", state / "installed.json", *sorted(state.glob("access-*.json"))])
     if not new.keys:
         paths.append(new.initial)
-    if new.name == APP:
+    if new.name in (APP, DB):
         paths.append(state / "recovery.json")
     require(not any(p.is_symlink() for p in paths), "replacement_link")
     return fingerprint([hashlib.sha256(p.read_bytes()).hexdigest() for p in paths])
@@ -266,8 +283,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         names = recovery.archives(archive_dir) if target == MON else []
         bundle = validate_target(target, proof, state, names)
         activated = journal.get("active", {}).get(target, {}).get("host") == new_host
-        require(not bundle or bundle["host"] == old.revision or
-                (activated and bundle["host"] == new.revision), "foreign_recovery")
+        source = nodes[APP] if target == DB else old
+        require(not bundle or bundle["host"] == source.revision or
+                (target == APP and activated and bundle["host"] == new.revision), "foreign_recovery")
         revision = fingerprint([journal["id"], target, old.revision, new.revision, proof, names,
                                 journal["manifest"], inventory, bundle and bundle["sum"]])
         path = state / ("replace-" + fingerprint([target, new_host["host_key"]]) + ".json")
@@ -284,6 +302,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         require(not job or not job.get("closed") or job.get("committed") or gate == nonce, "gate_lost")
         guard(api, gate)
         data, _ = api.bundle(proof["version"])
+        if target == DB:
+            recovery.validate(bundle, data)
+            demo["db_volume"] = demo["project"] + "-restore-" + revision[:16]
         if target == APP:
             recovery.validate(bundle, data)
             require({v[4][0] for v in socket.getaddrinfo(demo["domain"], 443)} == {new_host["address"]},
@@ -302,9 +323,20 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         check_space(new.facts["free"], profile["peak_bytes"])
         require(status == "ready" or not job.get("started"), "access_lost")
         before = inspect_peers(nodes, target, demo)
-        stamp = dump_stamp(nodes[DB])
-        require(before[DB]["volume"]["owner"] + "@" + before[DB]["volume"]["created"] ==
-                journal["volumes"][DB], "db_identity")
+        stamp = None
+        encrypted = None
+        if target == DB:
+            require(before["release"] == data and before["schema"] == data["schema"], "different_release")
+            proof = dict(proof, archive=restore_db.select_archive(proof, job, before["latest"]))
+            if not job.get("restore_started"):
+                restore_db.preflight(nodes, proof, job)
+                restore_db.throttle(proof, int(time.time()), bundle.get("last_attempt_at"))
+                encrypted = stack.enter_context(restore_db.archive(nodes[MON], proof["archive"],
+                                                                 settings["recipient"]))
+        else:
+            stamp = dump_stamp(nodes[DB])
+            require(before[DB]["volume"]["owner"] + "@" + before[DB]["volume"]["created"] ==
+                    journal["volumes"][DB], "db_identity")
         if target == MON:
             current = inspect(nodes[APP], "cat /srv/imageboard/staging/state/current.json", "release_state")
             require(json.loads(current) == data, "different_release")
@@ -318,6 +350,13 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                       endpoint=new_host["address"], archives=len(names), archive_loss=proof.get("archive_loss"),
                       resume=bool(job) and not done, revision=fingerprint(files),
                       fingerprint=fingerprint([revision, files, before, stamp, digest, status, gate]))
+        if target == DB:
+            report.update(archive=proof["archive"], incident_at=proof["incident_at"],
+                          last_write_at=proof["last_write_at"], accept_loss_seconds=proof["accept_loss_seconds"],
+                          last_attempt_at=proof["last_attempt_at"], volume=demo["db_volume"],
+                          archives=1, **job.get("result", {}))
+            if not done:
+                report["changes"] = ["APP-01:hold_api", "DB-01:restore", "MON-01:source_key", "APP-01:resume_api"]
         if plan_only:
             return dict(report, result="planned")
 
@@ -326,19 +365,23 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
 
         if not done:
             require(approve(report), "plan_not_approved")
-        db_lock = stack.enter_context(reconcile.environment_lock(nodes[DB], directory=True))
+        db_lock = stack.enter_context(reconcile.environment_lock(nodes[APP]) if target == DB else
+                                      reconcile.environment_lock(nodes[DB], directory=True))
         if target == MON:
             stack.enter_context(reconcile.environment_lock(nodes[APP]))
         unchanged_inputs(directory, state, files, digest, names, new)
         require(inspect_peers(nodes, target, demo) == before, "stale_plan")
-        require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
+        if target != DB:
+            require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
         if not done and not job.get("committed"):
             if not job:
-                role = "application" if target == APP else "monitoring"
+                role = GROUP[target]
                 job.update(revision=revision, certificate=rotate_leaf(journal["material"], role,
                                                                      new.config["ansible_host"]))
                 if target == MON:
                     job["receiver"] = receiver_keys()
+                if target == DB:
+                    restore_db.prepare(job, journal, new, proof, before)
                 persist()
             if gate == OPEN:
                 set_gate(api, OPEN, nonce)
@@ -346,6 +389,8 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 guard(api, nonce)
             job["closed"] = True
             persist()
+            if target == DB:
+                restore_db.hold(nodes, before, job)
             if status != "ready":
                 new.change(status, lock, stack)
             check_old_access(new, old)
@@ -355,6 +400,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
             guard(api, nonce)
             if target == MON:
                 switch_receiver(nodes, job, journal)
+            elif target == DB:
+                restore_db.recover(nodes, demo, data, proof, job, journal, settings, persist, encrypted, bundle["probe"],
+                                   report, approve, db_lock, lambda: guard(api, nonce))
             else:
                 volume = storage(new, demo["keys"])
                 require(volume and volume.startswith(journal["id"] + "@"), "replaced_volume")
@@ -362,8 +410,11 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         else:
             check_old_access(new, old)
 
-        backup = verify(nodes, demo, settings, journal, bundle, target, before, names, data)
-        require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
+        if target == DB:
+            backup = restore_db.finish(nodes, demo, data, settings, job, journal, proof, bundle["probe"], report)
+        else:
+            backup = verify(nodes, demo, settings, journal, bundle, target, before, names, data)
+            require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
         if not done:
             require(db_lock.poll() is None, "DB-01:lock_lost")
             if not job.get("committed"):
@@ -372,7 +423,10 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 original = active_hosts.get(target, {}).get("old", old_host)
                 active_hosts[target] = dict(old=original, host=new_host, previous=old_host)
                 secret_files = journal["material"]["files"]
-                secret_files["application" if target == APP else "monitoring"].update(job["certificate"])
+                secret_files[GROUP[target]].update(job["certificate"])
+                if target == DB:
+                    secret_files["monitoring"]["known_hosts"] = job["pin"]
+                    journal["db_volume"] = demo["db_volume"]
                 if target == MON:
                     secret_files["database"]["authorized_keys"] = job["receiver"]["authorized_keys"]
                     secret_files["monitoring"]["pull"] = job["receiver"]["pull"]

@@ -187,6 +187,6 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
     if not (state / "installed.json").exists():
         save(state / "installed.json", lock, files)
     from recovery import capture
-    capture(state, lock, app, demo, journal["manifest"])
+    capture(state, lock, app, demo, journal["manifest"], db=db)
     return {**result, "stage": "health", "result": "verified", "unknown": [],
             "run": journal["dispatch"], "backup": backup, "recovery": "not_rehearsed"}

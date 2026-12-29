@@ -28,6 +28,20 @@ def https(domain):
         raise Blocked("APP-01:external_https") from None
 
 
+def api_probe(app, port, route):
+    script = ("from urllib.request import urlopen; "
+              f"assert urlopen('http://127.0.0.1:{port}/health/{route}',"
+              "timeout=10).read(64).strip()==b'Healthy'")
+    for attempt in range(6):
+        try:
+            inspect(app, 'python3 -c "' + script + '"', route)
+            return
+        except Blocked as error:
+            if attempt == 5 or str(error) != "APP-01:" + route:
+                raise
+            time.sleep(5)
+
+
 def check(nodes, demo, data, peer):
     app, db, mon = nodes
     project = demo["project"]
@@ -47,10 +61,7 @@ systemctl is-active --quiet certbot.timer""", "release_cleanup")
         ref = inspect(app, "docker inspect -f '{{.Config.Image}}' " + container, "digest")
         require(ref == data["images"][service], "APP-01:wrong_image:" + service)
     for route in ("live", "ready"):
-        script = ("from urllib.request import urlopen; "
-                  f"assert urlopen('http://127.0.0.1:{demo['api_port']}/health/{route}',"
-                  "timeout=10).read(64).strip()==b'Healthy'")
-        inspect(app, 'python3 -c "' + script + '"', route)
+        api_probe(app, demo["api_port"], route)
     https(demo["domain"])
     database = containers(db, project + "-db", ["database", "exporter"])["database"]
     inspect(db, "systemctl is-active --quiet imageboard-dump.service\n"

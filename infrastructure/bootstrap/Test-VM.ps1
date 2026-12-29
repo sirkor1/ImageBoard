@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$Install, [switch]$Reconcile, [switch]$Replace)
+param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -25,7 +25,8 @@ $storage = Join-Path $root 'artifacts/vm'
 $run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid().ToString('N')))
 $disks = $null
 $nodes = @('APP-01','DB-01','MON-01')
-if ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
+if ($RestoreDB) { $nodes += 'DB-01-new' }
+elseif ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
 try {
     $disks = New-Item -ItemType Directory -Path (Join-Path $run 'disks')
     foreach ($node in $nodes) {
@@ -37,8 +38,8 @@ try {
         }
     }
     $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
-    if ($Install -or $Reconcile -or $Replace) {
-        $module = if ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+    if ($Install -or $Reconcile -or $Replace -or $RestoreDB) {
+        $module = if ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'

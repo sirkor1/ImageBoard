@@ -18,13 +18,16 @@ from install import inspect
 SHA = "1" * 40
 
 
-def setup():
+def setup(owner_key=None):
     private = command("wg", "genkey")
     (KEYS / "release.wg").write_bytes(private)
     settings = dict(release_peer=command("wg", "pubkey", data=private).decode().strip(),
                     release_ssh=ssh_key("release"), recipient="age17jq0jlycn28vlqmmyx8r399lzkvpmav5ycvhvpyh7r90vmdkfvks2vecru",
                     acme_email="test@lab.invalid", telegram_token="123456789:" + "A" * 35,
                     telegram_chat=-123456, github_token="synthetic" * 4)
+    if owner_key is not None:
+        command("age-keygen", "-o", owner_key)
+        settings["recipient"] = command("age-keygen", "-y", owner_key).decode().strip()
     (PROFILE / "install.yml").write_text(yaml.safe_dump(settings))
     with Path("/etc/hosts").open("a") as out:
         print("192.0.2.10 lab.invalid", file=out)
@@ -81,10 +84,10 @@ fi
         return result
 
 
-def main():
+def main(owner_key=None):
     profile = boot()
     credentials(profile)
-    setup()
+    setup(owner_key)
     data = dict(version="v1.2.3", sha=SHA, images=registry(), run="local",
                 schema=json.loads(Path("../release/migrations.json").read_text()))
     apply = access.Machine.apply_role

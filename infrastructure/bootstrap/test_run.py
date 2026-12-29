@@ -105,6 +105,19 @@ class Inputs(unittest.TestCase):
         self.ssh.assert_not_called()
         self.external.assert_not_called()
 
+    def test_replacement_db_can_only_inherit_its_own_address(self):
+        from inputs import check_profile
+        old = self.profile["nodes"]["DB-01"]
+        new = self.profile["replacement"]
+        new["address"] = old["address"]
+        check_profile(self.profile, "Replace", "DB-01")
+        for field in ("host_key", "private_mac", "address"):
+            saved = new[field]
+            new[field] = self.profile["nodes"]["APP-01"][field] if field == "address" else old[field]
+            with self.assertRaisesRegex(Blocked, "duplicate_" + field):
+                check_profile(self.profile, "Replace", "DB-01")
+            new[field] = saved
+
     def test_replace_contacts_new_node_and_surviving_peers_only(self):
         (self.root / "keys/db").unlink()
         plan = run.run(self.profile, "Replace", "DB-01", True)

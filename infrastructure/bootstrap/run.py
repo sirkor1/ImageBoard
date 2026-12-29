@@ -85,6 +85,11 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     if not example and (INPUT / "access.yml").exists():
         from replace import resolve
         profile, policy = resolve(profile, INPUT, STATE, node)
+        if (STATE / "install.json").is_file():
+            from replace import read_state
+            active_db = read_state(STATE / "install.json").get("db_volume")
+            if active_db and node != manifest.DB:
+                inventory["all"]["vars"]["profiles"]["demo"]["db_volume"] = active_db
     hosts, configs = inputs(profile, inventory, mode, node)
     for binary in ("ansible-playbook", "ssh", "ssh-keygen"):
         if not shutil.which(binary):
@@ -99,7 +104,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     configs[manifest.DB] = {**configs[manifest.DB], "project": demo["project"]}
     domain = demo["domain"]
     facts = {}
-    if not example and mode == "Replace" and node in (manifest.APP, manifest.MON):
+    if not example and mode == "Replace" and (node in (manifest.APP, manifest.MON) or
+                                             (INPUT / "install.yml").exists()):
         from replace import replace
         require(policy, "replacement_access")
         return replace(INPUT, STATE, profile, node, hosts, configs, inventory, policy, files,

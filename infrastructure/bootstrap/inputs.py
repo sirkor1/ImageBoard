@@ -86,7 +86,7 @@ def check_profile(profile, mode, node):
     for field in ("address", "private_mac", "host_key"):
         # Публичный адрес можно перенести после изоляции прежнего узла. Ключ и MAC всегда новые.
         checked = targets
-        if mode == "Replace" and node in ("APP-01", "MON-01") and field == "address":
+        if mode == "Replace" and field == "address":
             checked = list(hosts.values())
         require(len({h[field] for h in checked}) == len(checked), "duplicate_" + field)
     return hosts

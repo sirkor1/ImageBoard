@@ -8,10 +8,125 @@ from unittest.mock import Mock, patch
 
 import run
 from control import fingerprint
-from manifest import APP, MON
+from manifest import APP, DB, MON
 from operations import Blocked
 from recovery import validate, archives, capture, check_probe, export
 from replace import active, admission, guard, set_gate, validate_target, GATE
+
+
+class DatabaseRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.point = dict(console="new", isolated="old", version="v1.2.3",
+                          archive="1700000000000000000-" + "a" * 64 + ".dump.age",
+                          incident_at=1700000200, last_write_at=1700000100, last_attempt_at=None,
+                          checkpoint="01900000-eeee-4444-aaaa-555555555555", accept_loss_seconds=300)
+
+    def test_owner_selects_one_archive_and_bounds_loss(self):
+        admission(self.point, "old", "new", DB)
+        for change in (dict(archive="../a"), dict(isolated=""), dict(accept_loss_seconds=True),
+                       dict(incident_at=1699999999), dict(last_write_at=1700000201),
+                       dict(last_attempt_at=1700000201), dict(accept_loss_seconds=86401),
+                       dict(checkpoint="invalid"), dict(accept_loss_seconds=50)):
+            with self.subTest(change=change), self.assertRaises(Blocked):
+                admission(self.point | change, "old", "new", DB)
+
+    def test_actual_rpo_and_rto_gate(self):
+        from restore_db import metrics
+        self.assertEqual(metrics(self.point, 1699999900, 1700000230),
+                         dict(rpo_seconds=200, rto_seconds=30))
+        for point, now in ((1699999000, 1700000230), (1700000101, 1700000230),
+                           (1700000000, 1700086601), (1700000000, 1700000199)):
+            with self.assertRaises(Blocked):
+                metrics(self.point, point, now)
+
+    def test_latest_is_pinned_before_confirmation_and_never_switches_on_resume(self):
+        from restore_db import select_archive
+        latest = self.point | dict(archive="latest")
+        admission(latest, "old", "new", DB)
+        name = self.point["archive"]
+        self.assertEqual(select_archive(latest, {}, name), name)
+        self.assertEqual(select_archive(latest, {"archive": name}, "changed"), name)
+        with self.assertRaisesRegex(Blocked, "archive_missing"):
+            select_archive(latest, {}, "")
+        with self.assertRaisesRegex(Blocked, "loss_not_approved"):
+            select_archive(latest, {}, "1600000000000000000" + name[19:])
+
+    def test_unknown_attempt_holds_full_day_and_known_attempt_survives(self):
+        from restore_db import throttle
+        self.assertEqual(throttle(self.point, 1700000300), 1700000300)
+        self.assertEqual(throttle(self.point | dict(last_attempt_at=1700000150), 1700000300), 1700000150)
+        with self.assertRaisesRegex(Blocked, "attempt_regression"):
+            throttle(self.point | dict(last_attempt_at=1700000120), 1700000300, 1700000150)
+
+    def test_external_dump_history_never_moves_backwards(self):
+        from recovery import dump_attempt
+        with patch("recovery.inspect", return_value="1700000150"):
+            self.assertEqual(dump_attempt(Mock(), None), 1700000150)
+            with self.assertRaisesRegex(Blocked, "attempt_regression"):
+                dump_attempt(Mock(), 1700000200)
+        with patch("recovery.inspect", return_value=""):
+            self.assertIsNone(dump_attempt(Mock(), None))
+            with self.assertRaisesRegex(Blocked, "attempt_regression"):
+                dump_attempt(Mock(), 1700000150)
+
+    def test_indeterminate_restore_never_replays(self):
+        from restore_db import load_once
+        send, persist = Mock(side_effect=KeyboardInterrupt), Mock()
+        job = {}
+        with self.assertRaises(KeyboardInterrupt):
+            load_once(job, persist, lambda: True, send)
+        self.assertTrue(job["restore_started"])
+        with self.assertRaisesRegex(Blocked, "restore_uncertain"):
+            load_once(job, persist, lambda: True, send)
+        load_once(job, persist, lambda: False, send)
+        send.assert_called_once()
+        with self.assertRaisesRegex(Blocked, "occupied_database"):
+            load_once({}, persist, lambda: False, send)
+
+    def test_wrong_role_or_control_record_prevents_cutover(self):
+        import restore_db
+        for replies, reason in (([""], "checkpoint_missing"), (["1700000000", "f"], "restore_permissions")):
+            with patch.object(restore_db, "sql", side_effect=replies), self.assertRaisesRegex(Blocked, reason):
+                restore_db.verify_rows(Mock(), "container", {}, self.point)
+
+    def test_changed_migration_history_blocks_writes(self):
+        import restore_db
+        schema = {"bootstrap/42": {"hash": "expected"}}
+        with patch.object(restore_db, "inspect", side_effect=['["bootstrap/41"]', json.dumps(schema)]):
+            with self.assertRaisesRegex(Blocked, "goose_history"):
+                restore_db.history(Mock(), dict(images={"migrator": "image"}, schema=schema),
+                                   dict(root="/staging", project="demo"))
+
+    def test_old_cursor_does_not_prove_new_feed_visibility(self):
+        import restore_db
+        probe = {"cookie": "synthetic"}
+        with patch("recovery.request", return_value=({"items": []}, "")):
+            with self.assertRaisesRegex(Blocked, "checkpoint_not_visible"):
+                restore_db.check_fresh("lab.invalid", probe, self.point)
+        with patch("recovery.request", return_value=({"items": [{"id": self.point["checkpoint"]}]}, "")):
+            restore_db.check_fresh("lab.invalid", probe, self.point)
+
+    def test_hold_only_stops_expected_api(self):
+        from restore_db import hold
+        app = Mock()
+        job = dict(api_id="known")
+        with self.assertRaisesRegex(Blocked, "api_changed"):
+            hold({APP: app}, dict(api=["foreign", "running"]), job)
+        hold({APP: app}, dict(api=["known", "exited"]), job)
+        app.apply_role.assert_not_called()
+        hold({APP: app}, dict(api=["known", "running"]), job)
+        app.apply_role.assert_called_once_with("db_hold", api_id="known")
+
+    def test_api_readiness_retries_only_the_probe_and_is_bounded(self):
+        import health
+        cold = Blocked("APP-01:ready")
+        with patch("health.time.sleep"), patch("health.inspect", side_effect=[cold, ""]) as probe:
+            health.api_probe(Mock(), 18080, "ready")
+            self.assertEqual(probe.call_count, 2)
+        with patch("health.time.sleep"), patch("health.inspect", side_effect=cold) as probe:
+            with self.assertRaisesRegex(Blocked, "APP-01:ready"):
+                health.api_probe(Mock(), 18080, "ready")
+            self.assertEqual(probe.call_count, 6)
 
 
 class RecoveryTests(unittest.TestCase):

@@ -101,7 +101,17 @@ def check_probe(domain, probe):
     require("items" in page and "nextCursor" in page, "cursor_rejected")
 
 
-def capture(state, lock, app, demo, release=None):
+def dump_attempt(db, previous):
+    value = inspect(db, """stamp=/var/lib/imageboard-last-dump
+test ! -L "$stamp"
+if test -e "$stamp"; then cat "$stamp"; fi""", "last_dump")
+    require(not value or re.fullmatch("[0-9]{10}", value), "dump_stamp")
+    current = int(value) if value else None
+    require(previous is None or (current is not None and current >= previous), "attempt_regression")
+    return current
+
+
+def capture(state, lock, app, demo, release=None, *, db=None):
     path = state / "recovery.json"
     require(not path.is_symlink(), "recovery_link")
     previous = json.loads(path.read_text()) if path.exists() else {}
@@ -120,6 +130,8 @@ def capture(state, lock, app, demo, release=None):
         release = json.loads(data["history"]["current.json"])
     validate(data, release)
     data.update(probe=probe, host=app.revision)
+    if db is not None:
+        data["last_attempt_at"] = dump_attempt(db, previous.get("last_attempt_at"))
     if previous != data:
         save(path, lock, data)
 

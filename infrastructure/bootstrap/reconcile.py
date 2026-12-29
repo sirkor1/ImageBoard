@@ -327,7 +327,7 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
             check_running(nodes, demo, actual, False)
         if journal and directory_lock is not None:
             from recovery import capture
-            capture(state, directory_lock, nodes[APP], demo)
+            capture(state, directory_lock, nodes[APP], demo, db=nodes[DB])
     return dict(report, result="verified")
 
 

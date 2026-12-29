@@ -6,6 +6,7 @@ param(
     [ValidateSet('APP-01','DB-01','MON-01')][string]$Node,
     [switch]$PlanOnly,
     [switch]$Example,
+    [string]$RecoveryKey,
     [string]$ProfileDirectory = (Join-Path $HOME '.config/imageboard/demo')
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,22 @@ if ($Example -and (-not $PlanOnly -or $PSBoundParameters.ContainsKey('ProfileDir
 
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $mounts = @()
+if ($PSBoundParameters.ContainsKey('RecoveryKey')) {
+    if ($Example -or $Mode -ne 'Replace' -or $Node -ne 'DB-01') {
+        throw 'Ключ восстановления разрешён только при замене DB-01.'
+    }
+    $key = Get-Item -LiteralPath $RecoveryKey
+    if ($key.PSIsContainer -or $key.LinkType -or $key.FullName.Contains(',')) {
+        throw 'Нужен отдельный файл ключа владельца.'
+    }
+    for ($dir = $key.Directory; $dir; $dir = $dir.Parent) {
+        if ($dir.LinkType -or (Test-Path -LiteralPath (Join-Path $dir.FullName '.git')) -or
+            $dir.FullName -eq (Get-Item -LiteralPath $ProfileDirectory).FullName) {
+            throw 'Ключ должен храниться отдельно от Git и профиля, без ссылок в пути.'
+        }
+    }
+    $mounts += @('--mount', "type=bind,source=$($key.FullName),target=/owner/age,readonly")
+}
 foreach ($directory in 'infrastructure','scripts/release','.github/actions','.github/workflows') {
     $src = Join-Path $root $directory
     $mounts += @('--mount', "type=bind,source=$src,target=/work/$directory,readonly")
@@ -36,7 +53,7 @@ if (-not $Example) {
     $files = @('profile.yml','inventory.yml','keys','state')
     $accessEnabled = Test-Path -LiteralPath (Join-Path $profileDir.FullName 'access.yml')
     if ($accessEnabled) { $files += 'access.yml' }
-    $replaceHost = $Mode -eq 'Replace' -and $Node -in 'APP-01','MON-01'
+    $replaceHost = $Mode -eq 'Replace'
     if ($replaceHost) {
         $files += 'replace.yml'
         if ($Node -eq 'MON-01' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'archives'))) {

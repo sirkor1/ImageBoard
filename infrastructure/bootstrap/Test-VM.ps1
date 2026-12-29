@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB)
+param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
+      [switch]$Matrix, [switch]$Cached)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -9,10 +10,18 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
-docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
-if ($LASTEXITCODE) { throw 'Не удалось собрать Ansible.' }
-$image = docker build --quiet (Join-Path $PSScriptRoot 'lab')
-if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
+if ($Cached -and -not $Matrix) { throw 'Кэш образов поддерживается только в -Matrix.' }
+if ($Matrix -and ($Install -or $Reconcile -or $Replace -or $RestoreDB)) {
+    throw 'Для всей матрицы укажите только -Matrix.'
+}
+if ($Cached) {
+    $image = 'ib-lab:166'
+} else {
+    docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
+    if ($LASTEXITCODE) { throw 'Не удалось собрать Ansible.' }
+    $image = docker build --quiet (Join-Path $PSScriptRoot 'lab')
+    if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
+}
 
 $mounts = @()
 foreach ($directory in 'infrastructure','scripts/release','.github/actions','.github/workflows') {
@@ -22,10 +31,19 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
 $module = 'lab.trial'
 $images = $null
 $storage = Join-Path $root 'artifacts/vm'
+if ($Matrix) {
+    $commonDir = git -C $root rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE) { throw 'Не удалось определить путь репозитория.' }
+    $storage = Join-Path (Get-Item -LiteralPath $commonDir -Force).Parent.Parent.FullName 'ImageBoardLab'
+    if (Test-Path -LiteralPath (Join-Path $storage '.git')) { throw 'Хранилище ВМ должно быть вне Git.' }
+    . (Join-Path $PSScriptRoot 'lab/Matrix.ps1')
+    $commit = Get-MatrixCommit $root
+}
 $run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid().ToString('N')))
 $disks = $null
 $nodes = @('APP-01','DB-01','MON-01')
-if ($RestoreDB) { $nodes += 'DB-01-new' }
+if ($Matrix) { $nodes += 'APP-01-new','DB-01-new','MON-01-new' }
+elseif ($RestoreDB) { $nodes += 'DB-01-new' }
 elseif ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
 try {
     $disks = New-Item -ItemType Directory -Path (Join-Path $run 'disks')
@@ -38,7 +56,7 @@ try {
         }
     }
     $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
-    if ($Install -or $Reconcile -or $Replace -or $RestoreDB) {
+    if ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
@@ -52,13 +70,18 @@ try {
         foreach ($ref in ($groups.Values | ForEach-Object { $_ } | Sort-Object -Unique)) {
             docker image inspect $ref --format '{{.Id}}' 2>$null | Out-Null
             if ($LASTEXITCODE) {
+                if ($Cached) { throw "В кэше нет $ref" }
                 docker pull --quiet $ref
                 if ($LASTEXITCODE) { throw "Недоступен образ $ref" }
             }
         }
         $groups['release'] = foreach ($name in 'api','web','migrator') {
             $ref = "ib-${name}:dvp166"
-            docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+            if ($Cached) {
+                docker image inspect $ref --format '{{.Id}}' | Out-Null
+            } else {
+                docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+            }
             if ($LASTEXITCODE) { throw "Ошибка сборки $name" }
             $ref
         }
@@ -69,12 +92,18 @@ try {
         }
         $mounts += @('--mount', "type=bind,source=$($images.FullName),target=/images,readonly")
     }
-    docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image python -u -m $module
-    $code = $LASTEXITCODE
+    if ($Matrix) {
+        Invoke-Matrix
+        $code = 0
+    } else {
+        docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image python -u -m $module
+        $code = $LASTEXITCODE
+    }
 } finally {
     if ($run.Parent.FullName -ne $storage -or $run.Name -notmatch '^[0-9a-f]{32}$') {
         throw 'Некорректный каталог временных дисков ВМ.'
     }
+    if ($Matrix) { Remove-MatrixLab }
     if ($disks) {
         foreach ($node in $nodes) {
             $path = Join-Path $disks "$node.raw"

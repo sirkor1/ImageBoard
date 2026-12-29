@@ -1,0 +1,86 @@
+"""Обвязка одноразового рабочего места. Входы и команда поступают из штатного Start.ps1."""
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+from unittest.mock import patch
+
+import run
+import first_access
+import recovery
+import replace
+import restore_db
+from lab.acceptance import SHA, deliver
+from lab.boot import LAB, KEYS, command
+from lab.matrix import clean
+from lab.replacement import github, denied
+from lab.services import prepare_images
+from operations import Blocked
+from promotion import Promotion
+
+FIXTURES = Path("/fixtures")
+
+
+def main():
+    assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    assert not command("ip", "route", "show", "default")
+    assert socket.gethostbyname("lab.invalid") == "192.0.2.10"
+    case = sys.argv.pop(1)
+    shutil.copytree(FIXTURES / "external", LAB)
+    (LAB / "gate").symlink_to(FIXTURES / "gate")
+    (KEYS / "release").chmod(0o600)
+    os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
+    data = json.loads((LAB / "manifest.json").read_text())
+    apply = first_access.Machine.apply_role
+    restore = restore_db.restore
+    approvals = []
+    output = io.StringIO()
+
+    def offline(machine, phase, **options):
+        apply(machine, phase, **options)
+        print(machine.name, phase, "OK", file=sys.stderr, flush=True)
+        if phase == "bootstrap":
+            prepare_images(machine)
+        if case == "access-cut" and phase == "confirm":
+            raise Blocked("lab_access_cut")
+
+    def after_commit(*args):
+        assert case == "data-cut", "Повторный pg_restore"
+        restore(*args)
+        raise Blocked("lab_commit_cut")
+
+    def consent(_):
+        report = json.loads(next(line for line in reversed(output.getvalue().splitlines())
+                                 if line.startswith("{")))
+        assert report["target"] == (sys.argv[sys.argv.index("--node") + 1] if "--node" in sys.argv else "demo")
+        assert "--plan-only" not in sys.argv and case != "repeat"
+        approvals.append(report["stage"])
+        if report["stage"] == "enable_writes":
+            probe = replace.read_state(run.STATE / "recovery.json")["probe"]
+            recovery.check_probe("lab.invalid", probe)
+            restore_db.check_fresh("lab.invalid", probe, run.read_yaml(run.INPUT / "replace.yml"))
+            denied(lambda: recovery.request("lab.invalid", "posts", probe["cookie"],
+                                            dict(communityId=None, text="Пока запись закрыта")),
+                   "continuity:posts")
+        return report["fingerprint"][:12]
+
+    with patch.object(Promotion, "preflight", return_value=SHA), \
+            patch.object(Promotion, "request", side_effect=github), \
+            patch.object(Promotion, "bundle", return_value=(data, None)), \
+            patch.object(Promotion, "dispatch", side_effect=deliver) as dispatch, \
+            patch.object(first_access.Machine, "apply_role", offline), \
+            patch.object(restore_db, "restore", side_effect=after_commit) as load, \
+            patch("builtins.input", side_effect=consent), redirect_stdout(output):
+        code = run.main()
+    report = clean(json.loads(output.getvalue().splitlines()[-1]))
+    report.update(approvals=approvals, dispatches=dispatch.call_count, restores=load.call_count)
+    print(json.dumps(report), flush=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

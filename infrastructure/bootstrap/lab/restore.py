@@ -24,8 +24,7 @@ SELECT id, floor(extract(epoch from published_at))::bigint
 FROM posts.posts ORDER BY published_at DESC LIMIT 1" """
 
 
-def prepare():
-    continuity()
+def checkpoint():
     with connected() as nodes:
         db, mon = nodes[DB], nodes[MON]
         denied(lambda: restore_db.preflight(nodes, {"incident_at": int(time.time())}, {}),
@@ -45,13 +44,23 @@ systemctl start imageboard-backup.service""", "first_archive", timeout=300)
         point = dict(archive=name, checkpoint=marker, last_write_at=int(latest),
                      last_attempt_at=attempt, accept_loss_seconds=3600)
     print("OK единственный архив с MON и подтверждённая запись после него", flush=True)
-    assert execute(profile())["result"] == "verified"
-    assert replace.read_state(PROFILE / "state/recovery.json")["last_attempt_at"] == attempt
+    return point
+
+
+def lose_database(point):
+    assert replace.read_state(PROFILE / "state/recovery.json")["last_attempt_at"] == point["last_attempt_at"]
     point["incident_at"] = int(time.time())
     (LAB / "point.json").write_text(json.dumps(point))
     isolate(DB)
     point["archive"] = "latest"
     PROOF.write_text(yaml.safe_dump(dict(yaml.safe_load(PROOF.read_text()), **point)))
+
+
+def prepare():
+    continuity()
+    point = checkpoint()
+    assert execute(profile())["result"] == "verified"
+    lose_database(point)
 
 
 def negative():

@@ -73,6 +73,8 @@ register("controller", [], "infrastructure/ansible",
 register("database", [DB], "infrastructure/ansible", "disk.py")
 
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/matrix.py", "infrastructure/bootstrap/lab/matrix_host.py",
+    "infrastructure/bootstrap/lab/matrix_client.py", "infrastructure/bootstrap/lab/Matrix.ps1",
     "infrastructure/bootstrap/lab/boot.py", "infrastructure/bootstrap/lab/Dockerfile",
     "infrastructure/bootstrap/lab/maintenance.py",
     "infrastructure/bootstrap/lab/replacement.py",

@@ -1,6 +1,12 @@
 #requires -Version 7.0
+param([switch]$Matrix, [switch]$Cached)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($Matrix) {
+    & (Join-Path $PSScriptRoot 'Test-VM.ps1') -Matrix -Cached:$Cached
+    return
+}
+if ($Cached) { throw 'Кэш образов поддерживается только в -Matrix.' }
 $start = Join-Path $PSScriptRoot 'Start.ps1'
 if (-not (Test-Path -LiteralPath $start -PathType Leaf)) {
     throw 'В чистом клоне отсутствует единая команда инфраструктуры.'

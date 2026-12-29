@@ -44,7 +44,7 @@ def connected():
         yield nodes
 
 
-def continuity():
+def seed():
     credentials = dict(username="lab_" + secrets.token_hex(5), password=secrets.token_hex(18))
     domain = "lab.invalid"
     recovery.request(domain, "identity/accounts", body=credentials)
@@ -53,6 +53,10 @@ def continuity():
     for i in range(3):
         recovery.request(domain, "posts", cookie, dict(communityId=None, text=f"Проверка {i}"))
     (PROFILE / "continuity.yml").write_text(yaml.safe_dump(credentials))
+
+
+def continuity():
+    seed()
     result = execute(profile())
     assert result["result"] == "verified" and result["changes"] == [], result.get("reason")
     data = replace.read_state(PROFILE / "state/recovery.json")

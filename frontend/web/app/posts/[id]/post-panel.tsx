@@ -1,6 +1,7 @@
 "use client";
 
 import { useOpenedPost } from "../../history/use-reading";
+import { useHeaderAccount } from "../../header-account";
 import { TagPreferences } from "../../tags/preferences";
 import { PostTags } from "../../tags/post-tags";
 import { validTags } from "../../tags/tag-key";
@@ -39,6 +40,7 @@ function isPost(value: unknown, id: string): value is Post {
 export function PostPanel({ id }: { id: string }) {
   const { result, refresh } = usePostRead(`/api/posts/${id}`, id, isPost);
   const session = useCommentSession();
+  useHeaderAccount(session.state === "signedIn");
   const hidden = typeof result === "string";
   useOpenedPost(hidden ? undefined : session.openingUserId, id);
 

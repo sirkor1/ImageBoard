@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { HeaderAccountProvider } from "./header-account";
 import "./tokens.css";
 import "./base.css";
 import "../components/ui/controls.css";
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="ru">
-      <body>{children}</body>
+      <body><HeaderAccountProvider>{children}</HeaderAccountProvider></body>
     </html>
   );
 }

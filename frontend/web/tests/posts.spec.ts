@@ -134,7 +134,7 @@ test("гостю нужен вход, при сбое загрузки сооб�
   let status = 401;
   await page.route(choices, route => route.fulfill({ status, json: [] }));
   await page.goto("/posts/new");
-  await expect(page.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
   status = 500;
   await page.reload();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Не удалось загрузить сообщества");
@@ -254,7 +254,7 @@ test("возврат к форме после выхода в другой вк�
   await fillPost(page);
   signedIn = false;
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
   await expect(page.getByLabel("Текст поста")).toHaveCount(0);
 });
 
@@ -449,7 +449,7 @@ for (const status of [401, 409]) {
     await page.goto("/posts/new");
     await fillPost(page);
     await page.getByRole("button", { name: "Опубликовать" }).press("Enter");
-    await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
     await expect(page.getByLabel("Текст поста")).toHaveCount(0);
     expect(sent).toBe(1);
   });

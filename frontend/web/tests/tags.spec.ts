@@ -63,7 +63,7 @@ test("игнор с клавиатуры сохраняется при пере�
   signedIn = false;
   await page.evaluate(() => new BroadcastChannel("imageboard.account").postMessage("session"));
   await expect(input).not.toBeVisible();
-  await expect(page.getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
 });
 
 test("ошибка чтения настроек не мешает чтению и допускает повтор на странице темы", async ({ page }) => {
@@ -84,6 +84,7 @@ test("ошибка чтения настроек не мешает чтению 
   await page.getByRole("link", { name: "#кино" }).click();
   await expect(retry).toBeVisible();
   await expect(page.getByText("Развязка")).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: "Мой аккаунт" })).toBeVisible();
   failed = false;
   await retry.click();
   await expect(page.getByRole("button", { name: "Перестать игнорировать #кино" })).toHaveCount(2);

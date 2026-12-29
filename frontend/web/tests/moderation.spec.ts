@@ -127,7 +127,7 @@ for (const status of [401, 409]) {
     if (status === 409) {
       await expect((await openForm(page)).reason).toHaveValue("");
     } else {
-      await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
       await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     }
     expect(writes).toBe(1);
@@ -203,11 +203,11 @@ for (const submitted of [false, true]) {
     }
     await account.goto("/login");
     await account.getByRole("button", { name: "Выйти" }).click();
-    await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Пожаловаться/ })).toHaveCount(0);
     await expect(page.getByText(report.id, { exact: false })).toHaveCount(0);
-    await expect(queue.getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
+    await expect(queue.getByRole("main").getByRole("link", { name: "Войти" })).toHaveAttribute("href", "/login");
     await expect(queue.getByRole("listitem")).toHaveCount(0);
     await expect(queue.getByRole("dialog")).toHaveCount(0);
     await expect(queue.getByText(report.id, { exact: false })).toHaveCount(0);
@@ -286,9 +286,10 @@ test("сбой догрузки не дублирует строки, смена
   status = 409;
   await page.getByRole("button", { name: "Попробовать ещё раз" }).press("Enter");
   await expect(items).toHaveCount(0);
+  await expect(page.getByRole("banner").getByRole("link", { name: "Войти" })).toBeVisible();
   await page.route(session, route => route.fulfill({ status: 401 }));
   await page.getByRole("button", { name: "Проверить сессию" }).press("Enter");
-  await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
 });
 
 test("отозвано одно назначение, недоступный курсор убирает прежние жалобы до обновления", async ({ page }) => {
@@ -577,13 +578,15 @@ for (const [status, code, message] of [
     await dismiss.press("Enter");
     await expect(page.getByRole("main").getByRole("alert")).toContainText(message);
     await expect(page.getByRole("listitem")).toHaveCount(0);
+    const changed = status === 401 || (status === 409 && code !== "decision_conflict");
+    await expect(page.getByRole("banner").locator('a[href="/login"]')).toHaveText(changed ? "Войти" : "Мой аккаунт");
     if (status === 400 || status === 404 || status === 503 || code === "decision_conflict") {
       await page.getByRole("button", { name: "Обновить очередь" }).press("Enter");
       await expect(page.getByText("Пока нет жалоб.")).toBeVisible();
     } else if (status !== 403) {
       await page.route(session, route => route.fulfill({ status: 401 }));
       await page.getByRole("button", { name: "Проверить сессию" }).press("Enter");
-      await expect(page.getByRole("link", { name: "Войти" })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Войти" })).toBeVisible();
     }
     expect(writes).toBe(1);
   });

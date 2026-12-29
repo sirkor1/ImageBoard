@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE.parent / "ansible"))
 from control import fingerprint
 from disk import check_space
 from first_access import configure
-from inputs import ANSIBLE, identity, inputs, read_yaml
+from inputs import ANSIBLE, identity, inputs, read_yaml, require
 import manifest
 from operations import Blocked, Step, execute
 from preflight import external_checks, probe
@@ -67,7 +67,7 @@ def plan_steps(mode, node, observations, files):
 
 def confirm_access(report):
     print(json.dumps(report, sort_keys=True), flush=True)
-    print("После проверки аварийной консоли подтвердите изменение сети и закрытие первичного SSH.")
+    print("Сверьте план, консоль и версию перед изменением узлов и закрытием первичного SSH.")
     return input("Введите первые 12 символов отпечатка плана: ").strip() == report["fingerprint"][:12]
 
 
@@ -92,9 +92,33 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     if not example and (INPUT / "access.yml").exists():
         if domain == "example.org" or domain.endswith(".example.org"):
             raise Blocked("example_domain")
-        # Установка доступа не зависит от GitHub и домена на пока пустых машинах.
+        complete = selection = None
+        if mode == "Install" and (INPUT / "install.yml").exists():
+            from install import install
+            from promotion import Promotion, settings_valid
+            settings = read_yaml(INPUT / "install.yml")
+            settings_valid(settings, read_yaml(INPUT / "access.yml")["peers"])
+            api = Promotion(settings["github_token"])
+            try:
+                main = api.preflight(domain, hosts[manifest.APP]["address"])
+            except (OSError, KeyError, ValueError):
+                raise Blocked("github_or_dns_preflight") from None
+
+            journal = STATE / "install.json"
+            require(not journal.is_symlink(), "install_state")
+            try:
+                package = None if journal.exists() else api.bundle(str(profile["release"]))
+                data = json.loads(journal.read_text())["manifest"] if package is None else package[0]
+                selection = dict(version=data["version"], sha=data["sha"], main=main,
+                                 digest=fingerprint(data), peer=settings["release_peer"],
+                                 ssh=settings["release_ssh"], recipient=settings["recipient"])
+            except (OSError, KeyError, ValueError):
+                raise Blocked("release_manifest") from None
+
+            def complete(lock, machines, report):
+                return install(STATE, lock, machines, profile, report, settings, api, main, files, package)
         access = configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
-                           fingerprint(files), plan_only, confirm_access, facts)
+                           fingerprint(files), plan_only, confirm_access, facts, complete, selection)
         if mode != "Reconcile" or access["changes"]:
             return access
         external_checks(domain, mode)

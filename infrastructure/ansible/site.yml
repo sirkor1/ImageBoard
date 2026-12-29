@@ -36,16 +36,21 @@
         name: base
         tasks_from: access
       when: operation == 'access_prepare'
+    - name: Предоставить или отозвать временную команду первой установки
+      ansible.builtin.import_role:
+        name: application
+        tasks_from: first_release
+      when: operation in ['stage_release', 'close_release'] and 'application' in group_names
   roles:
     - role: network
       when: operation in ['address', 'restrict', 'access_prepare', 'access_trial', 'access_confirm']
     - role: base
       when: operation in ['bootstrap', 'maintain']
     - role: database
-      when: operation == 'database' and 'database' in group_names
+      when: operation in ['database', 'install'] and 'database' in group_names
     - role: application
-      when: operation == 'application' and 'application' in group_names
+      when: operation in ['application', 'install'] and 'application' in group_names
     - role: monitoring
-      when: operation == 'monitoring'
+      when: operation in ['monitoring', 'install']
     - role: backup
-      when: operation == 'backup'
+      when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)

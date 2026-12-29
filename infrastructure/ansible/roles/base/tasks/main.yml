@@ -50,7 +50,7 @@
   loop: "{{ secret_files[group_names | first] + ['ca.pem', 'key.pem', 'cert.pem'] }}"
   vars:
     secret_files:
-      application: [roles.env, api.env]
+      application: "{{ ['roles.env', 'api.env'] + (['pg-ca.pem'] if install_id is defined else []) }}"
       database: [roles.env, postgres, exporter, backup, server.crt, server.key]
       monitoring: [grafana, telegram]
   no_log: true

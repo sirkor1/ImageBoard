@@ -1,4 +1,5 @@
 #requires -Version 7.0
+param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -18,5 +19,49 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
     $source = Join-Path $root $directory
     $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
 }
-docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image
-if ($LASTEXITCODE) { throw 'Ошибка приёмки на изолированных ВМ.' }
+$module = 'lab.trial'
+$images = $null
+try {
+    if ($Install) {
+        $module = 'lab.acceptance'
+        $images = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid()))
+        $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
+        $collector = 'otel/opentelemetry-collector-contrib:0.132.0'
+        $groups = @{
+            'APP-01' = $common + @($collector)
+            'DB-01' = $common + @('postgres:18','quay.io/prometheuscommunity/postgres-exporter:v0.17.1')
+            'MON-01' = $common + @($collector,'prom/prometheus:v3.5.0','grafana/loki:3.5.3',
+                                   'prom/blackbox-exporter:v0.27.0','grafana/grafana:12.1.0')
+        }
+        foreach ($ref in ($groups.Values | ForEach-Object { $_ } | Sort-Object -Unique)) {
+            docker image inspect $ref --format '{{.Id}}' 2>$null | Out-Null
+            if ($LASTEXITCODE) {
+                docker pull --quiet $ref
+                if ($LASTEXITCODE) { throw "Недоступен образ $ref" }
+            }
+        }
+        $groups['release'] = foreach ($name in 'api','web','migrator') {
+            $ref = "ib-${name}:dvp166"
+            docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+            if ($LASTEXITCODE) { throw "Ошибка сборки $name" }
+            $ref
+        }
+        foreach ($role in $groups.Keys) {
+            $refs = $groups[$role]
+            docker image save -o (Join-Path $images "$role.tar") @refs
+            if ($LASTEXITCODE) { throw "Не удалось создать кэш для $role" }
+        }
+        $mounts += @('--mount', "type=bind,source=$($images.FullName),target=/images,readonly")
+    }
+    docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image python -u -m $module
+    $code = $LASTEXITCODE
+} finally {
+    if ($images) {
+        foreach ($name in 'APP-01.tar','DB-01.tar','MON-01.tar','release.tar') {
+            $path = Join-Path $images $name
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        }
+        Remove-Item -LiteralPath $images.FullName
+    }
+}
+if ($code) { throw 'Ошибка приёмки на изолированных ВМ.' }

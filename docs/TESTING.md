@@ -10,6 +10,8 @@
 
 ## Приёмка проекта CI/CD
 
+Для DVP-166 запусти `pwsh -NoProfile -File ./infrastructure/bootstrap/Test-VM.ps1 -Install`. Проверяй вывод первой установки, отказ без OIDC и отсутствие повторного выпуска, рестартов и внепланового дампа. Учитывай [замены внешних сервисов](../infrastructure/bootstrap/README.md#проверка-без-vps).
+
 Для DVP-165 запусти `pwsh -NoProfile -File ./infrastructure/bootstrap/Test-VM.ps1`. Приёмка требует собственной Ubuntu на каждом узле, проверки отзыва начального доступа и смены boot_id. Отдельно проверяй неизменность ключей, принудительные команды и запрет транзита. [Устройство лаборатории](../infrastructure/bootstrap/README.md#проверка-без-vps).
 
 Для DVP-164 запусти `pwsh -NoProfile -File ./infrastructure/bootstrap/Test.ps1`. [Команда](../infrastructure/bootstrap/README.md) проверяет три режима, перечень входов, смену ключей, ошибку прав и повтор после обрыва. SSH работает только на loopback контейнера без внешней сети. Эти тесты не проверяют установку Ubuntu, перезагрузку и реальный выпуск.

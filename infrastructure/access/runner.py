@@ -35,7 +35,9 @@ def message(env):
     op = env["OPERATION"]
     data = dict(operation=op, run=env["GITHUB_RUN_ID"], sha=env["GITHUB_SHA"],
                 attempt=env["GITHUB_RUN_ATTEMPT"], target=env["SCOPE"])
-    if op == "infrastructure":
+    if op == "install" and env["SCOPE"] == "staging":
+        data["request"] = env["INSTALL_ID"]
+    elif op == "infrastructure":
         data.update(role=env["ROLE"], action=env["ACTION"], plan=env["PLAN"], target=env["TARGET"])
     elif op in ("deploy", "publish", "rollback"):
         if op != "rollback":

@@ -27,6 +27,15 @@ class Runner(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 connection(env(**change))
 
+    def test_install_only_staging_and_no_github_write_token(self):
+        values = env(OPERATION="install", INSTALL_ID="a" * 64, GH_TOKEN="not-forwarded")
+        msg = message(values)
+        self.assertEqual(msg["request"], values["INSTALL_ID"])
+        self.assertEqual(set(msg), {"operation", "target", "run", "sha", "attempt", "request"})
+        for scope in ("production", "infra-plan", "infra-apply"):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                message({**values, "SCOPE": scope})
+
     def test_no_forwarding_of_credentials_or_unrelated_inputs(self):
         msg = message(env(GH_TOKEN="unwanted", PLAN="bad"))
         self.assertEqual(set(msg), {"operation", "target", "run", "sha", "attempt", "version"})

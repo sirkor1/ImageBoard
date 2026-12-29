@@ -2,6 +2,24 @@
   ansible.builtin.apt:
     name: [nginx, certbot]
     state: present
+- name: Получить сертификат домена через HTTP-01 при первом запуске
+  ansible.builtin.command:
+    argv:
+      - certbot
+      - certonly
+      - --non-interactive
+      - --agree-tos
+      - --email
+      - "{{ acme_email }}"
+      - --webroot
+      - -w
+      - /var/www/html
+      - -d
+      - "{{ profile.domain }}"
+      - --deploy-hook
+      - systemctl reload nginx
+    creates: "/etc/letsencrypt/live/{{ profile.domain }}/fullchain.pem"
+  when: operation == 'install'
 - name: Подготовить контракт релиза
   ansible.builtin.template:
     src: config.json.j2
@@ -38,7 +56,7 @@
   register: app_network
   changed_when: app_network.stdout != ''
 - name: Создать том ключей только при первой установке
-  ansible.builtin.command: "docker volume create {{ profile['keys'] }}"
+  ansible.builtin.command: "docker volume create {{ '--label ib.install=' + install_id if install_id is defined else '' }} {{ profile['keys'] }}"
   args:
     creates: "/var/lib/docker/volumes/{{ profile['keys'] }}"
   when: initial_volume | default(false) | bool

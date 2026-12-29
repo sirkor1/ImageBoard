@@ -36,6 +36,10 @@ if (-not $Example) {
     $files = @('profile.yml','inventory.yml','keys','state')
     $accessEnabled = Test-Path -LiteralPath (Join-Path $profileDir.FullName 'access.yml')
     if ($accessEnabled) { $files += 'access.yml' }
+    if ($Mode -eq 'Install' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml'))) {
+        if (-not $accessEnabled) { throw 'Для Install нужен access.yml.' }
+        $files += 'install.yml'
+    }
     foreach ($name in $files) {
         $item = Get-Item -LiteralPath (Join-Path $profileDir.FullName $name) -ErrorAction SilentlyContinue
         if (-not $item -or $item.LinkType -or $item.PSIsContainer -ne ($name -in 'keys','state')) {

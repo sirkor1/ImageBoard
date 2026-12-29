@@ -7,4 +7,14 @@ exec 9>/run/imageboard-dump.lock
 flock -n 9
 container=$(docker ps -q --filter label=com.docker.compose.project={{ profile.project }}-db --filter label=com.docker.compose.service=database)
 [[ $container =~ ^[0-9a-f]{12}$ ]]
+# Отмечаем начало попытки под той же блокировкой, даже если получатель оборвёт поток.
+stamp=/var/lib/imageboard-last-dump
+now=$(date +%s)
+if [[ -e "$stamp" ]]; then
+  read -r previous < "$stamp"
+  [[ "$previous" =~ ^[0-9]{1,12}$ ]] && (( now - previous >= 86400 )) || exit 75
+fi
+printf '%s\n' "$now" > "$stamp.tmp"
+mv "$stamp.tmp" "$stamp"
+sync -f "$stamp"
 docker exec -u postgres "$container" bash /opt/ib/dump.sh {{ profile.database }} | age -R /etc/imageboard-backup/recipient

@@ -63,7 +63,10 @@ def start(role, host):
              f"{KEYS}/{role}.pub": "/etc/ssh/ssh_host_ed25519_key.pub",
              f"{KEYS}/{host['key']}.pub": "/root/.ssh/authorized_keys",
              network: "/etc/systemd/network/10-wan.network", hostname: "/etc/hostname"}
-    batch = "rm /etc/hostname\n" + "".join(f"write {src} {dst}\n" for src, dst in files.items())
+    hostfile = LAB / (role + ".hosts")
+    hostfile.write_text("127.0.0.1 localhost\n127.0.1.1 " + role.lower() + "\n")
+    files[hostfile] = "/etc/hosts"
+    batch = "rm /etc/hostname\nrm /etc/hosts\n" + "".join(f"write {src} {dst}\n" for src, dst in files.items())
     command("debugfs", "-w", "-f", "-", disk, data=batch.encode())
     ports = []
     for adapter, bridge in enumerate(("wan", "lan")):
@@ -77,10 +80,12 @@ def start(role, host):
     with (LAB / f"{role}.log").open("wb") as out:
         return subprocess.Popen([
             "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-smp", "2",
-            "-m", "1024", "-display", "none", "-serial", "stdio", "-monitor", "none",
+            "-m", "3072", "-display", "none", "-serial", "stdio", "-monitor", "none",
             "-kernel", "/vm/kernel", "-initrd", "/vm/initrd",
             "-append", "root=/dev/vda rw console=ttyS0 net.ifnames=0 panic=-1 quiet noresume",
             "-drive", f"file={disk},format=raw,if=virtio", "-device", "virtio-rng-pci",
+            *(["-drive", f"file=/images/{role}.tar,format=raw,if=virtio,readonly=on"]
+              if Path(f"/images/{role}.tar").is_file() else []),
             *ports], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
 
 

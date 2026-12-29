@@ -1,4 +1,5 @@
 name: Create Release
+run-name: ${{ inputs.install_id && format('Install {0} {1}', inputs.install_version, inputs.install_id) || format('Create Release {0}', inputs.environment) }}
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +8,15 @@ on:
         description: Окружение или только проверенный кандидат
         options: [candidate, staging, production]
         default: candidate
+      install_id:
+        description: Отпечаток первой установки от Start.ps1
+        type: string
+      install_version:
+        description: Версия подготовленного комплекта
+        type: string
+      destination:
+        description: Открытые параметры APP для первой установки
+        type: string
       level:
         description: Уровень версии
         type: choice
@@ -25,7 +35,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  install:
+    if: github.event_name == 'workflow_dispatch' && inputs.install_id != '' && inputs.environment == 'staging' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wireguard
+        with:
+          scope: staging
+          operation: install
+          endpoint: ${{ fromJSON(inputs.destination).endpoint }}
+          server: ${{ fromJSON(inputs.destination).server }}
+          host: ${{ fromJSON(inputs.destination).host }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        env:
+          INSTALL_ID: ${{ inputs.install_id }}
+
   plan:
+    if: inputs.install_id == '' && inputs.install_version == '' && inputs.destination == ''
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.plan.outputs.version }}

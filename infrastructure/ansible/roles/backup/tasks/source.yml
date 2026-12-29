@@ -12,6 +12,10 @@
   loop: [recipient, authorized_keys]
   no_log: true
   diff: false
+- name: Проверить получателя шифрования на пустом входе без обращения к БД
+  ansible.builtin.shell: age -R /etc/imageboard-backup/recipient </dev/null >/dev/null
+  changed_when: false
+  when: operation == 'install'
 - name: Установить фиксированную команду выгрузки
   ansible.builtin.template:
     src: source.sh.j2

@@ -173,7 +173,7 @@ class Machine:
         self.facts = facts
         return facts
 
-    def apply_role(self, phase):
+    def apply_role(self, phase, **options):
         secure = phase != "prepare"
         with self.connection(secure) as root:
             user = "ib_infra" if secure else self.host["user"]
@@ -196,6 +196,8 @@ class Machine:
                                              data=self.keys["password"].encode()).decode(),
                     access_users={**self.peers, "ib_infra": {"address": "10.20.0.2", "ssh": operator,
                                                             "wireguard": public(self.keys["client"])}})
+            if options:
+                variables.update(operation=phase, **options)
             (root / "inventory.yml").write_text(json.dumps(self.inventory))
             (root / "vars.json").write_text(json.dumps(variables))
             result = subprocess.run(
@@ -204,8 +206,8 @@ class Machine:
                 env={**os.environ, "ANSIBLE_HOST_KEY_CHECKING": "True", "ANSIBLE_PIPELINING": "True",
                      "ANSIBLE_SSH_ARGS": f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s "
                                          f"-o ControlPath={root}/socket"},
-                capture_output=True, timeout=600)
-            if result.returncode or b"failed=0" not in result.stdout:
+                capture_output=True, timeout=1800)
+            if result.returncode:
                 raise Blocked(f"{self.name}:{phase}:" + failure(result))
 
     def change(self, status, lock, stack):
@@ -226,8 +228,8 @@ class Machine:
 def failure(result):
     """Показываем только статическое имя из проверенной роли. Значения из stderr запрещены."""
     data = result.stdout + result.stderr
-    names = re.findall(r"^TASK \[(?:base|network) : ([^\]]+)\]", data.decode(errors="replace"), re.M)
-    tasks = {task["name"] for role in ("base", "network")
+    names = re.findall(r"^TASK \[(?:base|network|database|application|monitoring|backup) : ([^\]]+)\]", data.decode(errors="replace"), re.M)
+    tasks = {task["name"] for role in ("base", "network", "database", "application", "monitoring", "backup")
              for path in (ANSIBLE / "roles" / role / "tasks").glob("*.yml")
              for outer in read_yaml(path) for task in [outer, *outer.get("block", [])] if "name" in task}
     task = names[-1] if names and names[-1] in tasks else "site.yml"
@@ -242,7 +244,7 @@ def failure(result):
 
 
 def configure(directory, state, hosts, configs, inventory, mode, node, profile, revision,
-              plan_only, approve, observed):
+              plan_only, approve, observed, complete=None, selection=None):
     """Весь первый доступ под одной блокировкой. Ключи появляются только после допуска."""
     targets = {node: hosts[node]} if node else hosts
     peers = permissions(read_yaml(directory / "access.yml"), targets,
@@ -271,17 +273,23 @@ def configure(directory, state, hosts, configs, inventory, mode, node, profile, 
             statuses[name] = status
         changes = [name for name, status in statuses.items() if status != "ready"]
         digest = fingerprint([mode, node, profile, inventory, revision, peers, statuses, observed,
-                              [m.source for m in machines]])
+                              [m.source for m in machines], selection])
         report = {"mode": mode, "stage": "access", "target": node or "demo",
                   "fingerprint": digest, "revision": revision, "checked": list(targets),
                   "changes": changes, "unknown": ["application", "release", "health"]}
+        if complete:
+            report["release"] = selection["version"]
+            report["commit"] = selection["sha"]
+            report["stage"] = "install"
         if plan_only:
             return {**report, "result": "partial"}
-        if changes:
+        if changes or (complete and not (state / "install.json").exists()):
             require(mode in ("Install", "Replace"), "access_not_installed")
             require(approve(report), "access_not_approved")
             for machine in machines:
                 status = statuses[machine.name]
                 if status != "ready":
                     machine.change(status, lock, stack)
+        if complete:
+            return complete(lock, machines, report)
         return {**report, "access": "verified", "result": "partial"}

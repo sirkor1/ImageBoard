@@ -14,7 +14,7 @@ from unittest.mock import patch
 import yaml
 
 from lab.acceptance import main as install
-from lab.boot import LAB, PROFILE, ROLES, command, ssh_key, start, wait_ssh
+from lab.boot import DISKS, LAB, PROFILE, ROLES, command, ssh_key, start, wait_ssh
 from lab.maintenance import execute
 from lab.services import prepare_images
 from lab.trial import access, denied, run
@@ -115,7 +115,7 @@ def isolate(target):
     ssh_key(new["key"])
     with connected() as nodes:
         inspect(nodes[target], "systemd-run --on-active=2 /usr/bin/systemctl poweroff", "isolate")
-    disk = LAB / (target + ".raw")
+    disk = DISKS / (target + ".raw")
     for _ in range(120):
         if not any(str(disk).encode() in file.read_bytes() for file in Path("/proc").glob("[0-9]*/cmdline")
                    if file.exists() and file.with_name("comm").read_text().startswith("qemu")):

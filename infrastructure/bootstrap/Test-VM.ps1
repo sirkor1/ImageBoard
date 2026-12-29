@@ -21,10 +21,25 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
 }
 $module = 'lab.trial'
 $images = $null
+$storage = Join-Path $root 'artifacts/vm'
+$run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid().ToString('N')))
+$disks = $null
+$nodes = @('APP-01','DB-01','MON-01')
+if ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
 try {
+    $disks = New-Item -ItemType Directory -Path (Join-Path $run 'disks')
+    foreach ($node in $nodes) {
+        $file = New-Item -ItemType File -Path (Join-Path $disks "$node.raw")
+        # Docker Desktop не сохраняет разреженность при создании файла через bind mount.
+        if ($IsWindows) {
+            fsutil.exe sparse setflag $file.FullName | Out-Null
+            if ($LASTEXITCODE) { throw "Не удалось включить разреженное хранение $node." }
+        }
+    }
+    $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
     if ($Install -or $Reconcile -or $Replace) {
         $module = if ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
-        $images = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid()))
+        $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'
         $groups = @{
@@ -56,12 +71,23 @@ try {
     docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun @mounts $image python -u -m $module
     $code = $LASTEXITCODE
 } finally {
+    if ($run.Parent.FullName -ne $storage -or $run.Name -notmatch '^[0-9a-f]{32}$') {
+        throw 'Некорректный каталог временных дисков ВМ.'
+    }
+    if ($disks) {
+        foreach ($node in $nodes) {
+            $path = Join-Path $disks "$node.raw"
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        }
+        [IO.Directory]::Delete($disks.FullName, $false)
+    }
     if ($images) {
         foreach ($name in 'APP-01.tar','DB-01.tar','MON-01.tar','release.tar') {
             $path = Join-Path $images $name
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
         }
-        Remove-Item -LiteralPath $images.FullName
+        [IO.Directory]::Delete($images.FullName, $false)
     }
+    [IO.Directory]::Delete($run.FullName, $false)
 }
 if ($code) { throw 'Ошибка приёмки на изолированных ВМ.' }

@@ -7,6 +7,7 @@ import time
 import yaml
 
 LAB = Path("/tmp/ib-lab")
+DISKS = Path("/vm-disks")
 PROFILE = LAB / "demo"
 KEYS = PROFILE / "keys"
 ROLES = ("APP-01", "DB-01", "MON-01")
@@ -48,11 +49,11 @@ def prepare():
 
 def start(role, host, *, replacement=False):
     name = role + ("-new" if replacement else "")
-    disk = LAB / (name + ".raw")
-    if disk.exists():
-        raise RuntimeError("Повторное использование диска ВМ запрещено")
+    disk = DISKS / (name + ".raw")
+    if disk.is_symlink() or not disk.is_file() or disk.stat().st_size:
+        raise RuntimeError("Для запуска требуется новый пустой диск ВМ")
     with subprocess.Popen(["gzip", "-dc", "/vm/ubuntu.ext4.gz"], stdout=subprocess.PIPE) as unzip:
-        subprocess.run(["dd", "bs=1M", "conv=sparse", "status=none", f"of={disk}"],
+        subprocess.run(["dd", "bs=1M", "conv=sparse,nocreat", "status=none", f"of={disk}"],
                        stdin=unzip.stdout, check=True)
         if unzip.wait():
             raise RuntimeError("Ошибка чтения диска")

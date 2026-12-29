@@ -1,0 +1,18 @@
+# Синтетические открытые данные. До установки подтвердите независимую консоль
+# каждой машины и сверьте отпечатки с консолью провайдера.
+console:
+  APP-01: SHA256:YzP1iWa2NkbSOLKDUm2HLmd8lgjQkAzTE3XBsiql5qA
+  DB-01: SHA256:jRLiElcw35KIUSkCs/Lu8QWhM3MY3xjj0eUMNdwvzH8
+  MON-01: SHA256:4wW7fOAyNz06jwxNvGH+rDqisBoGuWoPiySwn7YrFbs
+# Для Replace оставьте в console только новую машину, а в isolated укажите
+# сверенный отпечаток уже изолированной старой. Пример для замены DB-01:
+# console:
+#   DB-01: SHA256:fNC+UQnL9eAqhdYFydt/R/I6xbarhOFpOAYu0BneZmM
+# isolated: SHA256:jRLiElcw35KIUSkCs/Lu8QWhM3MY3xjj0eUMNdwvzH8
+peers:
+  ib_plan:
+    wireguard: J6NGMksVh3+TumsKnAJHNYriaGY8RF5sR9VyitUGNNE=
+    ssh: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBNxn1TsnYHP+mmGMoQOjFST/Xlamh7cQP93t4pNntYi
+  ib_apply:
+    wireguard: XVeMqObZfKGin7+vWXDMoA3VuPQPNwR3ETo5JctDIqc=
+    ssh: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKq84YaRM1OLoX4M3LgtxAbSOKzLwvHVNGX1QV2d8KQC

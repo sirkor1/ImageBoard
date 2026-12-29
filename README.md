@@ -89,7 +89,7 @@ Invoke-WebRequest "$api/health/ready" | Select-Object StatusCode, Content
 
 [Run Tests и выпуск из main](docs/specifications/0024-release.md) описывают выбор группы, результаты и условия остановки. [Проверки инфраструктуры](docs/specifications/0025-infrastructure.md) и [настройка WireGuard](infrastructure/access/README.md) включают автономную репетицию подключения из GitHub Actions.
 
-Для [подготовки стенда одной командой](docs/specifications/0028-infrastructure-bootstrap.md) доступны [проверка входов и предварительный план](infrastructure/bootstrap/README.md). Применение ролей ещё разрабатывается. [Проект CI/CD](docs/adr/0013-cicd-operations.md) предусматривает один запуск GitHub для согласованных настроек трёх узлов и выпуска приложения.
+Для [подготовки стенда одной командой](docs/specifications/0028-infrastructure-bootstrap.md) доступны [предварительная проверка и первичная настройка доступа через Ansible](infrastructure/bootstrap/README.md). Установка приложения и перенос данных ещё разрабатываются. [Проект CI/CD](docs/adr/0013-cicd-operations.md) предусматривает один запуск GitHub для согласованных настроек трёх узлов и выпуска приложения.
 
 [GitHub Actions](.github/workflows/imageboard-ci.yml) запускает проверки на каждый запрос на слияние. Для [проверки Web](frontend/web/README.md#автоматические-проверки) нужны Node.js 24 и Chromium из Playwright. Для остальных шагов локально нужны .NET SDK 10, Go, PowerShell 7, goose CLI и запущенный Docker в режиме Linux-контейнеров. Тесты применяют миграции в PostgreSQL через Testcontainers и запускают API в памяти.
 

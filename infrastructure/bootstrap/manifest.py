@@ -37,8 +37,8 @@ register("grafana", [MON], mon + "/grafana",
          "alerts.yml.j2 overview.json provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
 register("external", [], mon, "external.sh")
 register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml")
-register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml templates/access.nft.j2")
-register("base", ALL, roles + "/base", "tasks/main.yml")
+register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml tasks/access.yml templates/access.nft.j2")
+register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml")
 register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2")
 register("application", [APP], roles + "/application", "tasks/main.yml templates/config.json.j2")
 register("database", [DB], roles + "/database", "tasks/main.yml")
@@ -64,12 +64,15 @@ register("pipeline", [], ".github/workflows",
          "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
-         "inputs.py manifest.py operations.py preflight.py run.py Start.ps1")
+         "inputs.py manifest.py operations.py preflight.py run.py first_access.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
          "control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")
 
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/boot.py", "infrastructure/bootstrap/lab/Dockerfile",
+    "infrastructure/bootstrap/lab/trial.py", "infrastructure/bootstrap/Test-VM.ps1",
+    "infrastructure/bootstrap/access.example.yml",
     "infrastructure/access/test.Dockerfile", "infrastructure/access/trial.yml",
     "infrastructure/ansible/proxy.Dockerfile", "infrastructure/ansible/proxy_trial.py",
     "infrastructure/backup/Dockerfile", "infrastructure/backup/trial.sh",

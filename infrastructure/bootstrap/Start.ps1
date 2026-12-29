@@ -33,7 +33,10 @@ if (-not $Example) {
             throw 'Профиль должен находиться вне Git, без ссылок в пути.'
         }
     }
-    foreach ($name in 'profile.yml','inventory.yml','keys','state') {
+    $files = @('profile.yml','inventory.yml','keys','state')
+    $accessEnabled = Test-Path -LiteralPath (Join-Path $profileDir.FullName 'access.yml')
+    if ($accessEnabled) { $files += 'access.yml' }
+    foreach ($name in $files) {
         $item = Get-Item -LiteralPath (Join-Path $profileDir.FullName $name) -ErrorAction SilentlyContinue
         if (-not $item -or $item.LinkType -or $item.PSIsContainer -ne ($name -in 'keys','state')) {
             throw "Проверьте элемент защищённого профиля $name."
@@ -64,6 +67,9 @@ $options = @('--rm','--read-only','--tmpfs','/tmp:mode=1777','--env','HOME=/tmp'
 if ($Example) {
     $command += '--example'
     $options += @('--network','none')
+} elseif ($accessEnabled) {
+    $options += @('--cap-add','NET_ADMIN')
+    if (-not $PlanOnly) { $options += '--interactive' }
 }
 docker run @options @mounts -w /work/infrastructure/bootstrap $image @command
 exit $LASTEXITCODE

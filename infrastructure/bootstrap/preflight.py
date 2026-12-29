@@ -2,6 +2,7 @@
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 import re
+import shlex
 import socket
 import subprocess
 import tempfile
@@ -66,7 +67,7 @@ printf '%s %s %s %s\n' "$address" "$docker" "$free" "$telemetry"
 """
 
 
-def probe(name, host, config, key):
+def probe(name, host, config, key, *, password=None, confirmed=False):
     # Приватная копия нужна для bind mount с Windows, где OpenSSH видит права 0777.
     with tempfile.TemporaryDirectory() as temp:
         private = Path(temp) / "id"
@@ -82,18 +83,32 @@ def probe(name, host, config, key):
             "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=8",
             "-l", host["user"], host["address"],
         ]
-        if host["user"] != "root":
+        data = READ_HOST.encode()
+        if password is not None:
+            checks = READ_HOST
+            if confirmed:
+                checks += """
+systemctl is-active --quiet imageboard-access || exit 47
+systemctl is-enabled --quiet imageboard-access || exit 47
+nft list chain inet imageboard inbound >/dev/null || exit 47
+test -s /etc/ssh/sshd_config.d/00-imageboard-initial.conf || exit 47
+"""
+            args += ["sudo", "-k", "-S", "-p", "''", "sh", "-c", shlex.quote(checks), "sh"]
+            data = (password + "\n").encode()
+        elif host["user"] != "root":
             args += ["sudo", "-n"]
-        args += ["sh", "-s", "--", config["private_interface"], config["ansible_host"],
-                 host["private_mac"], TELEMETRY.get(name, "disabled"), config.get("project", "unused")]
+        if password is None:
+            args += ["sh", "-s", "--"]
+        args += [config["private_interface"], config["ansible_host"], host["private_mac"],
+                 TELEMETRY.get(name, "disabled"), config.get("project", "unused")]
         try:
-            call = subprocess.run(args, input=READ_HOST.encode(), capture_output=True, timeout=30)
+            call = subprocess.run(args, input=data, capture_output=True, timeout=45)
         except subprocess.TimeoutExpired:
             raise Blocked(f"{name}:ssh_timeout") from None
         if call.returncode:
             code = {41: "os_version", 42: "private_mac", 43: "disk_full",
                     44: "dependencies", 45: "address_conflict", 46: "unexpected_link",
-                    255: "ssh_connection"}.get(call.returncode, "privilege")
+                    47: "access_drift", 255: "ssh_connection"}.get(call.returncode, "privilege")
             if b"Host key verification failed" in call.stderr:
                 code = "host_key"
             elif b"Permission denied" in call.stderr:

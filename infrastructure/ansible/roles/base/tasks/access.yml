@@ -1,0 +1,69 @@
+---
+- name: Проверить отдельный допуск первичной настройки
+  ansible.builtin.assert:
+    that:
+      - target == 'demo'
+      - console_verified | default(false) | bool
+      - private_nic_verified | default(false) | bool
+      - access_node == inventory_hostname
+      - access_users.keys() | sort == ['ib_apply', 'ib_infra', 'ib_plan']
+- name: Проверить уже установленные пакеты на изолированной машине
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status}\n', sudo, openssh-server, nftables, wireguard-tools, iproute2]
+    expand_argument_vars: false
+  register: packages
+  changed_when: false
+  failed_when: packages.rc not in [0, 1]
+- name: Установить недостающие зависимости первого входа
+  ansible.builtin.apt:
+    name: [sudo, openssh-server, nftables, wireguard-tools, iproute2]
+    state: present
+    install_recommends: false
+    policy_rc_d: 101
+    update_cache: true
+  when: packages.stdout_lines != ['installed'] * 5
+- name: Создать учётные записи раздельных профилей
+  ansible.builtin.user:
+    name: "{{ item }}"
+    shell: /bin/bash
+    create_home: true
+    groups: "{{ 'sudo' if item == 'ib_infra' else '' }}"
+    password: "{{ access_password_hash if item == 'ib_infra' else '*' }}"
+  loop: [ib_infra, ib_plan, ib_apply]
+  no_log: true
+- name: Подготовить каталог открытых ключей под управлением root
+  ansible.builtin.file:
+    path: /etc/ssh/imageboard
+    state: directory
+    mode: '0755'
+    owner: root
+    group: root
+- name: Разрешить ключ только со своего адреса VPN
+  ansible.builtin.copy:
+    dest: "/etc/ssh/imageboard/{{ item }}"
+    content: |
+      from="{{ access_users[item].address }}",restrict{% if item != 'ib_infra' %},command="/usr/bin/id -un"{% endif %} {{ access_users[item].ssh }}
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [ib_infra, ib_plan, ib_apply]
+- name: Ограничить учётные записи доступом по ключу
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ImageBoard operator"
+    validate: /usr/sbin/sshd -t -f %s
+    block: |
+      Match User ib_infra,ib_plan,ib_apply
+          AuthorizedKeysFile /etc/ssh/imageboard/%u
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          DisableForwarding yes
+          PermitTTY no
+      Match all
+- name: Проверить всю конфигурацию SSH
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+- name: Перечитать правила без разрыва исходного сеанса
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded

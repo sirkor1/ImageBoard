@@ -1,17 +1,37 @@
 # Заменяем только собственную таблицу, до DNAT портов Docker.
 table inet imageboard {}
-flush table inet imageboard
+delete table inet imageboard
 table inet imageboard {
+{% if access_phase | default('') == 'trial' %}
+ # После обрыва начальный путь доступен только исходному адресу, затем ядро закроет его.
+ set hold { type ipv4_addr; flags timeout; elements = { {{ access_source }} timeout 25s }; }
+ set recovery { type ipv4_addr; flags timeout; elements = { {{ access_source }} timeout 5m }; }
+{% endif %}
  chain inbound {
   type filter hook prerouting priority -110; policy accept;
   # Сначала запрещаем пересылку, включая маршрут через APP к DB и MON.
+{% if access_address is defined %}
+  iifname "{{ vpn_interface }}" ip saddr 10.20.0.2 ip daddr {{ access_address }} tcp dport 22 accept
+  iifname "{{ vpn_interface }}" ip saddr 10.20.0.5-10.20.0.6 ip daddr {{ access_address }} tcp dport 22 accept
+{% if "application" in group_names %}
+  iifname "{{ vpn_interface }}" ip saddr 10.20.0.3-10.20.0.4 ip daddr {{ access_address }} tcp dport 22 accept
+{% elif "monitoring" in group_names %}
+  iifname "{{ vpn_interface }}" ip saddr 10.20.0.2 ip daddr {{ access_address }} tcp dport 3000 accept
+{% endif %}
+  iifname "{{ vpn_interface }}" drop
+{% else %}
 {% if "application" in group_names %}
   iifname "{{ vpn_interface }}" ip saddr 10.20.0.3-10.20.0.6 ip daddr 10.20.0.1 tcp dport 22 accept
+{% endif %}
 {% endif %}
   ip saddr 10.20.0.3-10.20.0.6 drop
   fib daddr type != local return
   iifname "lo" accept
   ct state established,related accept
+{% if access_phase | default('') == 'trial' %}
+  ip saddr @hold tcp dport 22 drop
+  ip saddr @recovery tcp dport 22 accept
+{% endif %}
   meta l4proto ipv6-icmp accept
   ip protocol icmp accept
   udp sport 67 udp dport 68 accept

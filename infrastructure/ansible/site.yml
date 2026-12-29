@@ -31,9 +31,14 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
+    - name: Подготовить учётные записи и зависимости первого входа
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: access
+      when: operation == 'access_prepare'
   roles:
     - role: network
-      when: operation in ['address', 'restrict']
+      when: operation in ['address', 'restrict', 'access_prepare', 'access_trial', 'access_confirm']
     - role: base
       when: operation in ['bootstrap', 'maintain']
     - role: database

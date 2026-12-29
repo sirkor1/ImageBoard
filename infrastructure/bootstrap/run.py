@@ -10,6 +10,7 @@ sys.path.insert(0, str(HERE.parent / "ansible"))
 
 from control import fingerprint
 from disk import check_space
+from first_access import configure
 from inputs import ANSIBLE, identity, inputs, read_yaml
 import manifest
 from operations import Blocked, Step, execute
@@ -64,6 +65,12 @@ def plan_steps(mode, node, observations, files):
     return steps
 
 
+def confirm_access(report):
+    print(json.dumps(report, sort_keys=True), flush=True)
+    print("После проверки аварийной консоли подтвердите изменение сети и закрытие первичного SSH.")
+    return input("Введите первые 12 символов отпечатка плана: ").strip() == report["fingerprint"][:12]
+
+
 def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=False) -> dict:
     if example and not plan_only:
         raise Blocked("example_read_only")
@@ -81,7 +88,18 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     demo = inventory["all"]["vars"]["profiles"]["demo"]
     configs[manifest.DB] = {**configs[manifest.DB], "project": demo["project"]}
     domain = demo["domain"]
-    facts = {} if example else inspect_hosts(profile, hosts, configs, domain, mode)
+    facts = {}
+    if not example and (INPUT / "access.yml").exists():
+        if domain == "example.org" or domain.endswith(".example.org"):
+            raise Blocked("example_domain")
+        # Установка доступа не зависит от GitHub и домена на пока пустых машинах.
+        access = configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
+                           fingerprint(files), plan_only, confirm_access, facts)
+        if mode != "Reconcile" or access["changes"]:
+            return access
+        external_checks(domain, mode)
+    elif not example:
+        facts = inspect_hosts(profile, hosts, configs, domain, mode)
     code = fingerprint(files)
     operation = fingerprint({"mode": mode, "node": node, "revision": code,
                              "profile": profile, "inventory": inventory,
@@ -119,7 +137,8 @@ def main():
         report = {"mode": mode, "target": args.node or args.environment, "stage": "preflight",
                   "result": "blocked", "reason": str(exc) if isinstance(exc, Blocked) else "input_or_io"}
     print(json.dumps(report, sort_keys=True))
-    return 2 if report["result"] == "blocked" else 0
+    return 2 if report["result"] == "blocked" or (
+        not args.plan_only and report["result"] == "partial") else 0
 
 
 if __name__ == "__main__":

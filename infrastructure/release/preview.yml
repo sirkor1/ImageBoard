@@ -1,6 +1,6 @@
 services:
   api:
-    cpus: 0.75
+    cpus: ${PREVIEW_API_CPUS:-0.75}
     mem_limit: 512m
     labels:
       io.imageboard.preview.sha: ${PREVIEW_SHA:?}

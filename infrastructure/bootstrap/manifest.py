@@ -90,7 +90,7 @@ register("controller", [], "infrastructure/bootstrap", "rotation.py rotate_node.
 register("rotation", [APP, DB], roles + "/base", "tasks/rotation.yml")
 
 EXCLUDED = {
-    "infrastructure/bootstrap/lab/preview_trial.py",
+    "infrastructure/bootstrap/lab/preview_trial.py", "infrastructure/bootstrap/lab/continuity.py",
     "infrastructure/bootstrap/lab/rotation_trial.py",
     "infrastructure/bootstrap/lab/schema_trial.py",
     "infrastructure/bootstrap/lab/release_trial.py",

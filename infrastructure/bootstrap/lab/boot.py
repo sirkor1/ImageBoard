@@ -47,7 +47,7 @@ def prepare():
     return profile
 
 
-def start(role, host, *, replacement=False):
+def start(role, host, *, replacement=False, cpus=2):
     name = role + ("-new" if replacement else "")
     disk = DISKS / (name + ".raw")
     if disk.is_symlink() or not disk.is_file() or disk.stat().st_size:
@@ -83,7 +83,7 @@ def start(role, host, *, replacement=False):
                       "-device", f"virtio-net-pci,netdev={tap},mac={mac}"])
     with (LAB / f"{name}.log").open("wb") as out:
         return subprocess.Popen([
-            "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-smp", "2",
+            "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-smp", str(cpus),
             "-m", "3072", "-display", "none", "-serial", "stdio", "-monitor", "none",
             "-kernel", "/vm/kernel", "-initrd", "/vm/initrd",
             "-append", "root=/dev/vda rw console=ttyS0 net.ifnames=0 panic=-1 quiet noresume",
@@ -106,10 +106,10 @@ def wait_ssh(role, host, deadline=220):
     raise RuntimeError(f"{role}: SSH не запустился")
 
 
-def boot():
+def boot(*, app_cpus=2):
     profile = prepare()
     for role, host in profile["nodes"].items():
-        start(role, host)
+        start(role, host, cpus=app_cpus if role == "APP-01" else 2)
     for role, host in profile["nodes"].items():
         wait_ssh(role, host)
         print(f"{role} Ubuntu boot OK", flush=True)

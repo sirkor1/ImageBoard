@@ -84,8 +84,8 @@ fi
         return result
 
 
-def main(owner_key=None):
-    profile = boot()
+def main(owner_key=None, *, app_cpus=2):
+    profile = boot(app_cpus=app_cpus)
     credentials(profile)
     setup(owner_key)
     data = dict(version="v1.2.3", sha=SHA, images=registry(), run="local",

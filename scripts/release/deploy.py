@@ -64,6 +64,7 @@ def compose(root, data, *args, candidate=False, serving=False, **kwargs):
     if candidate:
         config["project"] = preview.PROJECT
         env.update(PREVIEW_SERVING="true" if serving else "false",
+                   PREVIEW_API_CPUS=preview.api_cpus(serving, len(os.sched_getaffinity(0))),
                    APP_NETWORK=preview.PROJECT, API_PORT="19080", WEB_PORT="14000", PREVIEW_SHA=data["sha"])
         files.extend(["-f", "infrastructure/release/preview.yml"])
     ca = postgres_ca(root)

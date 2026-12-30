@@ -9,6 +9,11 @@ import preview
 
 
 class Preview(unittest.TestCase):
+    def test_serving_cpu_quota_preserves_reserve_for_web_and_primary(self):
+        for count in (1, 2, 3, 4, 8):
+            self.assertEqual(preview.api_cpus(False, count), "0.75")
+            self.assertEqual(preview.api_cpus(True, count), "2.0" if count >= 4 else "0.75")
+
     def test_capacity_includes_both_pools_and_reserve(self):
         facts = dict(memory=1800, cpu=2, disk=4096, pool=24, slots=56)
         self.assertEqual(preview.budget(**facts), "ok")

@@ -72,6 +72,41 @@
     group: '1654'
     mode: '0700'
   when: not ansible_check_mode
+- name: Подготовить два фиксированных маршрута выпуска
+  when: target == 'demo'
+  block:
+    - name: Закрыть каталог маршрутов для записи от приложения
+      ansible.builtin.file:
+        path: /etc/nginx/imageboard
+        owner: root
+        group: root
+        state: directory
+        mode: '0755'
+    - name: Выделить каталог ресурсов прежней вкладки без доступа к конфигурации
+      ansible.builtin.file:
+        path: /var/cache/imageboard/_next
+        owner: ib_release
+        state: directory
+        mode: '0755'
+    - name: Закрепить команду выбора маршрута
+      ansible.builtin.copy:
+        src: route.py
+        dest: /usr/local/sbin/imageboard-route.py
+        owner: root
+        group: root
+        mode: '0644'
+    - name: Инициализировать основной маршрут без сброса уже выбранного
+      ansible.builtin.command: /usr/bin/python3 -IB /usr/local/sbin/imageboard-route.py init
+      changed_when: false
+    - name: Разрешить только два маршрута и чтение агрегатов
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/imageboard-route
+        owner: root
+        group: root
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          ib_release ALL=(root) NOPASSWD: /usr/bin/python3 -IB /usr/local/sbin/imageboard-route.py primary, /usr/bin/python3 -IB /usr/local/sbin/imageboard-route.py temporary, /usr/bin/python3 -IB /usr/local/sbin/imageboard-route.py status, /usr/bin/python3 -IB /usr/local/sbin/imageboard-route.py sample
 - name: Установить конфигурацию после выдачи сертификата
   ansible.builtin.template:
     src: site.conf.j2

@@ -17,7 +17,7 @@ FILES = (ENTRY, "infrastructure/release/app.yml", "infrastructure/release/postgr
          "infrastructure/release/preview.yml", "infrastructure/release/migrator.yml",
          "infrastructure/release/migrator-ca.yml",
          *("scripts/release/" + name + ".py" for name in
-           "bundle candidate deploy identity images postgres preview publish remote revision rollback schema stand".split()))
+           "bundle candidate deploy identity images postgres preview publish remote revision rollback schema stand traffic".split()))
 
 
 def check(ok):
@@ -49,6 +49,10 @@ def verify(folder, uid=0):
     trusted(folder, uid, True)
     paths = {p.relative_to(folder).as_posix() for p in folder.rglob("*")}
     names = set(FILES)
+    if "scripts/release/traffic.py" not in paths:
+        names.discard("scripts/release/traffic.py")
+    elif "infrastructure/release/migrator.yml" not in paths:
+        raise ValueError("Неполный комплект переключения")
     if "infrastructure/release/migrator.yml" not in paths:
         names -= {"infrastructure/release/migrator.yml", "infrastructure/release/migrator-ca.yml"}
     if "scripts/release/preview.py" not in paths and "infrastructure/release/migrator.yml" not in paths:

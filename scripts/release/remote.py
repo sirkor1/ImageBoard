@@ -268,7 +268,7 @@ def failure_code(error):
             return 12
     if isinstance(error, BlockingIOError):
         return 15
-    if isinstance(error, (TimeoutError, URLError, subprocess.TimeoutExpired)):
+    if isinstance(error, (TimeoutError, ConnectionError, URLError, subprocess.TimeoutExpired)):
         return 14
     if isinstance(error, PermissionError):
         return 11
@@ -302,8 +302,14 @@ def promote(root, msg):
     record = request_path(root / "state", data["run"])
     if record.exists() and "recovery" in read(record):
         raise ValueError("Выпуск передан на возврат")
+    switching = (root / "switch.json").exists()
+    if switching:
+        import traffic
+        traffic.begin(root, data, data["run"])
+        if not (root / "state/pending-release.json").is_file():
+            raise ValueError("switch_conflict")
     request(root, data, msg["checksum"])
-    if root == Path("/srv/imageboard/staging") and not (root / "state/schema-request.json").exists():
+    if not switching and root == Path("/srv/imageboard/staging") and not (root / "state/schema-request.json").exists():
         import preview
         preview.admit(root, data, msg["checksum"])
         preview.consumers(root, data, paired=False, allow_missing=preview.accepted(root, data))

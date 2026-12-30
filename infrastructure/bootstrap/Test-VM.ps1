@@ -101,7 +101,7 @@ try {
         }
         $groups['release'] = foreach ($name in 'api','web','migrator') {
             $ref = "ib-${name}:dvp166"
-            if ($name -eq 'api') { $ref = 'ib-api:dvp182' }
+            if ($name -eq 'api') { $ref = 'ib-api:dvp183' }
             # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
             if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp186' }
             if ($Cached -and -not ($Schema -and $name -eq 'migrator')) {

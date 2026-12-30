@@ -155,7 +155,7 @@ def network(data):
     return net
 
 
-def start(root, data, ids):
+def start(root, data, ids, *, serving=False):
     from deploy import compose, read, save
     match(root, data)
     if not (root / "preview.json").exists():
@@ -177,7 +177,7 @@ def start(root, data, ids):
     if PROJECT not in collector["NetworkSettings"]["Networks"]:
         docker("network", "connect", "--alias", "ib-telemetry", PROJECT, collector["Id"])
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web",
-            candidate=True)
+            candidate=True, serving=serving)
     rows = owned(data)
     for name in ("api", "web"):
         row = rows[name]
@@ -195,6 +195,9 @@ def stop(root, data):
     match(root, data)
     if not marker.exists():
         return
+    if root == ROOT:
+        from traffic import command
+        check(command("status") == "primary", "switch_active")
     rows, net = owned(data), network(data)
     if net:
         guests = {i["Id"] for i in rows.values()}

@@ -107,7 +107,7 @@ def pack(directory, journal):
     (directory / "main.json").write_text(json.dumps(journal["main"]))
     with tarfile.open(dest, "w") as archive:
         for folder, files in (
-            ("scripts/release", "deploy.py preview.py schema.py images.py candidate.py postgres.py stand.py "
+            ("scripts/release", "deploy.py preview.py traffic.py schema.py images.py candidate.py postgres.py stand.py "
                                 "reports.py identity.py publish.py"),
             ("infrastructure/release", "app.yml postgres-ca.yml preview.yml migrator.yml migrator-ca.yml migrations.json"),
         ):

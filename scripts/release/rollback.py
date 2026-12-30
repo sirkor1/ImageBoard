@@ -22,6 +22,7 @@ def recover(root, data, repository, run, failed_run, delivery):
     state = root / "state"
     require(root.name == "staging" and re.fullmatch(r"[1-9][0-9]{0,19}", failed_run))
     failed = f"https://github.com/sirkor1/ImageBoard/actions/runs/{failed_run}"
+    require(not (root / "switch.json").exists())
     require(run != failed and not (state / "uncertain.json").exists()
             and not (state / "schema-request.json").exists())
     version = data["version"]
@@ -110,6 +111,17 @@ def rollback(root, version, repository, run, *, failed_run=None, delivery=None):
         raise ValueError("Версия не совпадает с манифестом")
     if failed_run is not None:
         return recover(root, data, repository, run, failed_run, delivery)
+    if root == deploy.preview.ROOT:
+        proof = deploy.verified_attempt(root / "state", dict(
+            operation="rollback", target=version, run=run, environment=root.name))
+        if proof is not None:
+            require(read(root / "state/current.json") == data)
+            ids = deploy.preflight(root, data, repository, rollback=True)
+            require(deploy.confirm(root, data, ids) == proof["actual"])
+            return proof
+    if (root / "switch.json").exists():
+        import traffic
+        traffic.begin(root, data, run)
     return deploy.deploy(root, data, repository, rollback_run=run)
 
 

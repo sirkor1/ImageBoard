@@ -1,4 +1,4 @@
-"""DVP-182. Вторая пара из другого digest на тех же трёх ВМ. Без реального GitHub."""
+"""DVP-182 и DVP-183. Вторая пара из другого digest на тех же трёх ВМ. Без реального GitHub."""
 import json
 import os
 from pathlib import Path
@@ -141,6 +141,101 @@ preview.verify(root, data)
         print("OK повтор и снятие второй пары без замены первой", flush=True)
 
 
+def interrupt(nodes, candidate, probe):
+    app = nodes[APP]
+    with reconcile.environment_lock(app):
+        execute(app, """
+import traffic
+from unittest.mock import patch
+ids = {k:preview.inspect("image", v)["Id"] for k,v in data["images"].items()}
+old = deploy.read(root / "state/current.json")
+history = (root / "state/events.jsonl").read_bytes()
+real = traffic.move
+for after in (False, True):
+    def crash(route):
+        assert route == "temporary"
+        if after:
+            real(route)
+        raise KeyboardInterrupt
+    with patch.object(traffic, "move", side_effect=crash):
+        try:
+            traffic.switch(root, data, ids, data["run"])
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError
+    route = "temporary" if after else "primary"
+    assert traffic.command("status") == route
+    traffic.public(root, data if after else old, route)
+    assert traffic.begin(root, data, data["run"])["phase"] == "temporary"
+    assert deploy.read(root / "state/current.json") == old
+    assert (root / "state/events.jsonl").read_bytes() == history
+try:
+    preview.stop(root, data)
+except ValueError as exc:
+    assert str(exc) == "switch_active"
+else:
+    raise AssertionError
+""", candidate)
+    recovery.check_probe("lab.invalid", probe)
+    recovery.request("lab.invalid", "posts", probe["cookie"], dict(communityId=None, text="Проверка записи B"))
+    print("OK обрыв до и после HUP, версия, сессия, запись через временную пару", flush=True)
+
+
+def reboot(app, probe):
+    from urllib.request import urlopen
+    import time
+    boot_id = "cat /proc/sys/kernel/random/boot_id"
+    original = inspect(app, boot_id, "boot_id")
+    inspect(app, "systemd-run --on-active=3s /usr/bin/systemctl reboot", "reboot")
+    time.sleep(12)
+    until = time.monotonic() + 300
+    while True:
+        try:
+            with urlopen("https://lab.invalid/api/feed/fresh?limit=1", timeout=5) as response:
+                assert response.getheader("X-ImageBoard-Slot") == "temporary"
+                assert isinstance(json.load(response)["items"], list)
+            if inspect(app, boot_id, "boot_id") != original:
+                break
+        except (OSError, access.Blocked):
+            pass
+        if time.monotonic() >= until:
+            raise TimeoutError("reboot")
+        time.sleep(3)
+    recovery.check_probe("lab.invalid", probe)
+    print("OK после перезагрузки APP активный маршрут сохранился", flush=True)
+
+
+def restore_route(nodes, candidate, probe):
+    app = nodes[APP]
+    with reconcile.environment_lock(app):
+        execute(app, """
+import traffic
+from unittest.mock import patch
+ids = {k:preview.inspect("image", v)["Id"] for k,v in data["images"].items()}
+old = deploy.read(root / "state/current.json")
+history = (root / "state/events.jsonl").read_bytes()
+real = traffic.accept_sample
+def reject(sample):
+    if traffic.command("status") == "temporary":
+        sample["failed"] += 1
+    real(sample)
+with patch.object(traffic, "accept_sample", side_effect=reject):
+    try:
+        traffic.switch(root, data, ids, data["run"])
+    except ValueError as exc:
+        assert str(exc) == "switch_metrics"
+    else:
+        raise AssertionError
+assert not (root/"switch.json").exists() and not (root/"preview.json").exists()
+assert deploy.read(root / "state/current.json") == old
+assert (root / "state/events.jsonl").read_bytes() == history
+traffic.public(root, old, "primary")
+""", candidate)
+    recovery.check_probe("lab.invalid", probe)
+    print("OK возврат из-за ошибок Nginx и снятие кандидата без фиктивной истории", flush=True)
+
+
 def exercise():
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
     actions_trial.issuer()
@@ -158,11 +253,15 @@ def exercise():
         with trial.mirrors(app, [a,b]) as refs:
             candidate = trial.candidate(entries, "v1.2.4", "v1.2.3", 1820, a, b, refs[a])["manifest"]
             validate(nodes, candidate, probe)
+            interrupt(nodes, candidate, probe)
+            reboot(app, probe)
+            assert trial.source(app) == [a, b]
+            restore_route(nodes, candidate, probe)
             with trial.staging(app) as ssh:
                 trial.release(ssh, nodes, entries, "v1.2.4", "v1.2.3", 1820, a, b, refs[a])
             recovery.check_probe("lab.invalid", probe)
             trial.external(nodes)
-    print("OK DVP-182. Проверка кандидата и полная команда выпуска", flush=True)
+    print("OK DVP-182 и DVP-183. Проверка кандидата и полная команда выпуска", flush=True)
 
 
 if __name__ == "__main__":

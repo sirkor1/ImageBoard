@@ -6,6 +6,7 @@ services:
       io.imageboard.preview.sha: ${PREVIEW_SHA:?}
     environment:
       Release__Preview: "true"
+      Release__Serving: ${PREVIEW_SERVING:-false}
       Release__Revision: ${PREVIEW_SHA:?}
       OTEL_SERVICE_NAME: imageboard-api-preview
   web:

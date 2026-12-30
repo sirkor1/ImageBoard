@@ -2,6 +2,23 @@ log_format ib_{{ profile.release | replace('-', '_') }} '$status $request_time';
 server {
 {% if target == 'demo' %}
     listen 443 ssl;
+    set $ib_web {{ profile.web_port }};
+    set $ib_api {{ profile.api_port }};
+    set $ib_slot primary;
+    include /etc/nginx/imageboard/*.inc;
+    location ^~ /_next/static/ {
+        limit_except GET { deny all; }
+        proxy_set_header Host $host;
+        proxy_set_header Cookie "";
+        proxy_intercept_errors on;
+        error_page 404 = @preserved;
+        proxy_pass http://127.0.0.1:$ib_web;
+    }
+    location @preserved {
+        root /var/cache/imageboard;
+        disable_symlinks on;
+        add_header X-Content-Type-Options nosniff always;
+    }
     location = /static/cat {
         alias /var/www/imageboard/cat.html;
         default_type text/html;
@@ -23,7 +40,13 @@ server {
     access_log /var/log/nginx/{{ profile.project }}.log ib_{{ profile.release | replace('-', '_') }};
     error_log /dev/null crit;
     location / {
+{% if target == 'demo' %}
+        proxy_pass http://127.0.0.1:$ib_web;
+        proxy_hide_header X-ImageBoard-Slot;
+        add_header X-ImageBoard-Slot $ib_slot always;
+{% else %}
         proxy_pass http://127.0.0.1:{{ profile.web_port }};
+{% endif %}
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host $host;
@@ -68,13 +91,17 @@ server {
 }
 server {
     listen {{ app_ip }}:18081;
+    set $ib_web {{ profile.web_port }};
+    set $ib_api {{ profile.api_port }};
+    set $ib_slot primary;
+    include /etc/nginx/imageboard/*.inc;
     server_name _;
     allow {{ mon_ip }};
     deny all;
     access_log off;
     error_log /dev/null crit;
-    location = /health/live { proxy_pass http://127.0.0.1:{{ profile.api_port }}/health/live; }
-    location = /health/ready { proxy_pass http://127.0.0.1:{{ profile.api_port }}/health/ready; }
+    location = /health/live { proxy_pass http://127.0.0.1:$ib_api/health/live; }
+    location = /health/ready { proxy_pass http://127.0.0.1:$ib_api/health/ready; }
     location / { return 404; }
 }
 {% endif %}

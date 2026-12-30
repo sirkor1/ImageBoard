@@ -215,7 +215,7 @@ def switch_receiver(nodes, job, journal):
 def verify(nodes, demo, settings, journal, bundle, node, before, names, data):
     from health import check
     ordered = [nodes[k] for k in manifest.ALL]
-    backup = check(ordered, demo, data, settings["release_peer"])
+    backup = check(ordered, demo, data, settings["release_peer"], settings.get("enable_releases", False))
     facts = reconcile.snapshot(nodes, demo, manifest.build(), journal)
     reconcile.preserved(before, facts, [])
     reconcile.delivery(nodes, facts)
@@ -413,6 +413,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         if target == DB:
             backup = restore_db.finish(nodes, demo, data, settings, job, journal, proof, bundle["probe"], report)
         else:
+            if target == APP and not done:
+                from promotion import staging
+                staging(new, settings)
             backup = verify(nodes, demo, settings, journal, bundle, target, before, names, data)
             require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
         if not done:

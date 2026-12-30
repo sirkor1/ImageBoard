@@ -42,7 +42,7 @@ def api_probe(app, port, route):
             time.sleep(5)
 
 
-def check(nodes, demo, data, peer):
+def check(nodes, demo, data, peer, staging=False):
     app, db, mon = nodes
     project = demo["project"]
     for node in nodes:
@@ -51,7 +51,7 @@ def check(nodes, demo, data, peer):
     require(db.facts["telemetry"] == "stopped", "DB-01:log_forwarder")
     inspect(app, f"""test ! -e /run/imageboard-install
 peers=$(wg show {app.inventory['all']['vars']['vpn_interface']} peers)
-! printf '%s\\n' "$peers" | grep -Fxq '{peer}' || exit 1
+{'' if staging else '! '}printf '%s\\n' "$peers" | grep -Fxq '{peer}' || exit 1
 nginx -t
 systemctl is-active --quiet nginx
 systemctl is-active --quiet certbot.timer""", "release_cleanup")

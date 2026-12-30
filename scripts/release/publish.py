@@ -90,7 +90,7 @@ def publish(api, folder):
     return data
 
 
-def complete(root, version, api=None):
+def verified(root, version):
     if not re.fullmatch(VERSION, version):
         raise ValueError("Недопустимая версия")
     state = root / "state"
@@ -110,11 +110,21 @@ def complete(root, version, api=None):
     # После Migrate Up новая схема может остаться под прежними контейнерами.
     if current(root, data["images"]["migrator"]) != data["schema"]:
         raise ValueError("После проверки изменилась схема БД")
-    data = publish(api or GitHub(), folder)
+    return folder, data
+
+
+def published(root, data):
+    state = root / "state"
+    version = data["version"]
     (state / "published").mkdir(exist_ok=True)
     save(state / "published" / (version + ".json"), data)
-    marker.unlink(missing_ok=True)
+    (state / "pending-release.json").unlink(missing_ok=True)
     print("GitHub Release", version, data["sha"])
+
+
+def complete(root, version, api=None):
+    folder, _ = verified(root, version)
+    published(root, publish(api or GitHub(), folder))
 
 
 if __name__ == "__main__":

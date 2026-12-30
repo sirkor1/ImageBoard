@@ -20,6 +20,16 @@ def env(**fields):
 
 
 class Runner(unittest.TestCase):
+    def test_promotion_and_proof_do_not_forward_write_token(self):
+        for op in ("promote", "proof", "finalize"):
+            with patch.object(Path, "read_bytes", return_value=b"{}"):
+                msg = message(env(OPERATION=op, EXPECTED="f"*64, CALLER="create-release", GH_TOKEN="undesired"))
+                self.assertNotIn("token", msg)
+                self.assertNotIn("undesired", str(msg))
+        for legacy in ("deploy", "publish"):
+            with self.assertRaises(ValueError):
+                message(env(OPERATION=legacy))
+
     def test_status_only_queries_an_id_without_staging_credentials(self):
         data = message(env(OPERATION="status", QUERY="45", GH_TOKEN="not-sent"))
         self.assertEqual(set(data), {"operation", "target", "query", "run", "sha", "attempt"})

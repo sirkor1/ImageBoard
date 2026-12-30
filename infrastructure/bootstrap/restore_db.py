@@ -247,7 +247,7 @@ def check_fresh(domain, probe, proof):
 
 def check_site(nodes, demo, data, settings, probe):
     from health import check
-    backup = check([nodes[k] for k in ALL], demo, data, settings["release_peer"])
+    backup = check([nodes[k] for k in ALL], demo, data, settings["release_peer"], settings.get("enable_releases", False))
     recovery.check_probe(demo["domain"], probe)
     return backup
 

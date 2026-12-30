@@ -1,4 +1,5 @@
 """Ограниченная команда OpenSSH на APP-01. Доверяем ключу и его области, а не параметрам клиента."""
+import base64
 import hashlib
 import json
 import os
@@ -11,19 +12,19 @@ from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 
 from candidate import PREFIX, VERSION
-from deploy import locked, release
+from deploy import locked, prepare, release
 from images import validate
 from identity import authenticate
-from publish import GitHub, complete
+from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
-from schema import read
+from schema import compatible, digest, read, save
 
 REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
 INSTALLED = Path(__file__).resolve().parents[2]
-WORKFLOWS = dict(deploy="create-release", publish="publish-release", status="release-status",
+WORKFLOWS = dict(promote="create-release", deploy="create-release", publish="publish-release", status="release-status",
                  rollback="rollback", infrastructure="infrastructure")
 HEX = r"[0-9a-f]{64}"
 
@@ -41,6 +42,11 @@ def parse(scope, command, stream):
                   oidc=r"[a-zA-Z0-9_.-]{1,32768}")
     if scope == "staging" and op == "status":
         fields.update(target="staging", query=number)
+    elif scope == "staging" and op == "promote":
+        fields.update(target=scope, checksum=HEX, plan=r"[a-zA-Z0-9+/]{1,54000}={0,2}")
+    elif scope == "staging" and op in ("proof", "finalize"):
+        fields.update(target=scope, caller="create-release|publish-release", version=VERSION,
+                      checksum=HEX if op == "finalize" or msg.get("caller") == "create-release" else "")
     elif scope in ("infra-plan", "infra-apply") and op == "infrastructure":
         fields.update(role="application|database|monitoring", target="demo|load-test",
                       action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
@@ -60,9 +66,13 @@ def parse(scope, command, stream):
     return msg
 
 
+def workflow(msg):
+    return msg["caller"] if msg["operation"] in ("proof", "finalize") else WORKFLOWS[msg["operation"]]
+
+
 def check_run(msg, run):
     expected = dict(head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
-                    path=".github/workflows/" + WORKFLOWS[msg["operation"]] + ".yml",
+                    path=".github/workflows/" + workflow(msg) + ".yml",
                     run_attempt=int(msg["attempt"]), status="in_progress")
     if any(run.get(k) != value for k, value in expected.items()):
         raise ValueError("Нет действующего запуска из main")
@@ -199,11 +209,62 @@ def failure_code(error):
     return 10
 
 
+def promote(root, msg):
+    plan = json.loads(base64.b64decode(msg["plan"], validate=True))
+    data = plan["manifest"]
+    validate(data, REGISTRY)
+    build = data["build"]
+    if (set(plan) != {"manifest", "notes"} or digest(plan) != msg["checksum"]
+            or data["control"] != msg["sha"] or not re.fullmatch(VERSION, data["version"], re.ASCII)
+            or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"
+            or not all(type(build[k]) is int and build[k] > 0 for k in ("id", "attempt", "artifact"))):
+        raise ValueError("Другой план выпуска")
+    attempt = public(f"actions/runs/{build['id']}/attempts/{build['attempt']}")
+    expected = dict(id=build["id"], run_attempt=build["attempt"], event="push", head_branch="main",
+                    path=".github/workflows/build-candidate.yml", status="completed",
+                    conclusion="success", head_sha=data["sha"])
+    if (any(attempt.get(k) != v for k, v in expected.items())
+            or attempt["head_repository"]["id"] != 1511668061
+            or public("git/ref/heads/" + PREFIX + data["version"])["object"]["sha"] != data["sha"]
+            or public("releases/latest")["tag_name"] != data["previousRelease"]):
+        raise ValueError("Сборка, резерв или база выпуска изменились")
+    sql = checked_catalog(data["sha"])
+    if sql != data["schema"] or not compatible(read(root / "state/schema.json"), sql):
+        raise ValueError("Недопустимый переход схемы")
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        save(folder / "manifest.json", data)
+        (folder / "notes.md").write_text(plan["notes"], encoding="utf-8")
+        prepare(root, folder, data, REGISTRY, reviewed_schema=sql)
+
+
+def receipt(root, msg):
+    version = msg["version"]
+    folder, data = verified(root, version)
+    notes = (folder / "notes.md").read_text(encoding="utf-8")
+    checksum = digest(dict(manifest=data, notes=notes))
+    if not data.get("build") or (msg["checksum"] and checksum != msg["checksum"]):
+        raise ValueError("Нет согласованной сборки")
+    proof = dict(environment="staging", result="verified", actualVersion=version, sha=data["sha"],
+                 run=data["run"], schema=digest(data["schema"]), images=data["images"], plan=checksum)
+    if msg["operation"] == "proof":
+        return dict(manifest=data, notes=notes, proof=proof)
+    result = public("releases/tags/" + version)
+    assets = {asset["name"]: asset["digest"] for asset in result["assets"]}
+    if (result["draft"] or result["prerelease"] or result["tag_name"] != version
+            or public("git/ref/tags/" + version)["object"]["sha"] != data["sha"]):
+        raise ValueError("Не подтверждена публикация")
+    for name, value in (("manifest.json", data), ("verification.json", proof)):
+        if assets[name] != "sha256:" + hashlib.sha256(json.dumps(value, indent=2).encode()).hexdigest():
+            raise ValueError("Не подтверждены файлы публикации")
+    published(root, data)
+
+
 def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
         try:
-            authenticate(scope, msg, WORKFLOWS[msg["operation"]])
+            authenticate(scope, msg, workflow(msg))
         except Exception as exc:
             raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
@@ -214,10 +275,16 @@ def dispatch(scope, msg):
         root = ROOT / scope
         if msg["operation"] == "status":
             return status(root, msg["query"])
+        if msg["operation"] == "promote":
+            return promote(root, msg)
+        if msg["operation"] in ("proof", "finalize"):
+            return receipt(root, msg)
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
             return rollback(root, msg["version"], REGISTRY, run)
-        # Не передаём токен в окружение Docker, Compose, мигратора и контроллера.
+        if re.fullmatch(HEX, INSTALLED.name):
+            raise ValueError("Прежний протокол отключён")
+        # Совместимость с прежним каталогом Git до перехода на роль application.
         api = GitHub(REPO, msg["token"])
         if msg["operation"] == "publish":
             return complete(root, msg["version"], api)
@@ -249,11 +316,15 @@ def main(scope):
         dispatch(scope, msg)
     else:
         log = ROOT / scope / "state/remote.log"
+        response = os.dup(1) if msg["operation"] == "proof" else None
         with log.open("a", encoding="utf-8") as out:
             os.dup2(out.fileno(), 1)
             os.dup2(out.fileno(), 2)
             print("Запуск", msg["run"], msg["operation"], flush=True)
-            dispatch(scope, msg)
+            result = dispatch(scope, msg)
+            if response is not None:
+                with os.fdopen(response, "w") as stream:
+                    print(json.dumps(result), file=stream)
 
 
 if __name__ == "__main__":

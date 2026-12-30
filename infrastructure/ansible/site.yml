@@ -46,6 +46,11 @@
         name: base
         tasks_from: access
       when: operation == 'access_prepare'
+    - name: Настроить ограниченный доступ staging с ПК владельца
+      ansible.builtin.include_role:
+        name: application
+        tasks_from: staging
+      when: operation == 'staging_access' and inventory_hostname == 'APP-01'
     - name: Предоставить или отозвать временную команду первой установки
       ansible.builtin.import_role:
         name: application

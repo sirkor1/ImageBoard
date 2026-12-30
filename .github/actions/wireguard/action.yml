@@ -45,5 +45,4 @@ runs:
         SSH_HOST_PUBLIC_KEY: ${{ inputs.host }}
         WIREGUARD_PRIVATE_KEY: ${{ inputs.wg-key }}
         DEPLOY_SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
-        GH_TOKEN: ${{ (inputs.operation == 'deploy' || inputs.operation == 'publish') && github.token || '' }}
       run: python3 -B infrastructure/access/runner.py

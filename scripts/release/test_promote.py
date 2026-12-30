@@ -1,0 +1,60 @@
+import hashlib
+import io
+import json
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from build_record import make_record
+from test_build_record import fixture
+import promote
+
+
+class PromotionTests(unittest.TestCase):
+    def test_previous_successful_push_and_base_change(self):
+        a, b, base = "a"*40, "b"*40, "c"*40
+        promote.history([b, a, base], a, base)
+        for old in (a, b, "d"*40):
+            with self.assertRaises(ValueError):
+                promote.history([b, a, base], a, old)
+        with self.assertRaises(ValueError):
+            promote.history([b, base], a, base)
+
+    def test_artifact_must_match_attempt_digest_and_expiration(self):
+        run, images, receipts = fixture()
+        record = make_record(run, images, receipts)
+        buf = io.BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("build.json", json.dumps(record))
+        raw = buf.getvalue()
+        meta = dict(id=14, name="build-" + run["head_sha"] + "-1", expired=False,
+                    digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+                    workflow_run=dict(id=11, head_sha=run["head_sha"]))
+        self.assertEqual(promote.unpack(meta, raw, run), record)
+        for change in (dict(expired=True), dict(digest="sha256:" + "a"*64), dict(name=meta["name"]+"2"),
+                       dict(workflow_run=dict(id=43, head_sha=run["head_sha"]))):
+            with self.assertRaises(ValueError):
+                promote.unpack(dict(meta, **change), raw, run)
+        with self.assertRaises(ValueError):
+            promote.unpack(meta, raw + b"bad", run)
+
+    def test_reserve_once_no_overwrite_no_stale_base(self):
+        data = dict(version="v0.1.2", sha="a"*40, previousRelease="v0.1.1")
+        api = Mock()
+        api.ref.return_value = None
+        with patch.object(promote, "latest", return_value="v0.1.1"):
+            promote.reserve(api, data)
+            api.request.assert_called_once()
+            api.ref.return_value = data["sha"]
+            with self.assertRaises(ValueError):
+                promote.reserve(api, data)
+        with patch.object(promote, "latest", return_value="v0.1.2"), self.assertRaises(ValueError):
+            promote.reserve(api, data)
+        api.request.assert_called_once()
+
+    def test_breaking_or_deleted_migration_cannot_be_promoted(self):
+        base = {"a": {"risk": "initial"}}
+        promote.compatibility(base, {**base, "b": {"risk": "expand"}})
+        for new in ({}, {"a": {"risk": "expand"}}, {**base, "b": {"risk": "breaking"}}):
+            with self.assertRaises(ValueError):
+                promote.compatibility(base, new)

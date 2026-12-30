@@ -28,7 +28,8 @@ RUN = "actions/runs/"
 def settings_valid(settings, peers):
     fields = {"github_token", "telegram_token", "telegram_chat", "acme_email", "recipient",
               "release_ssh", "release_peer"}
-    require(settings.keys() in (fields, fields | {"ghcr_user", "ghcr_token"}), "install_settings")
+    require(type(settings.get("enable_releases", False)) is bool and
+            settings.keys() - {"enable_releases"} in (fields, fields | {"ghcr_user", "ghcr_token"}), "install_settings")
     patterns = dict(github_token=r"[a-zA-Z0-9_]{20,255}", telegram_token=r"\d+:[a-zA-Z0-9_-]{30,64}",
                     acme_email=r"[a-zA-Z0-9.+_-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]+",
                     recipient=r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}",
@@ -48,6 +49,17 @@ def docker_config(settings):
         return {}
     raw = settings["ghcr_user"] + ":" + settings["ghcr_token"]
     return {"auths": {"ghcr.io": {"auth": base64.b64encode(raw.encode()).decode()}}}
+
+
+def staging(app, settings):
+    """Доступ меняет только доверенный ПК владельца. Старые профили его не открывают."""
+    if "enable_releases" not in settings:
+        return
+    require(settings["release_peer"] not in (public(app.keys["client"]), public(app.keys["server"])),
+            "shared_operator_peer")
+    app.apply_role("staging_access", release_enabled=settings["enable_releases"],
+                   release_peer=settings["release_peer"], release_ssh=settings["release_ssh"],
+                   registry_config=docker_config(settings) if settings["enable_releases"] else {})
 
 
 class Promotion(GitHub):

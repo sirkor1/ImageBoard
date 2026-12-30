@@ -62,9 +62,9 @@ register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",
          "candidate.py deploy.py identity.py images.py postgres.py publish.py remote.py revision.py rollback.py schema.py stand.py")
-register("pipeline", [], "scripts/release", "check_environments.py reports.py build_record.py promote.py")
+register("pipeline", [], "scripts/release", "check_environments.py reports.py build_record.py promote.py recovery_proof.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
-register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml")
+register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")
 register("pipeline", [], ".github/workflows",
          "check-access.yml create-release.yml imageboard-ci.yml imageboard-java-http-label.yml "
@@ -83,6 +83,7 @@ register("controller", [], "infrastructure/ansible", "roles/application/tasks/st
 register("controller", [], "infrastructure/ansible", "signals.py node_access.py roles/base/tasks/actions.yml")
 
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/schema_trial.py",
     "infrastructure/bootstrap/lab/release_trial.py",
     "infrastructure/bootstrap/lab/status_trial.py",
     "infrastructure/bootstrap/lab/delivery_trial.py",

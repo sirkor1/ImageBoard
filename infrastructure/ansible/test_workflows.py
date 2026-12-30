@@ -132,4 +132,4 @@ class Workflows(unittest.TestCase):
         self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"),
                                  ("publish-release", "proof"), ("publish-release", "finalize"),
                                  ("rollback", "apply"), ("infrastructure", "control"), ("release-status", "status"),
-                                 ("check-access", "probe")})
+                                 ("schema-approval", "schema"), ("check-access", "probe")})

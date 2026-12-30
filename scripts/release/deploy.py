@@ -15,7 +15,7 @@ from candidate import VERSION, require_main
 from images import validate, verify
 from postgres import CA_PATH, postgres_ca
 from publish import complete
-from schema import compatible, current, migrate, read, save
+from schema import compatible, current, digest, migrate, read, save
 from stand import wait_http
 
 
@@ -167,7 +167,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
 
 def assert_idle(root):
     state = root / "state"
-    if any((state / name).exists() for name in ("uncertain.json", "pending-release.json")):
+    if any((state / name).exists() for name in ("uncertain.json", "pending-release.json", "schema-request.json")):
         raise ValueError("Требуется завершить прежний выпуск или сверить схему")
 
 
@@ -182,7 +182,8 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
     folder = state / "verified" / version
     inputs = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
               for name in ("manifest.json", "notes.md")}
-    request = dict(run=data["run"], version=version, inputs=inputs)
+    plan = digest(dict(manifest=data, notes=(directory / "notes.md").read_text(encoding="utf-8")))
+    request = dict(run=data["run"], version=version, inputs=inputs, plan=plan)
     receipts = state / "requests"
     receipt = receipts / (hashlib.sha256(data["run"].encode()).hexdigest() + ".json")
     if receipt.exists() and read(receipt) != request:

@@ -33,9 +33,10 @@ def history(chain, sha, previous):
             "Кандидат вне main или устарел. Для возврата используйте Rollback")
 
 
-def compatibility(base, target):
+def compatibility(base, target, *, allow_breaking=False):
     require(all(target.get(k) == v for k, v in base.items()), "Изменена принятая миграция")
-    require(all(v["risk"] == "expand" for k, v in target.items() if k not in base),
+    risks = {"expand", "breaking"} if allow_breaking else {"expand"}
+    require(all(v["risk"] in risks for k, v in target.items() if k not in base),
             "Нужен отдельный допуск схемы")
 
 
@@ -117,7 +118,7 @@ def plan(api, env):
     schema = read_catalog(".", app)
     require(record["schema"] == schema, "Неверный каталог SQL")
     old = read_catalog(".", base)
-    compatibility(old, schema)
+    compatibility(old, schema, allow_breaking=True)
     reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX)
     version = next_version(previous, env["LEVEL"], reserved.splitlines() + git("tag", "--list").splitlines())
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
@@ -137,7 +138,11 @@ def plan(api, env):
     with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
         print(f"### {previous} → {version}\n\nПриложение {app} · управление {sha}\n", file=out)
         print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
-        print(f"[Проверки]({record['url']}) · хранение до {expiry} · SQL expand {len(schema)-len(old)}", file=out)
+        print(f"[Проверки]({record['url']}) · хранение до {expiry} · новых SQL {len(schema)-len(old)}", file=out)
+        for key in sorted(set(schema) - set(old)):
+            print(f"- {key} · {schema[key]['risk']}", file=out)
+        if any(schema[k]["risk"] == "breaking" for k in set(schema) - set(old)):
+            print("Нужен Schema Approval. Перед плановым копированием остановите запись через hold.", file=out)
         print("\n" + notes.replace("<", "&lt;").replace(">", "&gt;") + "\n", file=out)
         for ref in record["images"].values():
             print("- " + ref, file=out)

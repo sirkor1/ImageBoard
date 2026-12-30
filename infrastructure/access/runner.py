@@ -43,6 +43,8 @@ def message(env):
         data["query"] = env["QUERY"]
     elif op == "infrastructure":
         data.update(role=env["ROLE"], action=env["ACTION"], plan=env["PLAN"], target=env["TARGET"])
+    elif op == "schema" and env["SCOPE"] == "staging":
+        data.update(action=env["ACTION"], version=env["VERSION"], checksum=env["EXPECTED"], report=env["REPORT"])
     elif op == "promote" and env["SCOPE"] == "staging":
         raw = json.dumps(json.loads(Path("plan.json").read_bytes())).encode()
         data.update(checksum=env["EXPECTED"], plan=base64.b64encode(raw).decode())
@@ -129,6 +131,7 @@ if __name__ == "__main__":
     except subprocess.CalledProcessError as exc:
         reason = {10: "command_rejected", 11: "oidc_rejected", 12: "github_forbidden",
                   13: "github_rate_limit", 14: "remote_timeout", 15: "environment_busy",
+                  16: "schema_approval_required", 17: "schema_evidence_rejected",
                   255: "ssh_unavailable"}.get(exc.returncode, "transport_failed")
         sys.exit(reason)
     except Exception as exc:

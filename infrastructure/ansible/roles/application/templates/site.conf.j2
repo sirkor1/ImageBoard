@@ -2,6 +2,14 @@ log_format ib_{{ profile.release | replace('-', '_') }} '$status $request_time';
 server {
 {% if target == 'demo' %}
     listen 443 ssl;
+    location = /static/cat {
+        alias /var/www/imageboard/cat.html;
+        default_type text/html;
+        charset utf-8;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+    }
 {% else %}
     listen {{ app_ip }}:8443 ssl;
     allow {{ mon_ip }};

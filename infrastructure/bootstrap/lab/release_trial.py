@@ -160,7 +160,7 @@ def check_history(app, data):
 
 def candidate(entries, version, previous, run, sha, control, images, catalog=None):
     print("Выпуск", version, sha, flush=True)
-    build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
+    build = dict(id=run+100, migratorPlan=1, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
     data = dict(version=version, previousRelease=previous, control=control, sha=sha, images=images,
                 delivery=bundle.revision(bundle.payload(ROOT)),
                 schema=catalog or json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),

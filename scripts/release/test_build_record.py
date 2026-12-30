@@ -41,6 +41,14 @@ class CheckedBuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_record(run, fixture(12, "b")[1], receipts)
 
+    def test_previous_build_without_plan_receipt_is_not_a_release_candidate(self):
+        run, images, receipts = fixture()
+        record = make_record(run, images, receipts)
+        record.pop("migratorPlan", None)
+        record["checksum"] = digest({k: v for k, v in record.items() if k != "checksum"})
+        with self.assertRaises(ValueError):
+            validate_build(record, run)
+
     def test_partial_or_tampered_build_rejected(self):
         run, images, receipts = fixture()
         original = make_record(run, images, receipts)

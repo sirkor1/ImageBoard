@@ -161,7 +161,7 @@ class Revision(unittest.TestCase):
                 patch.object(remote, "subprocess", wraps=subprocess) as commands, \
                 patch("revision.ORIGIN", self.src.as_uri()), \
                 patch("revision.PROTOCOL", "file"), \
-                patch("deploy.preflight", return_value=ids), patch("deploy.confirm", return_value=ids), \
+                patch("deploy.verify"), patch("deploy.preflight", return_value=ids), patch("deploy.confirm", return_value=ids), \
                 patch("deploy.actual", side_effect=lambda *a: live.copy()), \
                 patch("deploy.replace", side_effect=lambda _, data: live.update(sha=data["sha"])), \
                 patch("schema.migrator", side_effect=migrate), \

@@ -59,8 +59,34 @@ class Recovery(unittest.TestCase):
 
     def test_initial_path_refuses_existing_history(self):
         with patch("schema.migrator", return_value=self.plan) as run, self.assertRaisesRegex(ValueError, "пустая"):
-            schema.migrate(self.root, self.data, reviewed_schema=self.target, first_install=True)
+            schema.migrate(self.root, dict(self.data, build={"migratorPlan": 1}),
+                           reviewed_schema=self.target, first_install=True)
         self.assertEqual([x.args[2] for x in run.call_args_list], ["plan"])
+
+    def test_old_tag_can_only_initialize_a_confirmed_empty_database(self):
+        (self.state / "schema.json").unlink()
+        old = dict(self.data, schema=self.old)
+        self.old["users/1"]["file"] = "initial.sql"
+        with patch("schema.migrator", side_effect=[[], None, list(self.old)]) as run:
+            schema.migrate(self.root, old, reviewed_schema=self.old, first_install=True)
+        self.assertEqual([x.args[2] for x in run.call_args_list], ["history", "release", "history"])
+        with patch("schema.migrator", return_value=list(self.old)) as run, self.assertRaisesRegex(ValueError, "пустая"):
+            schema.migrate(self.root, old, reviewed_schema=self.old, first_install=True)
+        self.assertEqual([x.args[2] for x in run.call_args_list], ["history"])
+
+    def test_missing_plan_contract_stops_before_pending_or_pull(self):
+        import base64
+        data = dict(self.data, control="1"*40, delivery="2"*64, build=dict(id=1, attempt=1, artifact=1),
+                    run=f"https://github.com/{remote.REPO}/actions/runs/1")
+        data["images"] = {k: v.replace("example/", "sirkor1/") for k, v in data["images"].items()}
+        plan = dict(manifest=data, notes="")
+        msg = dict(plan=base64.b64encode(json.dumps(plan).encode()), checksum=schema.digest(plan),
+                   sha=data["control"], run="1")
+        with patch("remote.INSTALLED", Path(data["delivery"])), patch("remote.public") as public:
+            with self.assertRaises(ValueError):
+                remote.promote(self.root, msg)
+            public.assert_not_called()
+        self.assertFalse((self.state / "pending-release.json").exists())
 
     def test_cancel_recovers_if_connection_dies_during_stop(self):
         path = self.state / "schema-request.json"
@@ -138,7 +164,7 @@ class Recovery(unittest.TestCase):
 
     def test_old_delivery_is_rejected_before_public_or_database_operations(self):
         import base64
-        data = dict(self.data, control="1"*40, delivery="2"*64, build=dict(id=1, attempt=1, artifact=1),
+        data = dict(self.data, control="1"*40, delivery="2"*64, build=dict(id=1, attempt=1, artifact=1, migratorPlan=1),
                     run=f"https://github.com/{remote.REPO}/actions/runs/1")
         plan = dict(manifest=data, notes="")
         msg = dict(plan=base64.b64encode(json.dumps(plan).encode()), checksum=schema.digest(plan),

@@ -366,7 +366,13 @@ def migrate(root, data, *, reviewed_schema=None, first_install=False):
     target = data["schema"]
     if target != (catalog() if reviewed_schema is None else reviewed_schema):
         raise ValueError("Каталог не соответствует кандидату")
-    known, pending = release_plan(root, image, target)
+    if first_install and "migratorPlan" not in data.get("build", {}):
+        # Опубликованный до DVP-186 образ знает только history. На подтверждённой
+        # пустой БД применяется весь утверждённый комплект, порядок задаёт сам goose.
+        known = current(root, image)
+        pending = list(target)
+    else:
+        known, pending = release_plan(root, image, target)
     if first_install and (known or (root / "state/current.json").exists()):
         raise ValueError("Для первой установки требуется пустая БД")
     if not pending:

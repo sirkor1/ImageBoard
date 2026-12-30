@@ -284,6 +284,7 @@ def promote(root, msg):
             or data["control"] != msg["sha"] or data["delivery"] != INSTALLED.name
             or not re.fullmatch(VERSION, data["version"], re.ASCII)
             or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"
+            or build.get("migratorPlan") != 1
             or not all(type(build[k]) is int and build[k] > 0 for k in ("id", "attempt", "artifact"))):
         raise ValueError("Другой план выпуска")
     attempt = public(f"actions/runs/{build['id']}/attempts/{build['attempt']}")

@@ -130,9 +130,11 @@ cd {root}
 test ! -e state/uncertain.json
 ca=state/pg-ca-$(sha256sum secrets/pg-ca.pem | cut -d' ' -f1).pem
 test -f "$ca" && test ! -L "$ca" && cmp "$ca" secrets/pg-ca.pem
-docker run --rm --pull never --network {demo['project']}-app --env-file roles.env \
- --mount type=bind,src="$PWD/$ca",dst=/run/pg-ca.pem,readonly --env PGSSLROOTCERT=/run/pg-ca.pem \
- {shlex.quote(data['images']['migrator'])} -phase history"""
+files=/opt/imageboard/current/infrastructure/release
+runuser -u ib_release -- env APP_NETWORK={shlex.quote(demo['project'] + '-app')} \
+ MIGRATOR_ENV="$PWD/roles.env" PG_CA_FILE="$PWD/$ca" MIGRATOR_IMAGE={shlex.quote(data['images']['migrator'])} \
+ docker compose --env-file /dev/null -p ib-migrator -f "$files/migrator.yml" -f "$files/migrator-ca.yml" \
+ run --rm --no-deps -T --pull never migrator -phase history"""
     actual = json.loads(inspect(app, script, "goose_history", timeout=360))
     known = json.loads(inspect(app, f"cat {root}/state/schema.json", "schema"))
     require(compatible(data["schema"], known), "different_schema")

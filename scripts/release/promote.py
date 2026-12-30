@@ -131,6 +131,7 @@ def plan(api, env):
     data = dict(version=version, previousRelease=previous, sha=app, images=record["images"], run=run, delivery=delivery,
                 schema=schema, reports=record["url"], control=sha,
                 build=dict(id=record["run"], attempt=record["attempt"], artifact=artifact["id"],
+                           migratorPlan=record["migratorPlan"],
                            digest=artifact["digest"], infrastructure=record["infrastructure"]["sha256"]))
     value = dict(manifest=data, notes=notes.strip() + "\n")
     require(len(json.dumps(value).encode()) < 40000, "Слишком длинные заметки")
@@ -160,6 +161,7 @@ def approved(api, env):
             and data["delivery"] == bundle.revision(bundle.payload(Path(__file__).resolve().parents[2])))
     build = data["build"]
     record, original, _ = select(api, build["id"], build["attempt"])
+    require(build.get("migratorPlan") == record["migratorPlan"] == 1)
     require(original["id"] == build["artifact"] and original["digest"] == build["digest"]
             and all(record[k] == data[k] for k in ("sha", "schema", "images"))
             and latest(api) == data["previousRelease"])

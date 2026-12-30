@@ -203,6 +203,7 @@ def rotate(machines, directory, state, lock, files, plan_only, approve):
         require(inspect(app, "cat /etc/imageboard-release/rotation", "rotation_guard") == job["session"],
                 "rotation_session")
     facts = snapshot()
+    require("preview" not in facts[APP], "preview_in_progress")
     command = facts[APP]["units"]["delivery"]
     require(command["live"] and not command["pending"] and
             command["digest"] == bundle.revision(bundle.payload(manifest.ROOT)),

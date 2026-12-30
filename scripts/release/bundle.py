@@ -14,8 +14,9 @@ BASE = Path("/opt/imageboard")
 EMPTY = hashlib.sha256(b"").hexdigest()
 ENTRY = "infrastructure/access/entry.sh"
 FILES = (ENTRY, "infrastructure/release/app.yml", "infrastructure/release/postgres-ca.yml",
+         "infrastructure/release/preview.yml",
          *("scripts/release/" + name + ".py" for name in
-           "bundle candidate deploy identity images postgres publish remote revision rollback schema stand".split()))
+           "bundle candidate deploy identity images postgres preview publish remote revision rollback schema stand".split()))
 
 
 def check(ok):

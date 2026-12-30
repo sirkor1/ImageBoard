@@ -1,0 +1,15 @@
+services:
+  api:
+    cpus: 0.75
+    mem_limit: 512m
+    labels:
+      io.imageboard.preview.sha: ${PREVIEW_SHA:?}
+    environment:
+      Release__Preview: "true"
+      Release__Revision: ${PREVIEW_SHA:?}
+      OTEL_SERVICE_NAME: imageboard-api-preview
+  web:
+    cpus: 0.75
+    mem_limit: 512m
+    labels:
+      io.imageboard.preview.sha: ${PREVIEW_SHA:?}

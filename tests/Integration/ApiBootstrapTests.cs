@@ -16,6 +16,23 @@ namespace ImageBoard.IntegrationTests;
 public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
     : IClassFixture<WebApplicationFactory<Program>>
 {
+    [Theory]
+    [InlineData("false", 2)]
+    [InlineData("true", 0)]
+    public void PreviewDoesNotStartApplicationWorkers(string preview, int expected)
+    {
+        using var api = factory.WithWebHostBuilder(builder => builder.UseSetting("Release:Preview", preview));
+        var workers = api.Services.GetServices<IHostedService>()
+            .Where(worker => worker.GetType().Namespace?.StartsWith("ImageBoard.Modules.", StringComparison.Ordinal) == true)
+            .Select(worker => worker.GetType().Name)
+            .Order()
+            .ToArray();
+
+        Assert.Equal(expected, workers.Length);
+        if (expected > 0)
+            Assert.Equal(new[] { "EngagementWorker", "VoteWorker" }, workers);
+    }
+
     [Fact]
     public async Task AnonymousLivenessReturnsOnlyHealthy()
     {

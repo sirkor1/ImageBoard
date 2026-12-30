@@ -14,6 +14,7 @@ import time
 from candidate import VERSION, require_main
 from images import validate, verify
 from postgres import CA_PATH, postgres_ca
+import preview
 from publish import complete
 from schema import compatible, current, digest, migrate, read, save
 from stand import wait_http
@@ -50,7 +51,7 @@ def api_connection(root):
             f"Username={username};SSL Mode={mode}")
 
 
-def compose(root, data, *args, **kwargs):
+def compose(root, data, *args, candidate=False, **kwargs):
     config = read(root / "config.json")
     endpoint = "http://ib-telemetry:4318" if config.get("telemetry") is True else ""
     env = dict(os.environ, APP_OTLP_ENDPOINT=endpoint, API_CONNECTION=api_connection(root), APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
@@ -58,6 +59,12 @@ def compose(root, data, *args, **kwargs):
                API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
                WEB_IMAGE=data["images"]["web"])
     files = ["-f", "infrastructure/release/app.yml"]
+    if config["project"] == "ib-demo-app":
+        env["API_CONNECTION"] += f";Maximum Pool Size={preview.POOL}"
+    if candidate:
+        config["project"] = preview.PROJECT
+        env.update(APP_NETWORK=preview.PROJECT, API_PORT="19080", WEB_PORT="14000", PREVIEW_SHA=data["sha"])
+        files.extend(["-f", "infrastructure/release/preview.yml"])
     ca = postgres_ca(root)
     if ca:
         files.extend(["-f", "infrastructure/release/postgres-ca.yml"])
@@ -107,11 +114,13 @@ def replace(root, data):
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
 
 
-def install(root, data, *, reviewed_schema=None, initial=False):
+def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
     if (state / "current.json").exists():
         save(state / "previous.json", read(state / "current.json"))
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
+    if not initial and root == preview.ROOT and (state / "current.json").exists():
+        preview.rehearse(root, data, ids)
     replace(root, data)
 
 
@@ -155,7 +164,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             replace(root, data)
         else:
             save(attempt, data)
-            install(root, data, reviewed_schema=reviewed_schema, initial=initial)
+            install(root, data, reviewed_schema=reviewed_schema, initial=initial, ids=ids)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
         event["result"] = "verified"

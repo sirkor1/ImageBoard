@@ -31,14 +31,15 @@ def revision(content, secret=None):
     return hashlib.sha256(content.encode()).hexdigest()
 
 
-def verify_volume(volume, name, service, path, expected):
-    require(volume["name"] == name and volume["consumer"] == service and volume["number"] == 1
+def verify_volume(volume, name, service, path, expected, *, paired=False):
+    require(volume["name"] == name and volume["consumer"] == service and volume["number"] == (2 if paired else 1)
             and volume["destination"] == path and volume["writable"] and volume["populated"]
             and volume["created"] and (not volume["owner"] if expected is None else
             volume["owner"] + "@" + volume["created"] == expected), "volume_ownership")
 
 
 def build_plan(desired, facts, inputs, secrets):
+    require("preview" not in facts[APP], "preview_in_progress")
     changes = []
     if "delivery" in desired[APP]:
         current = facts[APP]["units"]["delivery"]
@@ -151,7 +152,8 @@ def snapshot(nodes, demo, files, journal, reader=observe, *, retry_api=False):
             require(volume["number"] == 0 and volume["name"] == demo[name] and volume["populated"]
                     and volume["owner"] + "@" + volume["created"] == expected, "volume_ownership")
         else:
-            verify_volume(facts[node]["volume"], demo[name], service, dest, expected)
+            verify_volume(facts[node]["volume"], demo[name], service, dest, expected,
+                          paired=node == APP and "preview" in facts[APP])
     for node, file in ((APP, "host.yml"), (MON, "compose.yml")):
         entry = files["infrastructure/monitoring/" + file]
         require(node in entry["nodes"] and facts[node]["compose"] == entry["sha256"],

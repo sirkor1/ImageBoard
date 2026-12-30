@@ -13,7 +13,7 @@ namespace ImageBoard.Modules.Voting;
 public static class VotingModule
 {
     public static void AddVotingModule(this IServiceCollection services,
-        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
+        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase, bool startWorker = true)
     {
         services.AddDbContext<VotingDbContext>(configureDatabase);
         services.AddScoped<IPostEngagements, VotingEngagements>();
@@ -27,6 +27,7 @@ public static class VotingModule
             FullMode = BoundedChannelFullMode.Wait
         }));
         services.AddSingleton<IVoteQueue, VoteQueue>();
-        services.AddHostedService<VoteWorker>();
+        if (startWorker)
+            services.AddHostedService<VoteWorker>();
     }
 }

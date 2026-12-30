@@ -237,6 +237,11 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
             return reconcile.snapshot(nodes, demo, files, None, lambda m, _: m.observe(files))
 
         before = snapshot()
+        if context["workflow"] == "create-release":
+            reason = before[APP].get("capacity")
+            require(reason in ("ok", "memory", "cpu", "disk", "connections", "runtime", "unavailable"),
+                    "capacity_unknown")
+            require(reason == "ok", "capacity_" + reason)
         versions = {n: m.version for n, m in nodes.items()}
         inputs = dict(context=context, inventory=inventory, access=hosts, revision=fingerprint(files))
         plan = reconcile.build_plan(desired, before, inputs, versions)

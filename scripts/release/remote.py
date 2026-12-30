@@ -301,6 +301,9 @@ def promote(root, msg):
     record = request_path(root / "state", data["run"])
     if record.exists() and "recovery" in read(record):
         raise ValueError("Выпуск передан на возврат")
+    if root == Path("/srv/imageboard/staging"):
+        import preview
+        preview.ensure()
     request(root, data, msg["checksum"])
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)

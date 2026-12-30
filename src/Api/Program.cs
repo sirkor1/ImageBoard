@@ -15,7 +15,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
 
+if (args is ["--release-capacity"])
+{
+    Environment.ExitCode = await ReleaseCapacity.ReportAsync();
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
+var preview = builder.Configuration.GetValue<bool>("Release:Preview");
 builder.AddServiceDefaults();
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers().AddIdentityControllers()
@@ -36,9 +43,9 @@ builder.Services.AddSingleton<NormalizeTag>(TagKey.Normalize);
 builder.Services.AddUsersModule(ConfigureDatabase);
 builder.Services.AddCommunitiesModule(ConfigureDatabase);
 builder.Services.AddPostsModule(ConfigureDatabase);
-builder.Services.AddReadingHistoryModule(ConfigureDatabase);
+builder.Services.AddReadingHistoryModule(ConfigureDatabase, startWorker: !preview);
 builder.Services.AddCommentsModule(ConfigureDatabase);
-builder.Services.AddVotingModule(ConfigureDatabase);
+builder.Services.AddVotingModule(ConfigureDatabase, startWorker: !preview);
 builder.Services.AddModerationModule(ConfigureDatabase);
 builder.Services.AddFeedModule();
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -66,6 +73,20 @@ else
 }
 
 var app = builder.Build();
+if (preview)
+{
+    app.Use((context, next) =>
+    {
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            return Task.CompletedTask;
+        }
+
+        context.Response.Headers["X-ImageBoard-Preview"] = app.Configuration["Release:Revision"];
+        return next(context);
+    });
+}
 app.UseExceptionHandler(new ExceptionHandlerOptions { SuppressDiagnosticsCallback = _ => true });
 app.UseMiddleware<RequestExceptionTelemetry>();
 // Авторизация и разбор тела могут завершить запрос до выполнения фильтров MVC.

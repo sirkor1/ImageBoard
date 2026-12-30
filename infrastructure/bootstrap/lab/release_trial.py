@@ -159,7 +159,7 @@ def candidate(entries, version, previous, run, sha, control, images, catalog=Non
     return plan
 
 
-def release(ssh, nodes, entries, version, previous, run, sha, control, images):
+def release(ssh, nodes, entries, version, previous, run, sha, control, images, *, interrupt=False):
     plan = candidate(entries, version, previous, run, sha, control, images)
     data = plan["manifest"]
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
@@ -169,9 +169,31 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images):
     invoke(ssh, entries, "promote", run, control, plan=base64.b64encode(json.dumps(other).encode()).decode(),
            checksum=digest(other), fail=True)
     assert before == snapshot(nodes)
+    if interrupt:
+        app = nodes[APP]
+        # Эмулируем отказ внешней проверки уже после замены. Только в изолированной ВМ.
+        inspect(app, "systemctl stop nginx", "interrupt_https")
+        try:
+            invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan), expected=14)
+        finally:
+            inspect(app, "systemctl start nginx", "restore_https")
+        interrupted = snapshot(nodes)
+        assert invoke(ssh, entries, "status", run+10, control, workflow="release-status",
+                      query=str(run))["next"] == "retry_same"
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
     after = snapshot(nodes)
     assert all(before[n] == after[n] for n in (DB, MON))
+    if interrupt:
+        # Последняя строка снимка APP — число записей истории.
+        assert interrupted[APP].splitlines()[:-1] == after[APP].splitlines()[:-1]
+        state = "/srv/imageboard/staging/state"
+        lines = inspect(app, f"tail -n 2 {state}/events.jsonl", "recovered_events").splitlines()
+        failed, verified = map(json.loads, lines)
+        assert failed["run"] == verified["run"] == data["run"]
+        assert failed["result"] == "failed" and verified["result"] == "verified"
+        assert verified["actualVersion"] == version
+        assert verified == json.loads(inspect(app, f"cat {state}/verified/{version}/verification.json", "proof"))
+        print("OK повтор после отказа HTTPS, журнал и квитанция совпадают, без рестартов", flush=True)
     print("OK контейнеры, БД, внешний вход", flush=True)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
     proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", checksum=digest(plan))
@@ -214,7 +236,7 @@ def exercise(base=3):
             print("OK доступ staging", flush=True)
             first, second = f"v1.2.{base+1}", f"v1.2.{base+2}"
             release(ssh, nodes, entries, first, f"v1.2.{base}", 1590+base, a, b, refs[a])
-            release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b])
+            release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b], interrupt=True)
             invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
             assert current["images"] == refs[a]

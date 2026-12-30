@@ -108,12 +108,24 @@ with urlopen("https://lab.invalid" + path, timeout=15) as res:
     original = res.read()
 file = "/app/.next/" + path.removeprefix("/_next/")
 container = preview.PROJECT + "-web-1"
+# Next.js читает список файлов при старте. Удаление на ходу давало 500.
+def restart_preview_web():
+    preview.docker("restart", container)
+    deploy.wait_http("http://127.0.0.1:14000/login")
+from urllib.error import HTTPError
 preview.docker("exec", container, "mv", file, file + ".old")
 try:
-    assert not preview.direct_asset(path)
+    restart_preview_web()
+    try:
+        with urlopen("http://127.0.0.1:14000" + path, timeout=15):
+            raise AssertionError
+    except HTTPError as exc:
+        assert exc.code == 404
     assert preview.request("lab.invalid", path)[1] == original
 finally:
     preview.docker("exec", container, "mv", file + ".old", file)
+    restart_preview_web()
+    assert preview.direct_asset(path) == original
 """)
         print("OK общие ключи, прежняя сессия, курсор и ресурсы старой вкладки", flush=True)
         execute(app, """

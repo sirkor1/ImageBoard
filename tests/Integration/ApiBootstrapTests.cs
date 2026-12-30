@@ -16,6 +16,40 @@ namespace ImageBoard.IntegrationTests;
 public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
     : IClassFixture<WebApplicationFactory<Program>>
 {
+    [Theory]
+    [InlineData("false", 2)]
+    [InlineData("true", 0)]
+    public void PreviewDoesNotStartApplicationWorkers(string preview, int expected)
+    {
+        using var api = factory.WithWebHostBuilder(builder => builder.UseSetting("Release:Preview", preview));
+        var workers = api.Services.GetServices<IHostedService>()
+            .Where(worker => worker.GetType().Namespace?.StartsWith("ImageBoard.Modules.", StringComparison.Ordinal) == true)
+            .Select(worker => worker.GetType().Name)
+            .Order()
+            .ToArray();
+
+        Assert.Equal(expected, workers.Length);
+        if (expected > 0)
+            Assert.Equal(new[] { "EngagementWorker", "VoteWorker" }, workers);
+    }
+
+    [Fact]
+    public async Task PreviewRejectsWritesButExposesRevisionOnReads()
+    {
+        const string revision = "1234567890123456789012345678901234567890";
+        using var api = factory.WithWebHostBuilder(builder => builder
+            .UseSetting("Release:Preview", "true")
+            .UseSetting("Release:Revision", revision));
+        using var client = api.CreateClient(new() { AllowAutoRedirect = false });
+
+        using var write = await client.PostAsync("/api/identity/accounts", null);
+        using var live = await client.GetAsync("/health/live");
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, write.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(revision, Assert.Single(live.Headers.GetValues("X-ImageBoard-Preview")));
+    }
+
     [Fact]
     public async Task AnonymousLivenessReturnsOnlyHealthy()
     {

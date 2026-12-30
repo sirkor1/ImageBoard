@@ -14,8 +14,9 @@ BASE = Path("/opt/imageboard")
 EMPTY = hashlib.sha256(b"").hexdigest()
 ENTRY = "infrastructure/access/entry.sh"
 FILES = (ENTRY, "infrastructure/release/app.yml", "infrastructure/release/postgres-ca.yml",
+         "infrastructure/release/preview.yml",
          *("scripts/release/" + name + ".py" for name in
-           "bundle candidate deploy identity images postgres publish remote revision rollback schema stand".split()))
+           "bundle candidate deploy identity images postgres preview publish remote revision rollback schema stand".split()))
 
 
 def check(ok):
@@ -46,17 +47,21 @@ def trusted(path, uid, directory):
 def verify(folder, uid=0):
     trusted(folder, uid, True)
     paths = {p.relative_to(folder).as_posix() for p in folder.rglob("*")}
-    files = set(FILES) | {"bundle.json"}
-    dirs = {str(parent) for name in files for parent in Path(name).parents if str(parent) != "."}
-    check(paths == files | dirs)
+    names = set(FILES)
+    if "scripts/release/preview.py" not in paths:
+        # Разрешаем прежний точный состав при чтении и возврате уже проверенного каталога.
+        # Для записи нового descriptor и revision требуют полный FILES.
+        names -= {"scripts/release/preview.py", "infrastructure/release/preview.yml"}
+    dirs = {str(parent) for name in names for parent in Path(name).parents if str(parent) != "."}
+    check(paths == names | dirs | {"bundle.json"})
     for name in paths:
         trusted(folder / name, uid, name in dirs)
     raw = (folder / "bundle.json").read_bytes()
     check(hashlib.sha256(raw).hexdigest() == folder.name)
     recorded = json.loads(raw)
     check(recorded.keys() == {"format", "files"} and recorded["format"] == 1
-          and recorded["files"].keys() == set(FILES))
-    for name in FILES:
+          and recorded["files"].keys() == names)
+    for name in names:
         check(hashlib.sha256((folder / name).read_bytes()).hexdigest() == recorded["files"][name])
 
 

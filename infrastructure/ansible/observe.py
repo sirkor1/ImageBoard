@@ -4,6 +4,7 @@ import hmac
 import json
 from pathlib import Path
 import pwd
+import re
 import subprocess
 import sys
 
@@ -36,10 +37,47 @@ def service(container):
     return labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
 
 
-def volume(containers, expected, destination):
+def pair(rows):
+    marker = root / "preview.json"
+    members = [r for r in rows if service(r)[0] == project + "-app-preview"]
+    if not members and not marker.exists():
+        return None
+    check(owner(marker) == "ib_release" and len(members) == 2, "preview_owner")
+    planned = json.loads(regular(marker))
+    check(set(planned) == {"version", "sha", "images"}
+          and re.fullmatch(r"[a-f0-9]{40}", planned["sha"])
+          and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", planned["version"]), "preview_identity")
+    check({service(r)[1] for r in members} == {"api", "web"}, "preview_pair")
+    ids = {}
+    for row in members:
+        name, unit = service(row)
+        labels = row["Config"]["Labels"]
+        ref = planned["images"][unit]
+        image, = json.loads(docker("image", "inspect", ref))
+        check(re.fullmatch("ghcr.io/sirkor1/imageboard/" + unit + "@sha256:[a-f0-9]{64}", ref)
+              and row["Config"]["Image"] == ref and image["Id"] == row["Image"]
+              and row["State"]["Running"] and labels.get("io.imageboard.preview.sha") == planned["sha"]
+              and labels.get("org.opencontainers.image.revision") == planned["sha"]
+              and set(row["NetworkSettings"]["Networks"]) == {name}, "preview_image")
+        if unit == "api":
+            check("Release__Preview=true" in row["Config"]["Env"], "preview_workers")
+        ids[unit] = row["Id"]
+    return dict(version=planned["version"], sha=planned["sha"], ids=ids)
+
+
+def volume(containers, expected, destination, preview=None):
     mounts = [(row, m) for row in containers for m in row["Mounts"]
               if m.get("Name") == expected or (m["Destination"] == destination
                                               and service(row)[0] == project + ("-app" if app else "-db"))]
+    if preview:
+        check(len(mounts) == 2, "volume_consumers")
+        candidates = [m for row, m in mounts if row["Id"] == preview["ids"]["api"]]
+        check(len(candidates) == 1 and candidates[0]["Name"] == expected
+              and candidates[0]["Type"] == "volume" and candidates[0]["RW"]
+              and candidates[0]["Destination"] == destination, "preview_mount")
+        mounts = [(row, m) for row, m in mounts if row["Id"] != preview["ids"]["api"]]
+        check(len(mounts) == 1 and service(mounts[0][0]) == (project + "-app", "api")
+              and mounts[0][1]["Source"] == candidates[0]["Source"], "preview_mount")
     detached = app and retry == "api" and not mounts
     check(detached or len(mounts) == 1, "volume_consumers")
     row, mount = (None, None) if detached else mounts[0]
@@ -57,7 +95,7 @@ def volume(containers, expected, destination):
         populated = len(markers) == 1 and regular(markers[0]).strip() == b"18"
         resource = str(folder.stat().st_ino)
     return dict(name=info["Name"], destination=mount["Destination"] if mount else "",
-                consumer=service(row)[1] if row else "", number=len(mounts),
+                consumer=service(row)[1] if row else "", number=2 if preview else len(mounts),
                 owner=(info["Labels"] or {}).get("ib.install", ""), writable=bool(mount and mount["RW"]),
                 populated=populated, resource=resource, created=info["CreatedAt"])
 
@@ -153,16 +191,20 @@ def collect():
         check(all(regular(mon / "tls" / name) == regular(secret_dir / name) for name in certs), "tls_source")
     result["generations"] = generations(secret_dir)
     result["keys"] = digest(b"".join(p.name.encode() + regular(p) for p in files))
+    preview = pair(rows) if app else None
+    if preview:
+        result["preview"] = preview
     if app or db:
         result["volume"] = volume(rows, profile["keys"] if app else profile["db_volume"],
-                                  "/home/app/.aspnet/DataProtection-Keys" if app else "/var/lib/postgresql")
+                                  "/home/app/.aspnet/DataProtection-Keys" if app else "/var/lib/postgresql", preview)
     if app:
         lock = root / "environment.lock"
         check(lock.is_file() and owner(lock) == "ib_release" and lock.stat().st_nlink == 1, "release_lock")
         result["lock"] = lock.stat().st_ino
         history = root / "state"
-        check(not any((history / name).exists() for name in ("pending-release.json", "schema-request.json")),
-              "unfinished_release")
+        pending = history / "pending-release.json"
+        check(not (history / "schema-request.json").exists() and (not pending.exists()
+              or (preview and json.loads(regular(pending))["version"] == preview["version"])), "unfinished_release")
         current = json.loads(regular(history / "current.json"))
         check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
               and owner(history / "events.jsonl") == expected_owner, "history")

@@ -302,6 +302,10 @@ def promote(root, msg):
     if record.exists() and "recovery" in read(record):
         raise ValueError("Выпуск передан на возврат")
     request(root, data, msg["checksum"])
+    if root == Path("/srv/imageboard/staging") and not (root / "state/schema-request.json").exists():
+        import preview
+        preview.admit(root, data, msg["checksum"])
+        preview.consumers(root, data, paired=False, allow_missing=preview.accepted(root, data))
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         save(folder / "manifest.json", data)

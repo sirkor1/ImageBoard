@@ -10,11 +10,12 @@ namespace ImageBoard.Modules.ReadingHistory;
 public static class ReadingHistoryModule
 {
     public static void AddReadingHistoryModule(this IServiceCollection services,
-        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase)
+        Action<IServiceProvider, DbContextOptionsBuilder> configureDatabase, bool startWorker = true)
     {
         services.AddDbContext<ReadingHistoryDbContext>(configureDatabase);
         services.AddSingleton(Channel.CreateBounded<Guid>(new BoundedChannelOptions(256) { SingleReader = true }));
-        services.AddHostedService<EngagementWorker>();
+        if (startWorker)
+            services.AddHostedService<EngagementWorker>();
         services.AddScoped<PendingEngagements>();
         services.AddScoped<ReadingHistoryService>();
         services.AddScoped<IReadingHistory>(provider => provider.GetRequiredService<ReadingHistoryService>());

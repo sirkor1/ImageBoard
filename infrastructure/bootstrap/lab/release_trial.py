@@ -175,6 +175,16 @@ def candidate(entries, version, previous, run, sha, control, images, catalog=Non
     return plan
 
 
+def external_https(app, enabled):
+    # Прерываем только внешний маршрут. Проверка кандидата на loopback должна успешно завершиться.
+    before, after = ("19444", "443") if enabled else ("443", "19444")
+    inspect(app, f"""site=/etc/nginx/conf.d/ib-demo.conf
+grep -q "listen {before} ssl;" "$site"
+sed -i "s/listen {before} ssl;/listen {after} ssl;/" "$site"
+nginx -t && systemctl reload nginx
+sleep 1""", "external_https")
+
+
 def release(ssh, nodes, entries, version, previous, run, sha, control, images, *, interrupt=False):
     plan = candidate(entries, version, previous, run, sha, control, images)
     data = plan["manifest"]
@@ -188,11 +198,11 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     if interrupt:
         app = nodes[APP]
         # Эмулируем отказ внешней проверки уже после замены. Только в изолированной ВМ.
-        inspect(app, "systemctl stop nginx", "interrupt_https")
+        external_https(app, False)
         try:
             invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan), expected=14)
         finally:
-            inspect(app, "systemctl start nginx", "restore_https")
+            external_https(app, True)
         interrupted = snapshot(nodes)
         assert invoke(ssh, entries, "status", run+10, control, workflow="release-status",
                       query=str(run))["next"] == "retry_same"
@@ -248,12 +258,12 @@ def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, 
         invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
     else:
         # Отказ HTTPS сохраняется и при первой проверке возвращённой пары.
-        inspect(app, "systemctl stop nginx", "interrupt_recovery")
+        external_https(app, False)
         try:
             invoke(ssh, entries, "promote", run, sha, **fields, expected=14)
             invoke(ssh, entries, "rollback", run+1, sha, **recovery, expected=14)
         finally:
-            inspect(app, "systemctl start nginx", "restore_recovery")
+            external_https(app, True)
         status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
         assert status["next"] == "retry_rollback" and status["rollback_run"] == str(run+1)
         status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run+1))

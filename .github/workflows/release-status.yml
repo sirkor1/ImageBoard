@@ -1,0 +1,38 @@
+name: Release Status
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        type: string
+        description: ID запуска выпуска или отката в staging
+        required: true
+
+permissions: {}
+
+jobs:
+  status:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wireguard
+        env:
+          QUERY: ${{ inputs.run_id }}
+        with:
+          scope: staging
+          operation: status
+          endpoint: ${{ vars.WG_ENDPOINT }}
+          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
+          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}

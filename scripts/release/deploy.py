@@ -1,5 +1,6 @@
 """Выполняется на узле APP-01. БД и мониторинг вне проекта."""
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import subprocess
 import sys
 import shutil
+import tempfile
 import time
 
 from candidate import VERSION, require_main
@@ -163,16 +165,62 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
     return event
 
 
+def assert_idle(root):
+    state = root / "state"
+    if any((state / name).exists() for name in ("uncertain.json", "pending-release.json")):
+        raise ValueError("Требуется завершить прежний выпуск или сверить схему")
+
+
+def prepare(root, directory, data, repository, *, reviewed_schema=None):
+    """Вызывающий держит environment.lock. Повтор сверяет тот же запрос и работающие сервисы."""
+    state = root / "state"
+    version = data["version"]
+    if (not re.fullmatch(VERSION, version) or (state / "uncertain.json").exists()
+            or read(directory / "manifest.json") != data):
+        raise ValueError("Невозможно начать выпуск")
+    pending = state / "pending-release.json"
+    folder = state / "verified" / version
+    inputs = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+              for name in ("manifest.json", "notes.md")}
+    request = dict(run=data["run"], version=version, inputs=inputs)
+    resumed = pending.exists()
+    if resumed and read(pending) != request:
+        raise ValueError("Другой незавершённый выпуск")
+    if not resumed and not folder.exists():
+        save(pending, request)
+    if resumed or folder.exists():
+        ids = preflight(root, data, repository)
+        if folder.exists():
+            if (read(state / "current.json") != data or
+                    any(hashlib.sha256((folder / k).read_bytes()).hexdigest() != v for k, v in inputs.items())
+                    or current(root, data["images"]["migrator"]) != data["schema"]):
+                raise ValueError("Состояние изменилось после проверки")
+            confirm(root, data, ids)
+            return read(folder / "verification.json")
+        # Потеря ответа после Compose, но до сохранения квитанции.
+        actual_state = actual(root, data)
+        if (all(actual_state.get(k) == dict(ref=data["images"][k], id=ids[k], status="running")
+                for k in ("api", "web")) and current(root, data["images"]["migrator"]) == data["schema"]):
+            proof = dict(result="verified", operation="release", run=data["run"], target=version,
+                         environment=root.name, actual=confirm(root, data, ids), finished=int(time.time()))
+            save(state / "current.json", data)
+        else:
+            proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
+    else:
+        proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
+    folder.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        stage = Path(tmp) / "ready"
+        stage.mkdir()
+        for name in inputs:
+            shutil.copyfile(directory / name, stage / name)
+        save(stage / "verification.json", proof)
+        stage.rename(folder)
+    return proof
+
+
 def release(root, directory, data, repository, api=None, *, reviewed_schema=None):
-    """Вызывающий удерживает блокировку от проверки кандидата до публикации."""
-    folder = root / "state/verified" / data["version"]
-    if not re.fullmatch(VERSION, data["version"]) or folder.exists():
-        raise ValueError("Версия уже проверена или недопустима")
-    proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
-    folder.mkdir(parents=True)
-    for file in ("manifest.json", "notes.md"):
-        shutil.copyfile(directory / file, folder / file)
-    save(folder / "verification.json", proof)
+    prepare(root, directory, data, repository, reviewed_schema=reviewed_schema)
     complete(root, data["version"], api)
 
 

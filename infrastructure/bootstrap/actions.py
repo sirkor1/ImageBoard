@@ -241,7 +241,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
                 reconcile.apply_verified(nodes, demo, desired, inputs, versions, plan, refresh, guard,
                                          Remote.verify_services)
         return dict(fingerprint=plan["fingerprint"], result="planned" if planning else "verified",
-                    changes=[{k: item[k] for k in ("node", "service", "action")} for item in plan["changes"]])
+                    changes=[{k: item[k] for k in ("node", "service", "action", "before", "after") if k in item}
+                             for item in plan["changes"]])
 
 
 def main():

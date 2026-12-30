@@ -94,6 +94,9 @@ def complete(root, version, api=None):
     if not re.fullmatch(VERSION, version):
         raise ValueError("Недопустимая версия")
     state = root / "state"
+    marker = state / "pending-release.json"
+    if marker.exists() and read(marker)["version"] != version:
+        raise ValueError("Другой незавершённый выпуск")
     folder = state / "verified" / version
     if (state / "uncertain.json").exists():
         raise ValueError("Нужна сверка схемы")
@@ -110,6 +113,7 @@ def complete(root, version, api=None):
     data = publish(api or GitHub(), folder)
     (state / "published").mkdir(exist_ok=True)
     save(state / "published" / (version + ".json"), data)
+    marker.unlink(missing_ok=True)
     print("GitHub Release", version, data["sha"])
 
 

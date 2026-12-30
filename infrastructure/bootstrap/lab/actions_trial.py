@@ -191,9 +191,9 @@ def reboot():
 
 def exercise():
     assert ROOT.is_relative_to(Path("/tmp"))
-    from lab import delivery_trial
+    from lab import delivery_trial, status_trial
     for phase in (prepare, pristine, denied, drift, stale, busy, apply, rollback, delivery_trial.exercise,
-                  retire, reboot, isolation):
+                  status_trial.exercise, retire, reboot, isolation):
         print("Проверка", phase.__name__, flush=True)
         phase()
 

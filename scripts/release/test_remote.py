@@ -25,6 +25,23 @@ def encoded(data):
 
 
 class Remote(unittest.TestCase):
+    def test_wait_for_new_recovery_ack_rejects_stale_receipt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "state").mkdir()
+            ack = root / "ack"
+            with patch.object(remote, "RECOVERY_ACK", ack):
+                self.assertIsNone(remote.recovery_request(root))
+                ack.mkdir()
+                token = remote.recovery_request(root)
+                self.assertEqual(json.loads((root / "state/recovery-sync").read_text()), token)
+                remote.save(ack / "confirmed.json", "f"*64)
+                with self.assertRaises(remote.RecoveryPending) as error:
+                    remote.wait_recovery(token, timeout=0)
+                self.assertEqual(remote.failure_code(error.exception), 19)
+                remote.save(ack / "confirmed.json", token)
+                remote.wait_recovery(token, timeout=0)
+
     def test_recover_only_specific_staging_run(self):
         msg = dict(oidc="test", operation="rollback", target="staging", sha="a"*40, run="12",
                    attempt="1", version="v1.0.0", failed_run="11")

@@ -20,6 +20,9 @@ def issue(name):
     return cert, key
 
 
+INITIAL_REGISTRY = {}
+
+
 def registry():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -30,8 +33,8 @@ def registry():
     jwks = LAB / "jwks"
     jwks.write_text(json.dumps({"keys": [{"kty": "RSA", "use": "sig", "kid": "lab", "alg": "RS256",
                                          "e": "AQAB", "n": encode(key.public_key().public_numbers().n.to_bytes(256))}]}))
-    content = {"/.well-known/jwks": (jwks, "application/json")}
-    refs, _ = serve(content, "192.0.2.1")
+    INITIAL_REGISTRY["/.well-known/jwks"] = jwks, "application/json"
+    refs, _ = serve(INITIAL_REGISTRY, "192.0.2.1")
     return refs
 
 
@@ -85,6 +88,10 @@ def serve(content, address, revisions=(), *, sql=None):
                 updated = dict(manifest, layers=layers, config=store(content, path + "/blobs/", manifest["config"], cfg))
                 item = store(content, path + "/manifests/", record, updated)
                 refs.setdefault(sha, {})[name] = "ghcr.io" + path[3:] + "@" + item["digest"]
+
+    if revisions and not sql:
+        # После потери APP чистая ВМ забирает опубликованные digest из исходного зеркала.
+        INITIAL_REGISTRY.update(content)
 
     class Registry(BaseHTTPRequestHandler):
         def log_message(self, *_):

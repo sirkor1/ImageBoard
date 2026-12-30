@@ -1,0 +1,68 @@
+---
+- name: Создать отдельную учётную запись для приёма зашифрованных файлов
+  ansible.builtin.user:
+    name: ib_recovery
+    system: true
+    shell: /bin/sh
+    create_home: false
+    home: /nonexistent
+    password_lock: true
+- name: Выделить хранилище отдельно от дампов PostgreSQL
+  ansible.builtin.file:
+    path: /var/lib/imageboard-recovery
+    state: directory
+    owner: ib_recovery
+    mode: '0700'
+- name: Установить только открытый ключ отправителя
+  ansible.builtin.copy:
+    src: "{{ secret_source }}/demo/monitoring/recovery_authorized"
+    dest: /etc/imageboard-recovery/authorized_keys
+    owner: root
+    mode: '0644'
+  no_log: true
+- name: Ограничить приём адресом APP и одной командой без оболочки
+  ansible.builtin.copy:
+    dest: /etc/imageboard-recovery/sshd.conf
+    mode: '0600'
+    validate: /usr/sbin/sshd -t -f %s
+    content: |
+      ListenAddress {{ mon_ip }}:2223
+      HostKey /etc/ssh/ssh_host_ed25519_key
+      PidFile /run/sshd-imageboard-recovery.pid
+      UsePAM yes
+      AllowUsers ib_recovery@{{ app_ip }}
+      AuthenticationMethods publickey
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AuthorizedKeysFile /etc/imageboard-recovery/authorized_keys
+      DisableForwarding yes
+      PermitTunnel no
+      PermitTTY no
+      PermitUserRC no
+      PermitUserEnvironment no
+      MaxSessions 1
+      ForceCommand /usr/bin/python3 -IB /usr/local/lib/ib-recovery/vault.py receive
+  register: recovery_receiver
+- name: Зарегистрировать закрытый вход OpenSSH на MON
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/imageboard-receive.service
+    mode: '0644'
+    content: |
+      [Unit]
+      After=network-online.target ssh.service
+      Wants=network-online.target
+      [Service]
+      ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+      ExecStart=/usr/sbin/sshd -D -e -f /etc/imageboard-recovery/sshd.conf
+      Restart=on-failure
+      RestartSec=10
+      [Install]
+      WantedBy=multi-user.target
+  register: recovery_unit
+- name: Включить приём после проверки конфигурации
+  ansible.builtin.systemd_service:
+    name: imageboard-receive.service
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if recovery_unit.changed or recovery_receiver.changed else 'started' }}"

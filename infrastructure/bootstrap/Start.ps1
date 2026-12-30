@@ -27,8 +27,8 @@ if ($Example -and (-not $PlanOnly -or $PSBoundParameters.ContainsKey('ProfileDir
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $mounts = @()
 if ($PSBoundParameters.ContainsKey('RecoveryKey')) {
-    if ($Example -or $Mode -ne 'Replace' -or $Node -ne 'DB-01') {
-        throw 'Ключ восстановления разрешён только при замене DB-01.'
+    if ($Example -or $Mode -ne 'Replace' -or $Node -notin 'APP-01','DB-01') {
+        throw 'Ключ восстановления разрешён только при замене APP-01 или DB-01.'
     }
     $key = Get-Item -LiteralPath $RecoveryKey
     if ($key.PSIsContainer -or $key.LinkType -or $key.FullName.Contains(',')) {

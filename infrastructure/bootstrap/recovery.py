@@ -1,5 +1,7 @@
 """Внешняя копия состояния APP и проверка непрерывности пользовательского сеанса."""
+import base64
 import hashlib
+import subprocess
 from http.cookies import SimpleCookie
 import json
 import re
@@ -12,60 +14,7 @@ from inputs import require, read_yaml
 from install import inspect
 from operations import Blocked, save
 
-KEY = r"(?:key-[0-9a-f-]{36}|revocation-[0-9a-z-]+)\.xml"
-VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+"
-HISTORY = (r"(?:(?:initial|attempt|installation|current|previous|schema)\.json|events\.jsonl"
-           rf"|verified/{VERSION}/(?:manifest\.json|notes\.md|verification\.json)"
-           rf"|published/{VERSION}\.json"
-           r"|(?:requests|approvals)/[0-9a-f]{64}\.json|reconciled/[0-9a-f]{32}\.json)")
-DIAGNOSTICS = r"(?:remote\.log|pg-ca-[0-9a-f]{64}\.pem)"
-DIRECTORY = rf"(?:verified(?:/{VERSION})?|published|requests|approvals|reconciled)"
-
-# Проверяем имена до чтения файлов. Временный файл записи или неизвестное
-# состояние требуют сверки. Команда выполняется только на APP.
-EXPORT = f"{KEY=!r}\n{HISTORY=!r}\n{DIAGNOSTICS=!r}\n{DIRECTORY=!r}\n" + r"""
-from pathlib import Path
-import json, os, pwd, re, stat, sys
-history = Path('/srv/imageboard/staging/state')
-keys = Path('/var/lib/docker/volumes') / sys.argv[1] / '_data'
-
-def check(ok):
-    if not ok:
-        raise ValueError("recovery_export")
-
-def invalid(exc):
-    raise exc
-
-def files(root, uid, allowed):
-    check(root.is_dir() and root.resolve() == root)
-    result = {}
-    remaining = 32*1024**2
-    for folder, dirs, names, fd in os.fwalk(root, onerror=invalid):
-        check(os.fstat(fd).st_uid == uid)
-        base = Path(folder).relative_to(root)
-        for directory in dirs:
-            info = os.stat(directory, dir_fd=fd, follow_symlinks=False)
-            check(root == history and re.fullmatch(DIRECTORY, str(base / directory))
-                  and stat.S_ISDIR(info.st_mode) and info.st_uid == uid)
-        for name in names:
-            path = str(base / name)
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            check(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1)
-            if root == history and re.fullmatch(DIAGNOSTICS, path):
-                continue
-            check(re.fullmatch(allowed, path) and info.st_size <= remaining)
-            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as source:
-                opened = os.fstat(source.fileno())
-                check(os.path.samestat(info, opened) and opened.st_nlink == 1 and opened.st_uid == uid)
-                raw = source.read(remaining + 1)
-                check(len(raw) == info.st_size)
-            remaining -= len(raw)
-            result[path] = raw.decode("utf-8")
-    return result
-
-check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", sys.argv[1]))
-print(json.dumps(dict(history=files(history, pwd.getpwnam('ib_release').pw_uid, HISTORY), keys=files(keys,1654,KEY))))
-"""
+from snapshot_files import EXPORT, HISTORY, KEY, VERSION
 
 
 def checksum(value):
@@ -195,6 +144,35 @@ def validate(bundle, release, *, installation=None):
                     and any(item["schema"] == schema for item in published.values()), "different_schema")
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         raise Blocked("release_history") from None
+
+
+def download(mon, identity, journal, host, previous):
+    """Только у владельца. Старую локальную версию можно заменить проверенным продолжением."""
+    import vault
+    from first_access import cmd
+    app = journal["material"]["files"]["application"]
+    recipient = app["recipient"].strip()
+    require(identity.is_file() and not identity.is_symlink() and
+            cmd("age-keygen", "-y", identity, reason="owner_key").decode() == recipient, "owner_key")
+    config = dict(installation=journal["id"], host=host, recipient=recipient, mac=app["mac"].strip())
+
+    def packet(kind):
+        path = "/var/lib/imageboard-recovery/" + kind + ".age"
+        raw = inspect(mon, f'test -f {path} && test ! -L {path} && '
+                           f'test "$(stat -c %s {path})" -le {vault.LIMIT} && '
+                           f'head -c {vault.LIMIT + 1} {path} | base64 -w0', "recovery_packet")
+        return base64.b64decode(raw, validate=True)
+
+    try:
+        data = vault.open_bundle(config, identity, packet("keys"), packet("history"))
+        require(data["history"]["events.jsonl"].startswith(previous["history"]["events.jsonl"]),
+                "recovery_diverged")
+        data.update(sum=fingerprint([data["keys"], data["history"]]), probe=previous.get("probe"))
+        if "last_attempt_at" in previous:
+            data["last_attempt_at"] = previous["last_attempt_at"]
+        return bind(data, journal["id"], host)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+        raise Blocked("invalid_recovery_packets") from None
 
 
 def export(app, demo):

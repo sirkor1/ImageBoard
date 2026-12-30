@@ -55,6 +55,7 @@ $run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid()
 $disks = $null
 $nodes = @('APP-01','DB-01','MON-01')
 if ($Matrix) { $nodes += 'APP-01-new','DB-01-new','MON-01-new' }
+elseif ($ReleaseOnly) { $nodes += 'APP-01-new','DB-01-new' }
 elseif ($RestoreDB) { $nodes += 'DB-01-new' }
 elseif ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
 try {

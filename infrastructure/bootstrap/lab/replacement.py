@@ -60,7 +60,7 @@ def continuity():
     result = execute(profile())
     assert result["result"] == "verified" and result["changes"] == [], result.get("reason")
     data = replace.read_state(PROFILE / "state/recovery.json")
-    recovery.check_probe(domain, data["probe"])
+    recovery.check_probe("lab.invalid", data["probe"])
     print("OK вне APP сохранены ключи, история, активная сессия и проверенный курсор", flush=True)
 
 
@@ -134,7 +134,8 @@ def isolate(target):
     wait_ssh(target, new)
     original["replacement"] = dict(node=target, **new)
     (PROFILE / "profile.yml").write_text(yaml.safe_dump(original))
-    proof = dict(console=access.pin(new), isolated=access.pin(old), version="v1.2.3")
+    version = json.loads((LAB / "published.json").read_text())["version"] if (LAB / "published.json").exists() else "v1.2.3"
+    proof = dict(console=access.pin(new), isolated=access.pin(old), version=version)
     if target == MON:
         proof["archive_loss"] = False
     (PROFILE / "replace.yml").write_text(yaml.safe_dump(proof))
@@ -154,9 +155,12 @@ def github(path, method="GET", body=None):
 def invoke(target, *, plan=False, consent=True, interrupt=False):
     apply = access.Machine.apply_role
     manifest = replace.read_state(PROFILE / "state/install.json")["manifest"]
+    if (LAB / "published.json").exists():
+        manifest = json.loads((LAB / "published.json").read_text())
 
     def offline(machine, phase, **kwargs):
         assert machine.name == target or (
+            {target, machine.name} == {APP, MON} and phase == "pin_recovery") or (
             target == MON and machine.name == DB and phase == "authorize_receiver") or (
             target == DB and ((machine.name == APP and phase in ("db_hold", "db_start", "db_restart")) or
                               (machine.name == MON and phase in ("db_pin", "enable_receiver"))))

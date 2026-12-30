@@ -50,6 +50,12 @@ def generate(nodes, demo, settings):
         cmd("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / "pull")
         files["monitoring"]["pull"] = (root / "pull").read_text()
         files["database"]["authorized_keys"] = "restrict " + (root / "pull.pub").read_text()
+        cmd("ssh-keygen", "-q", "-t", "ed25519", "-C", "ib_recovery", "-N", "", "-f", root / "send")
+        files["monitoring"]["recovery_authorized"] = "restrict " + (root / "send.pub").read_text()
+        files["application"].update(
+            send=(root / "send").read_text(), recipient=settings["recipient"] + "\n",
+            mac=secrets.token_hex(32) + "\n",
+            recovery_known=f"[{mon.config['ansible_host']}]:2223 {mon.host['host_key']}\n")
         _, ca = certificate(root, "telemetry")
         for group, node in zip(files, (app, db, mon), strict=True):
             key, cert = certificate(root, group, node.config["ansible_host"], "telemetry")

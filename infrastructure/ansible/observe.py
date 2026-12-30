@@ -127,7 +127,8 @@ def collect():
         check(lock.is_file() and owner(lock) == "ib_release" and lock.stat().st_nlink == 1, "release_lock")
         result["lock"] = lock.stat().st_ino
         history = root / "state"
-        check(not (history / "pending-release.json").exists(), "unfinished_release")
+        check(not any((history / name).exists() for name in ("pending-release.json", "schema-request.json")),
+              "unfinished_release")
         current = json.loads(regular(history / "current.json"))
         check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
               and owner(history / "events.jsonl") == expected_owner, "history")

@@ -69,7 +69,8 @@ if (-not $Example) {
               (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'continuity.yml'))) {
         $files += 'continuity.yml'
     }
-    if ($replaceHost -or ($Mode -eq 'Install' -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml')))) {
+    if ($replaceHost -or (($Mode -eq 'Install' -or $RegisterActions) -and
+                          (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml')))) {
         if (-not $accessEnabled) { throw 'Для Install нужен access.yml.' }
         $files += 'install.yml'
     }

@@ -82,6 +82,8 @@ def trial(image):
             (source / "pg-ca.pem").chmod(0o600)
             migrate("release")
             assert len(migrate("history")) == 30
+            empty = migrate("inspect")
+            assert set(empty) == {"objects", "history", "data"}
             assert sql("select pg_has_role('ib_backup','pg_read_all_data','member') and "
                        "pg_has_role('ib_exporter','pg_monitor','member')") == "t"
             assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
@@ -91,6 +93,8 @@ def trial(image):
             assert sql("set role imageboard_api; select count(*) from identity.accounts") == "1"
             print("OK: roles, SQL, persistence. Size, index, WAL, temp:", sql((ROOT/"measure.sql").read_text()))
             original = migrate("history")
+            before = migrate("inspect")
+            assert before["data"] != empty["data"] and before["objects"] == empty["objects"]
             dump = compose("exec", "-T", "-u", "postgres", "database", "bash",
                            "/opt/ib/dump.sh", env["DB_NAME"])
             assert dump.startswith(b"PGDMP")
@@ -114,6 +118,7 @@ def trial(image):
             compose("exec", "-T", "-u", "postgres", "database", "pg_restore", "--exit-on-error",
                     "--single-transaction", "-d", env["DB_NAME"], data=restored)
             assert migrate("history") == original
+            assert migrate("inspect") == before
             assert sql("set role imageboard_api; select username from identity.accounts") == "fixture"
             assert sql("select has_schema_privilege('imageboard_api','identity','CREATE')") == "f"
             with urlopen(f"http://127.0.0.1:{env['EXPORTER_PORT']}/metrics", timeout=10) as metrics:

@@ -271,12 +271,14 @@ def review(root, msg):
     save(path, entry)
 
 
-def migrate(root, data, *, reviewed_schema=None):
+def migrate(root, data, *, reviewed_schema=None, first_install=False):
     image = data["images"]["migrator"]
     target = data["schema"]
     if target != (catalog() if reviewed_schema is None else reviewed_schema):
         raise ValueError("Каталог не соответствует кандидату")
     known = current(root, image)
+    if first_install and (known or (root / "state/current.json").exists()):
+        raise ValueError("Для первой установки требуется пустая БД")
     pending = compare(target, known, list(known))
     if not pending:
         return
@@ -300,7 +302,7 @@ def migrate(root, data, *, reviewed_schema=None):
     if pending_release.exists():
         incident["plan"] = read(pending_release)["plan"]
     proof = None
-    if any(target[k]["risk"] == "breaking" for k in pending):
+    if not first_install and any(target[k]["risk"] == "breaking" for k in pending):
         if root.name in ("staging", "production"):
             path = state / "schema-request.json"
             ensure(root.name == "staging" and pending_release.exists() and path.exists())

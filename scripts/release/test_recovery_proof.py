@@ -1,8 +1,11 @@
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import remote
 import schema
 from test_images import sample
 
@@ -18,13 +21,67 @@ class Recovery(unittest.TestCase):
         self.target = {**self.old, "users/2": {"risk": "breaking", "file": "change.sql"}}
         self.data = dict(sample(), version="v1.0.1", run="run/1", schema=self.target)
         schema.save(self.state / "schema.json", self.old)
-        self.job = dict(manifest=self.data, plan="a"*64, source=self.old, held=1999900)
+        self.job = dict(manifest=self.data, plan="a"*64, source=self.old, held=1699999900)
         self.fp = dict(objects="2"*64, history="3"*64, data="4"*64)
         self.proof = dict(plan="a"*64, version="v1.0.1", source=schema.digest(self.old),
                           target=schema.digest(self.target), environment="staging",
                           archive="1700000000000000000-" + "1"*64 + ".dump.age",
                           issued=1700000100, expires=1700001900, before=self.fp, after=self.fp)
-        self.job["held"] = 1699999900
+
+    def test_only_staging_accepts_bounded_signed_review(self):
+        msg = dict(oidc="test", run="11", attempt="1", sha="a"*40, operation="schema", target="staging",
+                   version="v1.0.1", action="approve", checksum="a"*64, report="AAAA")
+
+        def parse(scope, value):
+            return remote.parse(scope, "imageboard", io.BytesIO(json.dumps(value).encode()))
+
+        self.assertEqual(remote.workflow(parse("staging", msg)), "schema-approval")
+        for scope in ("production", "infra-plan", "infra-apply"):
+            with self.assertRaises(ValueError):
+                parse(scope, msg)
+        for fields in (dict(report=""), dict(report="A"*4097), dict(action="force"), dict(action="hold"),
+                       dict(target="production"), dict(version="main"), dict(token="test")):
+            with self.assertRaises(ValueError):
+                parse("staging", dict(msg, **fields))
+
+    def test_request_pins_plan_and_version_without_starting_migrations(self):
+        with self.assertRaises(schema.WaitingForReview):
+            schema.request(self.root, self.data, "a"*64)
+        for data, plan in ((self.data, "b"*64), (dict(self.data, version="v1.1.0"), "a"*64)):
+            with self.assertRaises(schema.InvalidEvidence):
+                schema.request(self.root, data, plan)
+        self.assertFalse((self.state / "pending-release.json").exists())
+        self.assertFalse((self.state / "uncertain.json").exists())
+
+    def test_crash_after_ddl_needs_separate_confirmation_and_exact_archive(self):
+        path = self.state / "schema-request.json"
+        marker = self.state / "uncertain.json"
+        job = dict(self.job, report="approved", approval="2", archive=self.proof["archive"], after=self.fp)
+        schema.save(path, job)
+        schema.save(self.state / "pending-release.json", dict(plan=job["plan"]))
+        schema.save(self.state / "attempt.json", self.data)
+        msg = dict(action="reconcile", report="signed", version=self.data["version"], checksum=job["plan"], run="3")
+        with patch("schema.stopped"), patch("schema.time.time", return_value=1700000150), \
+                patch("schema.verified_report", return_value=self.proof) as verify, \
+                patch("schema.migrator", side_effect=[list(self.old), list(self.old), self.fp, OSError()]) as run:
+            with self.assertRaises(OSError):
+                schema.migrate(self.root, self.data, reviewed_schema=self.target)
+            self.assertTrue(schema.read(path)["consumed"])
+            with self.assertRaises(ValueError):
+                schema.review(self.root, dict(msg, run="2"))
+            verify.return_value = dict(self.proof, archive="1700000000000000000-" + "7"*64 + ".dump.age")
+            with self.assertRaises(ValueError):
+                schema.review(self.root, msg)
+            self.assertTrue(marker.exists())
+            verify.return_value = self.proof
+            run.side_effect = [list(self.target), self.fp]
+            schema.review(self.root, msg)
+            with self.assertRaises(ValueError):
+                schema.review(self.root, msg)
+            self.assertEqual([x.args[2] for x in run.call_args_list].count("release"), 1)
+        self.assertFalse(marker.exists())
+        self.assertEqual(schema.read(self.state / "schema.json"), self.target)
+        self.assertEqual(len(list((self.state / "reconciled").iterdir())), 1)
 
     def test_non_transactional_blocked_as_expand(self):
         self.assertTrue(schema.dangerous("-- +goose NO  TRANSACTION\nCREATE INDEX CONCURRENTLY i ON t(id)"))

@@ -105,11 +105,11 @@ def replace(root, data):
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
 
 
-def install(root, data, *, reviewed_schema=None):
+def install(root, data, *, reviewed_schema=None, initial=False):
     state = root / "state"
     if (state / "current.json").exists():
         save(state / "previous.json", read(state / "current.json"))
-    migrate(root, data, reviewed_schema=reviewed_schema)
+    migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     replace(root, data)
 
 
@@ -125,7 +125,7 @@ def confirm(root, data, ids):
     return observed
 
 
-def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
+def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
@@ -147,7 +147,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
             replace(root, data)
         else:
             save(attempt, data)
-            install(root, data, reviewed_schema=reviewed_schema)
+            install(root, data, reviewed_schema=reviewed_schema, initial=initial)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
         event["result"] = "verified"
@@ -258,7 +258,7 @@ def first_install(request=None):
                 raise ValueError("На APP уже есть другой выпуск")
             confirm(root, data, preflight(root, data, repository))
             return
-        proof = deploy(root, data, repository, reviewed_schema=reviewed)
+        proof = deploy(root, data, repository, reviewed_schema=reviewed, initial=True)
         save(root / "state/installation.json", proof)
 
 

@@ -219,6 +219,42 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
 
 
+def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, unavailable=False):
+    app = nodes[APP]
+    if unavailable:
+        images = dict(images, api=images["api"].split("@")[0] + "@sha256:" + "0"*64)
+    plan = candidate(entries, version, previous, run, sha, sha, images)
+    fields = dict(plan=base64.b64encode(json.dumps(plan).encode()).decode(), checksum=digest(plan))
+    recovery = dict(workflow="rollback", version=previous, failed_run=str(run))
+    before = snapshot(nodes)
+    if unavailable:
+        invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
+    else:
+        # Отказ HTTPS сохраняется и при первой проверке возвращённой пары.
+        inspect(app, "systemctl stop nginx", "interrupt_recovery")
+        try:
+            invoke(ssh, entries, "promote", run, sha, **fields, expected=14)
+            invoke(ssh, entries, "rollback", run+1, sha, **recovery, expected=14)
+        finally:
+            inspect(app, "systemctl start nginx", "restore_recovery")
+        status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
+        assert status["next"] == "retry_rollback" and status["rollback_run"] == str(run+1)
+        status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run+1))
+        assert status["next"] == "retry_rollback" and status["operation"] == "rollback"
+    invoke(ssh, entries, "rollback", run+3, sha, workflow="rollback", version=previous, fail=True)
+    invoke(ssh, entries, "rollback", run+1, sha, **recovery)
+    after = snapshot(nodes)
+    assert all(before[n] == after[n] for n in (DB, MON))
+    if unavailable:
+        assert before[APP].splitlines()[:-1] == after[APP].splitlines()[:-1]
+    status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
+    assert status["stage"] == "aborted" and status["next"] == "new_release"
+    invoke(ssh, entries, "rollback", run+1, sha, **recovery)
+    invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
+    assert after == snapshot(nodes)
+    print("OK прекращение выпуска", version, "возврат", previous, "повтор не меняет узлы", flush=True)
+
+
 def exercise(base=3):
     assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
@@ -234,8 +270,10 @@ def exercise(base=3):
         with mirrors(app, [a, b]) as refs, staging(app) as ssh:
             assert command(*ssh, "imageboard-check").strip() == b"imageboard staging"
             print("OK доступ staging", flush=True)
-            first, second = f"v1.2.{base+1}", f"v1.2.{base+2}"
+            first, second = f"v1.2.{base+1}", f"v1.2.{base+4}"
             release(ssh, nodes, entries, first, f"v1.2.{base}", 1590+base, a, b, refs[a])
+            recover_failed(ssh, nodes, entries, f"v1.2.{base+2}", first, 1740+base, b, refs[b])
+            recover_failed(ssh, nodes, entries, f"v1.2.{base+3}", first, 1750+base, b, refs[b], unavailable=True)
             release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b], interrupt=True)
             invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))

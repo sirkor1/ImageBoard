@@ -185,6 +185,8 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         journal["published"] = True
         persist()
     if not (state / "installed.json").exists():
+        from actions import public_inputs
+        save(state / "actions.json", lock, public_inputs({m.name: m for m in nodes}))
         save(state / "installed.json", lock, files)
     from recovery import capture
     capture(state, lock, app, demo, journal["manifest"], db=db)

@@ -77,7 +77,10 @@ def confirm_access(report):
     return input("Введите первые 12 символов отпечатка плана: ").strip() == report["fingerprint"][:12]
 
 
-def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=False) -> dict:
+def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=False, trust=None) -> dict:
+    if trust:
+        require(mode == "Reconcile" and not example and trust in ("register", "retire")
+                and (INPUT / "access.yml").is_file(), "operator_required")
     if example and not plan_only:
         raise Blocked("example_read_only")
     inventory = read_yaml((ANSIBLE if example else INPUT) / "inventory.yml")
@@ -147,6 +150,10 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             from reconcile import reconcile
 
             def complete(lock, machines, report):
+                if trust:
+                    from actions import register
+                    return register(machines, STATE, lock, files, installed, plan_only, confirm_reconcile,
+                                    retire=trust == "retire")
                 return reconcile(machines, STATE, files, plan_only, confirm_reconcile, installed, lock)
         return configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
                          fingerprint(files), plan_only, confirm_access, facts, complete, selection, policy)
@@ -179,11 +186,14 @@ def main():
     parser.add_argument("--node", choices=["APP-01", "DB-01", "MON-01"])
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--example", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--register-actions", dest="trust", action="store_const", const="register")
+    group.add_argument("--retire-controller", dest="trust", action="store_const", const="retire")
     args = parser.parse_args()
     mode = args.mode.capitalize()
     try:
         path = HERE / "profile.example.yml" if args.example else INPUT / "profile.yml"
-        report = run(read_yaml(path), mode, args.node, args.plan_only, example=args.example)
+        report = run(read_yaml(path), mode, args.node, args.plan_only, example=args.example, trust=args.trust)
     except Exception as exc:
         # Не отдавать в логи содержимое YAML, команды, stderr или ключи.
         report = {"mode": mode, "target": args.node or args.environment, "stage": "preflight",

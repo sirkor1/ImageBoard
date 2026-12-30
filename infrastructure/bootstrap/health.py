@@ -85,16 +85,7 @@ find /var/lib/imageboard-backup -name '*.dump.age' -type f -print -quit""", "bac
 
 
 def check_targets(mon, prometheus):
-    query = """from urllib.request import urlopen
-import json
-def values(name):
-    with urlopen('http://127.0.0.1:9090/api/v1/query?query='+name,timeout=10) as r:
-        return json.load(r)['data']['result']
-for name, count in [('up',10), ('probe_success',2), ('pg_up',1)]:
-    rows=values(name)
-    assert len(rows)==count and all(x['value'][1]=='1' for x in rows)
-assert values('http_server_request_duration_seconds_count')
-"""
+    from signals import TARGETS as query
     # Дождаться очередного цикла опроса после запуска приложения.
     script = f"pid=$(docker inspect -f '{{{{.State.Pid}}}}' {prometheus})\n"
     script += "nsenter -t \"$pid\" -n python3 - <<'PY'\n" + query + "PY"

@@ -135,7 +135,7 @@ def keys():
     return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in (PROFILE / "state").iterdir()}
 
 
-def check_peers(profile):
+def check_peers(profile, *, registered=False):
     """Проверить реальные ключи и принудительную команду каждого профиля на каждой машине."""
     for machine in machines(profile):
         destination = access.VPN[machine.name]
@@ -150,8 +150,13 @@ def check_peers(profile):
                 command("ip", "route", "add", destination + "/32", "dev", "ci")
                 with machine.connection(True) as root:
                     cli = ["ssh", "-T", "-F", root / "ssh", "-i", KEYS / user]
-                    actual = command(*cli, "-l", user, machine.name, "id -u").strip()
-                    assert actual.decode() == user, "Не сработала принудительная команда"
+                    if registered:
+                        result = subprocess.run([*cli, "-l", user, machine.name, "id -u"], input=b"{}\n",
+                                                capture_output=True, timeout=20)
+                        assert result.returncode == 1 and b"infra_request_rejected" in result.stderr
+                    else:
+                        actual = command(*cli, "-l", user, machine.name, "id -u").strip()
+                        assert actual.decode() == user, "Не сработала принудительная команда"
                     other = "ib_plan" if user == "ib_apply" else "ib_apply"
                     for account in (other, "ib_infra"):
                         result = subprocess.run([*cli, "-l", account, machine.name, "true"],

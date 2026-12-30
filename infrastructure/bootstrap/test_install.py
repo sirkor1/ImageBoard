@@ -164,6 +164,7 @@ class InstallTests(unittest.TestCase):
         import manifest
         inventory = run.read_yaml(run.ANSIBLE / "inventory.yml")
         nodes = [SimpleNamespace(name=name, inventory=inventory, revision=name,
+                                 host=dict(address=name, host_key="public", key="private_filename"),
                                  keys=dict(client="key", server="key")) for name in manifest.ALL]
         api = Mock()
 
@@ -172,6 +173,7 @@ class InstallTests(unittest.TestCase):
             return True
 
         with tempfile.TemporaryDirectory() as tmp, patch("install.public", return_value="operator"), \
+                patch("first_access.public", return_value="public_wg"), \
                 patch("install.material.generate", return_value={"files": {}}) as generate, \
                 patch("install.check_clean"), patch("install.provision"), \
                 patch("install.release", side_effect=dispatch) as release, \
@@ -182,6 +184,9 @@ class InstallTests(unittest.TestCase):
                     {"release_peer": "staging"}, api, "a" * 40, {"inputs": "test"})
             try:
                 first = install(*args, ({"version": "v1.0.0"}, None))
+                exported = json.loads((root / "actions.json").read_text())
+                self.assertEqual(exported["nodes"]["APP-01"],
+                                 dict(address="APP-01", host_key="public", server="public_wg"))
                 second = install(*args, None)
                 self.assertEqual(first, second)
                 self.assertEqual(first["result"], "verified")

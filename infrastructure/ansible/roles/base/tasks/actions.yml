@@ -1,0 +1,78 @@
+---
+- name: Проверить прямой доступ оператора и утверждённую цель
+  ansible.builtin.assert:
+    that:
+      - target == 'demo' and ansible_user == 'ib_infra'
+      - access_node == inventory_hostname and actions_node.node == inventory_hostname
+      - actions_node.profile == profile and actions_node.address == ansible_host
+      - actions_users.keys() | sort == ['ib_apply', 'ib_plan']
+      - actions_users.ib_plan.address == '10.20.0.5' and actions_users.ib_apply.address == '10.20.0.6'
+- name: Подготовить каталог фиксированных команд
+  ansible.builtin.file:
+    path: /usr/local/lib/imageboard-actions
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Установить проверку личности и средства наблюдения без ключей оператора
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/{{ item }}"
+    dest: "/usr/local/lib/imageboard-actions/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [node_access.py, observe.py, signals.py, ../../scripts/release/identity.py]
+- name: Зафиксировать профиль своего узла и версию секретов
+  ansible.builtin.copy:
+    dest: /usr/local/lib/imageboard-actions/node.json
+    content: "{{ actions_node | to_json }}"
+    owner: root
+    group: root
+    mode: '0600'
+- name: Выделить исполнителя без постоянного ключа и членства в группах
+  ansible.builtin.user:
+    name: ib_job
+    shell: /bin/sh
+    create_home: true
+    password: '*'
+    groups: ''
+- name: Ограничить вход исполнителя временным ключом из каталога root
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ImageBoard Ansible"
+    validate: /usr/sbin/sshd -t -f %s
+    block: |
+      Match User ib_job
+          AuthorizedKeysFile /run/imageboard-ansible/ib_job
+          AuthorizedKeysCommand none
+          TrustedUserCAKeys none
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          DisableForwarding yes
+          PermitTTY no
+          PermitUserRC no
+      Match all
+  register: job_policy
+- name: Применить проверенное ограничение входа
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: job_policy.changed
+- name: Разрешить профилям только команду с проверкой GitHub OIDC
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/imageboard-actions
+    content: |
+      ib_plan,ib_apply ALL=(root) NOPASSWD: /usr/bin/python3 -IB /usr/local/lib/imageboard-actions/node_access.py
+    validate: /usr/sbin/visudo -cf %s
+    owner: root
+    group: root
+    mode: '0440'
+- name: Закрепить отдельную пару ключей и адрес источника каждого профиля
+  ansible.builtin.copy:
+    dest: "/etc/ssh/imageboard/{{ item }}"
+    content: |
+      from="{{ actions_users[item].address }}",restrict,command="sudo -n /usr/bin/python3 -IB /usr/local/lib/imageboard-actions/node_access.py" {{ actions_users[item].ssh }}
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [ib_plan, ib_apply]

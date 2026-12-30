@@ -16,6 +16,7 @@ from inputs import ANSIBLE, read_yaml, require
 from install import inspect
 from manifest import APP, DB, MON, ROOT, TELEMETRY, build
 from operations import Blocked
+import signals
 
 # Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
@@ -86,9 +87,37 @@ def observe(machine, demo):
     return result
 
 
-def snapshot(nodes, demo, files, journal):
+def require_snapshot(facts):
+    expected = {APP: {"api", "web", "ib-telemetry"}, DB: {"database", "exporter"},
+                MON: {"collector", "loki", "prometheus", "grafana", "blackbox"}}
+    require(set(facts) == set(expected), "incomplete_snapshot")
+    for node, required in expected.items():
+        row = facts[node]
+        fields = {"services", "units", "keys", "owner", "forwarding"}
+        fields.update({APP: {"volume", "lock", "version", "history", "events"}, DB: {"volume"},
+                       MON: {"archives", "store"}}[node])
+        if node != DB:
+            fields.update({"image", "raw_compose", "compose"})
+        require(isinstance(row, dict) and fields <= row.keys()
+                and row["owner"] == ("ib_release" if node == APP else "root")
+                and re.fullmatch("[0-9a-f]{64}", row["keys"])
+                and required | {"node", "containers"} <= row["services"].keys()
+                and all(len(item) == 4 and all(item) for item in row["services"].values())
+                and set(row["units"]) == {APP: {"agent", "nginx"}, DB: set(), MON: {"collector"}}[node]
+                and type(row["forwarding"]) is bool, node + ":incomplete_snapshot")
+        for item in row["units"].values():
+            require({"digest", "raw", "label", "live", "pending", "checkpoint"} <= item.keys()
+                    and type(item["live"]) is bool and type(item["pending"]) is bool
+                    and all(re.fullmatch("[0-9a-f]{64}", item[k]) for k in ("digest", "raw")),
+                    node + ":incomplete_unit")
+        if node != MON:
+            require(row["volume"].get("resource"), node + ":incomplete_volume")
+
+
+def snapshot(nodes, demo, files, journal, reader=observe):
     with ThreadPoolExecutor(max_workers=3) as pool:
-        facts = dict(zip(nodes, pool.map(lambda m: observe(m, demo), nodes.values()), strict=True))
+        facts = dict(zip(nodes, pool.map(lambda m: reader(m, demo), nodes.values()), strict=True))
+    require_snapshot(facts)
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", facts[APP]["version"]), "release_version")
     for node, name, service, dest in ((APP, "keys", "api", "/home/app/.aspnet/DataProtection-Keys"),
                                       (DB, "db_volume", "database", "/var/lib/postgresql")):
@@ -189,27 +218,8 @@ def delivery(nodes, facts):
     token = token_hex(16)
     agent = facts[APP]["services"]["ib-telemetry"][0]
     loki = facts[MON]["services"]["loki"][0]
-    in_network(nodes[APP], agent, """
-import json, time, urllib.request
-resource = dict(attributes=[dict(key="service.name", value=dict(stringValue="ib-reconcile"))])
-record = dict(timeUnixNano=str(time.time_ns()), body=dict(stringValue="%s"))
-raw = dict(resourceLogs=[dict(resource=resource, scopeLogs=[dict(logRecords=[record])])])
-req = urllib.request.Request("http://127.0.0.1:4318/v1/logs", json.dumps(raw).encode(),
-                             {"Content-Type": "application/json"})
-with urllib.request.urlopen(req, timeout=10) as response:
-    assert response.status == 200
-""" % token, "agent_signal")
-    in_network(nodes[MON], loki, """
-import json, time, urllib.parse, urllib.request
-query = urllib.parse.urlencode({"query": '{service_name="ib-reconcile"} |= "%s"'})
-for _ in range(14):
-    with urllib.request.urlopen("http://127.0.0.1:3100/loki/api/v1/query_range?"+query, timeout=5) as response:
-        if json.load(response)["data"]["result"]:
-            break
-    time.sleep(2)
-else:
-    raise SystemExit(1)
-""" % token, "collector_signal")
+    in_network(nodes[APP], agent, signals.AGENT % token, "agent_signal")
+    in_network(nodes[MON], loki, signals.LOKI % token, "collector_signal")
 
 
 def check_running(nodes, demo, facts, signal):
@@ -233,7 +243,7 @@ def apply_change(nodes, item, before, desired, phase):
                            forward_id=facts["services"].get("ib-telemetry", [""])[0])
 
 
-def converge(nodes, demo, desired, plan, before, refresh, lock):
+def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_running):
     touched = []
     changed = plan["changes"]
     signal = any(item["unit"] in ("collector", "agent") for item in changed)
@@ -254,7 +264,7 @@ def converge(nodes, demo, desired, plan, before, refresh, lock):
                 current = after[node]["units"][unit]
                 require(current["digest"] == item["after"] and current["label"] == item["label"]
                         and current["live"], node + ":activation")
-        check_running(nodes, demo, after, signal)
+        verify(nodes, demo, after, signal)
     except Exception as error:
         if lock.poll() is not None:
             raise Blocked("APP-01:lock_lost_resume") from None
@@ -264,7 +274,7 @@ def converge(nodes, demo, desired, plan, before, refresh, lock):
             if touched:
                 restored = refresh()
                 preserved(before, restored, changed)
-                check_running(nodes, demo, restored, signal)
+                verify(nodes, demo, restored, signal)
                 for item in touched:
                     apply_change(nodes, item, before, desired, "finish")
         except Exception:
@@ -277,6 +287,33 @@ def converge(nodes, demo, desired, plan, before, refresh, lock):
         apply_change(nodes, item, before, desired, "finish")
 
 
+def managed(path, entry):
+    return (not entry["nodes"] or entry["unit"] == "replace" or
+            path in ("infrastructure/monitoring/agent.yml", "infrastructure/monitoring/collector.yml",
+                     "infrastructure/ansible/roles/application/templates/site.conf.j2") or
+            path.endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml")))
+
+
+def review_files(installed, files):
+    from manifest import compare
+    diff = compare(installed, files) if installed else []
+    require(not any(item["review"] for item in diff), "review_removed_or_reassigned")
+    return [item["file"] for item in diff if not managed(item["file"], item["after"])]
+
+
+def apply_verified(nodes, demo, desired, inputs, secrets, plan, refresh, lock, verify=check_running):
+    """Повторная сверка под общей блокировкой до выдачи права на изменение."""
+    actual = refresh()
+    require(build_plan(desired, actual, inputs, secrets) == plan, "stale_plan")
+    if plan["changes"]:
+        converge(nodes, demo, desired, plan, actual, refresh, lock, verify)
+        final = refresh()
+        preserved(actual, final, plan["changes"])
+        require(not build_plan(desired, final, inputs, secrets)["changes"], "not_converged")
+    else:
+        verify(nodes, demo, actual, False)
+
+
 def reconcile(machines, state, files, plan_only, approve, installed, directory_lock=None):
     nodes = {m.name: m for m in machines}
     inventory = nodes[APP].inventory
@@ -285,15 +322,7 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
     require(not path.is_symlink(), "install_state")
     journal = json.loads(path.read_text()) if path.exists() else None
     require(not journal or journal.get("prepared") and journal.get("released"), "incomplete_install")
-    from manifest import compare
-    diff = compare(installed, files) if installed else []
-    require(not any(item["review"] for item in diff), "review_removed_or_reassigned")
-    separate = [item["file"] for item in diff if item["after"]["nodes"]
-                and item["file"] not in ("infrastructure/monitoring/agent.yml",
-                                          "infrastructure/monitoring/collector.yml",
-                                          "infrastructure/ansible/roles/application/templates/site.conf.j2")
-                and item["after"]["unit"] != "replace"
-                and not item["file"].endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml"))]
+    separate = review_files(installed, files)
     desired = desired_files(demo, nodes, files)
     inputs = dict(inventory=inventory, access={name: m.revision for name, m in nodes.items()},
                   revision=fingerprint(files), installed=fingerprint(installed),
@@ -316,15 +345,7 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
     with environment_lock(nodes[APP]) as lock:
         require(build() == files and profile_revision(state, nodes) == inputs["profile"]
                 and versions(nodes, journal) == secrets, "stale_inputs")
-        actual = refresh()
-        require(build_plan(desired, actual, inputs, secrets) == plan, "stale_plan")
-        if plan["changes"]:
-            converge(nodes, demo, desired, plan, actual, refresh, lock)
-            final = refresh()
-            preserved(actual, final, plan["changes"])
-            require(not build_plan(desired, final, inputs, secrets)["changes"], "not_converged")
-        else:
-            check_running(nodes, demo, actual, False)
+        apply_verified(nodes, demo, desired, inputs, secrets, plan, refresh, lock)
         if journal and directory_lock is not None:
             from recovery import capture
             capture(state, directory_lock, nodes[APP], demo, db=nodes[DB])

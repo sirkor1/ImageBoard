@@ -431,6 +431,8 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                     secret_files["database"]["authorized_keys"] = job["receiver"]["authorized_keys"]
                     secret_files["monitoring"]["pull"] = job["receiver"]["pull"]
                 save(state / "install.json", lock, journal)
+                from actions import public_inputs
+                save(state / "actions.json", lock, public_inputs(nodes))
                 if target == APP:
                     save(state / "recovery.json", lock, dict(bundle, host=new.revision))
                 job["committed"] = True

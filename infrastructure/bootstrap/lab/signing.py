@@ -13,13 +13,13 @@ def encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def token(message):
+def token(message, *, scope="staging", workflow="create-release"):
     from identity import audience, ISSUER
     key = serialization.load_pem_private_key((LAB / "issuer").read_bytes(), password=None)
     now = int(time.time())
     claims = dict(repository="sirkor1/ImageBoard", repository_id="1511668061",
-                  workflow_ref="sirkor1/ImageBoard/.github/workflows/create-release.yml@refs/heads/main",
-                  environment="staging", runner_environment="github-hosted", event_name="workflow_dispatch",
+                  workflow_ref=f"sirkor1/ImageBoard/.github/workflows/{workflow}.yml@refs/heads/main",
+                  environment=scope, runner_environment="github-hosted", event_name="workflow_dispatch",
                   run_id=message["run"], run_attempt="1", ref="refs/heads/main", sha=message["sha"],
                   iat=now - 60, nbf=now - 60, exp=now + 600, aud=audience(message), iss=ISSUER)
     signing = encode(b'{"alg":"RS256","kid":"lab"}') + "." + encode(json.dumps(claims).encode())

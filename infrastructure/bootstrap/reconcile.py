@@ -199,7 +199,7 @@ def resources(facts):
 
 
 def profile_revision(state, nodes):
-    paths = [state.parent / name for name in ("inventory.yml", "access.yml", "profile.yml")]
+    paths = [state.parent / name for name in ("inventory.yml", "access.yml", "profile.yml", "install.yml")]
     paths.extend([state / "install.json", state / "installed.json"])
     for node in nodes.values():
         paths.extend([node.path, node.initial, node.initial.with_name(node.initial.name + ".sudo")])

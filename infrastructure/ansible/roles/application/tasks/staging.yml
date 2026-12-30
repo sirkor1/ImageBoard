@@ -1,0 +1,115 @@
+---
+- name: Проверить происхождение постоянного доступа
+  ansible.builtin.assert:
+    that:
+      - ansible_user == 'ib_infra' and inventory_hostname == 'APP-01' and target == 'demo'
+      - release_enabled is boolean
+      - release_peer is match('^[a-zA-Z0-9+/]{43}=$')
+      - release_ssh is match('^ssh-ed25519 [a-zA-Z0-9+/]{68}$')
+- name: Проверить завершение Install и наличие команды APP
+  ansible.builtin.shell: |
+    set -eu
+    test ! -e /run/imageboard-install
+    test -x /opt/imageboard/current/infrastructure/access/entry.sh
+    test -s /srv/imageboard/staging/state/current.json
+  changed_when: false
+  when: release_enabled
+- name: Закрепить закрытый по умолчанию профиль SSH
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ImageBoard installation"
+    validate: /usr/sbin/sshd -t -f %s
+    block: |
+      Match User ib_release
+          AuthenticationMethods publickey
+          AuthorizedKeysFile /etc/ssh/imageboard/ib_release
+          AuthorizedKeysCommand none
+          TrustedUserCAKeys none
+          DisableForwarding yes
+          PermitTTY no
+          PermitUserRC no
+      Match all
+  register: staging_policy
+- name: Применить ограничение входа до записи открытого ключа
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: staging_policy.changed
+- name: Проверить действующий профиль ib_release
+  ansible.builtin.shell: |
+    set -eu
+    policy=$(sshd -T -C user=ib_release,addr=10.20.0.3,host=localhost)
+    echo "$policy" | grep -Fxq 'authorizedkeysfile /etc/ssh/imageboard/ib_release'
+    echo "$policy" | grep -Fxq 'disableforwarding yes'
+    echo "$policy" | grep -Fxq 'permittty no'
+  changed_when: false
+- name: Удалить доступ SSH и данные чтения пакетов при отзыве
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/ssh/imageboard/ib_release, /etc/imageboard-release/config.json]
+  when: not release_enabled
+- name: Создать каталог конфигурации реестра под управлением root
+  ansible.builtin.file:
+    path: /etc/imageboard-release
+    state: directory
+    owner: root
+    group: ib_release
+    mode: '0750'
+  when: release_enabled
+- name: Установить только конфигурацию чтения пакетов GHCR
+  ansible.builtin.copy:
+    dest: /etc/imageboard-release/config.json
+    content: "{{ registry_config | to_json }}"
+    owner: root
+    group: ib_release
+    mode: '0640'
+  no_log: true
+  diff: false
+  when: release_enabled
+- name: Сохранить только профиль staging для wg-quick
+  ansible.builtin.blockinfile:
+    path: "/etc/wireguard/{{ vpn_interface }}.conf"
+    marker: "# {mark} ImageBoard staging"
+    state: "{{ 'present' if release_enabled else 'absent' }}"
+    block: |
+      [Peer]
+      PublicKey = {{ release_peer }}
+      AllowedIPs = 10.20.0.3/32
+  no_log: true
+  diff: false
+- name: Согласовать один адрес без перезапуска туннеля оператора
+  ansible.builtin.shell: |
+    set -eu
+    device={{ vpn_interface | quote }}
+    peers=$(wg show "$device" allowed-ips)
+    previous=$(echo "$peers" | awk '$2=="10.20.0.3/32" {print $1}')
+    desired={{ (release_peer if release_enabled else '') | quote }}
+    if [ -n "$previous" ] && [ "$previous" != "$desired" ]; then
+      wg set "$device" peer "$previous" remove
+      echo changed
+    fi
+    if [ -n "$desired" ]; then
+      if [ "$previous" != "$desired" ]; then
+        wg set "$device" peer "$desired" allowed-ips 10.20.0.3/32
+        echo changed
+      fi
+      if [ -z "$(ip route show 10.20.0.3/32 dev "$device")" ]; then
+        ip route replace 10.20.0.3/32 dev "$device"
+        echo changed
+      fi
+    elif [ -n "$(ip route show 10.20.0.3/32 dev "$device")" ]; then
+      ip route del 10.20.0.3/32 dev "$device"
+      echo changed
+    fi
+  register: peer_result
+  changed_when: "'changed' in peer_result.stdout"
+- name: Ограничить ключ единственной командой без перенаправлений
+  ansible.builtin.copy:
+    dest: /etc/ssh/imageboard/ib_release
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      from="10.20.0.3",restrict,command="/opt/imageboard/current/infrastructure/access/entry.sh staging" {{ release_ssh }}
+  when: release_enabled

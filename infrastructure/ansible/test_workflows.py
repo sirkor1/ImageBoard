@@ -68,6 +68,24 @@ class Workflows(unittest.TestCase):
         self.assertIn("configure", deploy["needs"])
         self.assertIn("needs.configure.outputs.verified", deploy["if"])
 
+    def test_promotion_has_no_rebuild_and_separates_publication(self):
+        create, publish = [yaml.load((WORKFLOWS / (name + "-release.yml")).read_text(),
+                                     Loader=yaml.BaseLoader)["jobs"] for name in ("create", "publish")]
+        self.assertNotIn("build-images", str(create))
+        self.assertIn("needs.configure.outputs.verified", create["reserve"]["if"])
+        self.assertIn("needs.configure.outputs.verified != 'true'", create["incomplete"]["if"])
+        self.assertIn("exit 1", str(create["incomplete"]["steps"]))
+        self.assertIn("configuration_only", create["reserve"]["if"])
+        self.assertIn("reserve", create["deploy"]["needs"])
+        for job in (create["deploy"], publish["proof"], publish["finalize"]):
+            self.assertEqual(job["permissions"]["contents"], "read")
+            self.assertIn("wireguard", str(job))
+        for job in (create["reserve"], publish["publisher"]):
+            self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
+            self.assertNotIn("wireguard", str(job))
+            self.assertNotIn("secrets.", str(job))
+        self.assertNotIn("GH_TOKEN", (WORKFLOWS.parent / "actions/wireguard/action.yml").read_text())
+
     def test_environment_checked_before_opening_tunnel_even_for_probe(self):
         path = WORKFLOWS.parent / "actions/wireguard/action.yml"
         steps = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
@@ -111,6 +129,7 @@ class Workflows(unittest.TestCase):
                     elif path.stem != "direct-ansible":
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
                         self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))
-        self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"), ("publish-release", "apply"),
+        self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"),
+                                 ("publish-release", "proof"), ("publish-release", "finalize"),
                                  ("rollback", "apply"), ("infrastructure", "control"), ("release-status", "status"),
                                  ("check-access", "probe")})

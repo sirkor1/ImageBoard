@@ -5,9 +5,19 @@ on:
     inputs:
       environment:
         type: choice
-        description: Окружение или только проверенный кандидат
-        options: [candidate, staging, production]
+        description: Показать план (candidate) или применить (staging)
+        options: [candidate, staging]
         default: candidate
+      build_run:
+        type: string
+        description: Номер запуска Build Candidate (по умолчанию последний успешный)
+      build_attempt:
+        type: string
+        description: Номер попытки выбранного запуска
+      configuration_only:
+        type: boolean
+        description: Только согласованные настройки стенда
+        default: false
       install_id:
         description: Отпечаток первой установки от Start.ps1
         type: string
@@ -60,24 +70,18 @@ jobs:
           INSTALL_ID: ${{ inputs.install_id }}
 
   plan:
-    if: inputs.install_id == '' && inputs.install_version == '' && inputs.destination == ''
+    if: inputs.install_id == ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      checksum: ${{ steps.plan.outputs.checksum }}
       version: ${{ steps.plan.outputs.version }}
-      base: ${{ steps.plan.outputs.base }}
+      artifact: ${{ steps.archive.outputs.artifact-id }}
     steps:
-      - env:
-          TARGET: ${{ inputs.environment }}
-          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
-          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          if [[ "$TARGET" != candidate ]]; then
-            test "$ENABLED" = true
-            test "$CHANGE" = DVP-138
-          fi
-      - name: Check out the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -86,80 +90,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LEVEL: ${{ inputs.level }}
-        run: python3 -B scripts/release/candidate.py plan
-
-  tests:
-    needs: plan
-    uses: ./.github/workflows/run-tests.yml
-    with:
-      sha: ${{ github.sha }}
-
-  candidate:
-    needs: [plan, tests]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: write
-      packages: write
-    outputs:
-      checksum: ${{ steps.digest.outputs.checksum }}
-      artifact: ${{ steps.digest.outputs.artifact }}
-    steps:
-      - name: Check out the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Set up Java 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: tests/EndToEnd/pom.xml
-      - uses: ./.github/actions/build-images
-        with:
-          token: ${{ github.token }}
-      - name: Install Chromium
-        run: >-
-          mvn -B -ntp -f tests/EndToEnd/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.0:java
-          -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.classpathScope=test
-          "-Dexec.args=install --with-deps chromium"
-      - name: PostgreSQL 18 and real Web
-        run: python3 -B scripts/release/stand.py images.json "ghcr.io/${GITHUB_REPOSITORY,,}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() }}
-        with:
-          name: stand-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            artifacts/stand/
-            tests/EndToEnd/target/surefire-reports/TEST-*.xml
-      - name: Rehearse Migrate Up with separate roles
-        run: python3 -B scripts/release/rehearse.py images.json
-      - name: Reserve checked version
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          BASE: ${{ needs.plan.outputs.base }}
           NOTE: ${{ inputs.note }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/release/candidate.py record
-      - id: digest
+          BUILD_RUN: ${{ inputs.build_run }}
+          BUILD_ATTEMPT: ${{ inputs.build_attempt }}
+          CONFIG_ONLY: ${{ inputs.configuration_only }}
+          TARGET: ${{ inputs.environment }}
+          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
+          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
+          INSTALL_VERSION: ${{ inputs.install_version }}
+          DESTINATION: ${{ inputs.destination }}
         run: |
-          cd candidate
-          echo "checksum=$(sha256sum manifest.json notes.md | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "artifact=candidate-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          cat manifest.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          test "$GITHUB_REF/$GITHUB_REF_PROTECTED" = refs/heads/main/true
+          test -z "$INSTALL_VERSION$DESTINATION"
+          if [[ "$TARGET" != candidate ]]; then
+            test "$TARGET/$ENABLED/$CHANGE/$DIRECT" = staging/true/DVP-138/true
+          fi
+          if [[ "$CONFIG_ONLY" == true ]]; then
+            test -z "$BUILD_RUN$BUILD_ATTEMPT$NOTE"
+            test "$TARGET" = staging
+            echo "Только конфигурация $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            echo "checksum=$(printf 'infra:%s' "$GITHUB_SHA" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          else
+            python3 -B scripts/release/promote.py plan
+          fi
+      - id: archive
+        if: inputs.configuration_only == false
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: candidate-${{ github.sha }}-${{ github.run_attempt }}
-          path: candidate/
+          name: plan-${{ github.run_attempt }}
+          path: plan.json
           if-no-files-found: error
 
   configure:
-    needs: candidate
+    needs: plan
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     permissions:
@@ -169,44 +135,89 @@ jobs:
     with:
       caller: create-release
       target: demo
-      candidate: ${{ needs.candidate.outputs.checksum }}
+      candidate: ${{ needs.plan.outputs.checksum }}
       apply: true
 
-  deploy:
-    needs: [candidate, configure]
+  incomplete:
+    needs: [plan, configure]
     if: >-
-      !cancelled() && needs.candidate.result == 'success' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
-      inputs.environment != 'candidate' &&
-      ((vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && needs.configure.result == 'success' &&
-      needs.configure.outputs.verified == 'true') ||
-      (vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' && needs.configure.result == 'skipped'))
+      !cancelled() && inputs.environment == 'staging' && needs.plan.result == 'success' &&
+      (needs.configure.result != 'success' || needs.configure.outputs.verified != 'true')
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.environment }}
-    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Нет подтверждения результата настройки стенда"
+          exit 1
+
+  reserve:
+    needs: [plan, configure]
+    if: >-
+      inputs.configuration_only == false && needs.configure.outputs.verified == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 5
     permissions:
-      id-token: write
       contents: write
       actions: read
-    env:
-      TARGET: ${{ inputs.environment }}
     steps:
-      - name: Check out the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_ID: ${{ needs.plan.outputs.artifact }}
+          EXPECTED: ${{ needs.plan.outputs.checksum }}
+        run: python3 -B scripts/release/promote.py reserve
+
+  deploy:
+    needs: [plan, configure, reserve]
+    if: >-
+      needs.configure.outputs.verified == 'true' && needs.reserve.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 50
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_ID: ${{ needs.plan.outputs.artifact }}
+          EXPECTED: ${{ needs.plan.outputs.checksum }}
+        run: python3 -B scripts/release/promote.py prepare
       - uses: ./.github/actions/wireguard
         with:
-          scope: ${{ inputs.environment }}
-          operation: deploy
+          scope: staging
+          operation: promote
           endpoint: ${{ vars.WG_ENDPOINT }}
           server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
           host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
           wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
           ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         env:
-          ARTIFACT: ${{ needs.candidate.outputs.artifact }}
-          EXPECTED: ${{ needs.candidate.outputs.checksum }}
+          EXPECTED: ${{ needs.plan.outputs.checksum }}
+
+  publish:
+    needs: [plan, deploy]
+    uses: ./.github/workflows/publish-release.yml
+    permissions:
+      id-token: write
+      contents: write
+      actions: read
+    with:
+      environment: staging
+      version: ${{ needs.plan.outputs.version }}
+      checksum: ${{ needs.plan.outputs.checksum }}

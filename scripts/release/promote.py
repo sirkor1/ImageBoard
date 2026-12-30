@@ -1,0 +1,214 @@
+"""Выбор и резерв комплекта. Исполняется только код доверенной ревизии workflow."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+import bundle
+from build_record import REPO, WORKFLOW, validate_build
+from candidate import git, next_version, changes, PREFIX, VERSION
+from publish import GitHub, publish
+from revision import read_catalog
+from schema import digest, read, save
+
+
+def require(ok, reason="Несовпадение происхождения кандидата"):
+    if not ok:
+        raise ValueError(reason)
+
+
+def number(value):
+    require(re.fullmatch(r"[1-9][0-9]{0,19}", str(value)))
+    return int(value)
+
+
+def history(chain, sha, previous):
+    require(sha in chain and (not previous or previous in chain and chain.index(sha) < chain.index(previous)),
+            "Кандидат вне main или устарел. Для возврата используйте Rollback")
+
+
+def compatibility(base, target):
+    require(all(target.get(k) == v for k, v in base.items()), "Изменена принятая миграция")
+    require(all(v["risk"] == "expand" for k, v in target.items() if k not in base),
+            "Нужен отдельный допуск схемы")
+
+
+def archive(raw, name, sha256):
+    require(len(raw) < 2**21 and sha256 == "sha256:" + hashlib.sha256(raw).hexdigest())
+    with ZipFile(io.BytesIO(raw)) as z:
+        require(z.namelist() == [name] and z.getinfo(name).file_size < 2**20)
+        return json.loads(z.read(name))
+
+
+def unpack(meta, raw, run):
+    require(meta["expired"] is False and meta["id"] > 0 and
+            meta["name"] == f"build-{run['head_sha']}-{run['run_attempt']}" and
+            meta["workflow_run"]["id"] == run["id"] and meta["workflow_run"]["head_sha"] == run["head_sha"])
+    record = archive(raw, "build.json", meta["digest"])
+    validate_build(record, run)
+    return record
+
+
+def download(artifact):
+    # gh следует подписанному перенаправлению GitHub. Не распаковываем пути из архива.
+    return subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/artifacts/{number(artifact)}/zip"],
+                                   timeout=60)
+
+
+def select(api, run_id, attempt):
+    if not run_id:
+        require(not attempt, "Для номера попытки укажите запуск")
+        results = api.request("actions/workflows/build-candidate.yml/runs?event=push&branch=main&status=success&per_page=1")
+        require(results["workflow_runs"], "Нет проверенных сборок")
+        run_id = results["workflow_runs"][0]["id"]
+    path = f"actions/runs/{number(run_id)}"
+    run = api.request(path + (f"/attempts/{number(attempt)}" if attempt else ""))
+    require(run["id"] == number(run_id) and (not attempt or run["run_attempt"] == number(attempt)))
+    require(run["path"] == WORKFLOW and run["conclusion"] == "success")
+    name = f"build-{run['head_sha']}-{run['run_attempt']}"
+    response = api.request(path + "/artifacts?per_page=100")
+    items = {a["name"]: a for a in response["artifacts"]}
+    require(len(items) == response["total_count"] and name in items, "Не найден однозначный комплект")
+    suffix = "-" + str(run["run_attempt"])
+    names = [name, "stand-" + run["head_sha"] + suffix] + [
+        s + "-results" + suffix for s in ("dotnet", "java-http", "web")]
+    require(all(k in items and not items[k]["expired"] and items[k]["size_in_bytes"] > 0 for k in names),
+            "Истёк срок хранения или нет обязательного отчёта")
+    meta = items[name]
+    return unpack(meta, download(meta["id"]), run), meta, min(items[k]["expires_at"] for k in names)
+
+
+def latest(api):
+    releases = []
+    page = 1
+    while True:
+        batch = api.request(f"releases?per_page=100&page={page}")
+        releases.extend(r for r in batch if not r["draft"] and not r["prerelease"])
+        if len(batch) < 100:
+            break
+        page += 1
+    require(releases, "Для первой установки требуется Install")
+    version = max(releases, key=lambda x: x["published_at"])["tag_name"]
+    require(re.fullmatch(VERSION, version, re.ASCII))
+    return version
+
+
+def reserve(api, data):
+    require(latest(api) == data["previousRelease"], "База выпуска изменилась")
+    name = "heads/" + PREFIX + data["version"]
+    require(api.ref(name) is None and api.ref("tags/" + data["version"]) is None, "Номер занят")
+    api.request("git/refs", "POST", {"ref": "refs/" + name, "sha": data["sha"]})
+
+
+def plan(api, env):
+    sha = env["GITHUB_SHA"]
+    require(sha == git("rev-parse", "HEAD"))
+    record, artifact, expiry = select(api, env["BUILD_RUN"], env["BUILD_ATTEMPT"])
+    app = record["sha"]
+    previous = latest(api)
+    base = git("rev-parse", "--verify", "refs/tags/" + previous + "^{commit}")
+    history(git("rev-list", "--first-parent", sha).splitlines(), app, base)
+    schema = read_catalog(".", app)
+    require(record["schema"] == schema, "Неверный каталог SQL")
+    old = read_catalog(".", base)
+    compatibility(old, schema)
+    reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX)
+    version = next_version(previous, env["LEVEL"], reserved.splitlines() + git("tag", "--list").splitlines())
+    subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
+    run = f"https://github.com/{REPO}/actions/runs/{number(env['GITHUB_RUN_ID'])}"
+    notes = env["NOTE"].strip() + "\n\n" + changes(subjects, REPO) + "\n\n[Проверки](" + record["url"] + ")"
+    delivery = bundle.revision(bundle.payload(Path(__file__).resolve().parents[2]))
+    data = dict(version=version, previousRelease=previous, sha=app, images=record["images"], run=run, delivery=delivery,
+                schema=schema, reports=record["url"], control=sha,
+                build=dict(id=record["run"], attempt=record["attempt"], artifact=artifact["id"],
+                           digest=artifact["digest"], infrastructure=record["infrastructure"]["sha256"]))
+    value = dict(manifest=data, notes=notes.strip() + "\n")
+    require(len(json.dumps(value).encode()) < 40000, "Слишком длинные заметки")
+    save(Path("plan.json"), value)
+    with open(env["GITHUB_OUTPUT"], "a") as out:
+        print("checksum=" + digest(value), file=out)
+        print("version=" + version, file=out)
+    with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
+        print(f"### {previous} → {version}\n\nПриложение {app} · управление {sha}\n", file=out)
+        print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
+        print(f"[Проверки]({record['url']}) · хранение до {expiry} · SQL expand {len(schema)-len(old)}", file=out)
+        print("\n" + notes.replace("<", "&lt;").replace(">", "&gt;") + "\n", file=out)
+        for ref in record["images"].values():
+            print("- " + ref, file=out)
+        print("\nПлан " + digest(value), file=out)
+
+
+def approved(api, env):
+    meta = api.request("actions/artifacts/" + str(number(env["PLAN_ID"])))
+    require(not meta["expired"] and meta["workflow_run"]["id"] == number(env["GITHUB_RUN_ID"]))
+    value = archive(download(meta["id"]), "plan.json", meta["digest"])
+    data = value["manifest"]
+    require(digest(value) == env["EXPECTED"] and data["control"] == env["GITHUB_SHA"]
+            and data["delivery"] == bundle.revision(bundle.payload(Path(__file__).resolve().parents[2])))
+    build = data["build"]
+    record, original, _ = select(api, build["id"], build["attempt"])
+    require(original["id"] == build["artifact"] and original["digest"] == build["digest"]
+            and all(record[k] == data[k] for k in ("sha", "schema", "images"))
+            and latest(api) == data["previousRelease"])
+    return value
+
+
+def publish_verified(api, report, expected):
+    data = report["manifest"]
+    proof = report["proof"]
+    validate_proof(report, expected)
+    require(latest(api) in (data["previousRelease"], data["version"]), "База выпуска изменилась")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        save(folder / "manifest.json", data)
+        save(folder / "verification.json", proof)
+        (folder / "notes.md").write_text(report["notes"], encoding="utf-8")
+        publish(api, folder)
+
+
+def validate_proof(report, expected):
+    data = report["manifest"]
+    proof = report["proof"]
+    require(re.fullmatch(VERSION, data["version"], re.ASCII) and proof == dict(
+        environment="staging", result="verified", actualVersion=data["version"], sha=data["sha"],
+        run=data["run"], schema=digest(data["schema"]), images=data["images"], plan=expected))
+    require(digest(dict(manifest=data, notes=report["notes"])) == expected)
+
+
+def main(mode, env):
+    require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+            and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true")
+    if mode == "verify":
+        report = read(Path("proof.json"))
+        expected = env["EXPECTED"] or report["proof"]["plan"]
+        require(report["manifest"]["version"] == env["VERSION"])
+        validate_proof(report, expected)
+        with open(env["GITHUB_OUTPUT"], "a") as out:
+            print("digest=" + digest(report), file=out)
+            print("checksum=" + expected, file=out)
+        return
+    api = GitHub()
+    if mode == "plan":
+        plan(api, env)
+    elif mode == "reserve":
+        reserve(api, approved(api, env)["manifest"])
+    elif mode == "prepare":
+        save(Path("plan.json"), approved(api, env))
+    elif mode == "publish":
+        meta = api.request("actions/artifacts/" + str(number(env["PROOF_ID"])))
+        require(not meta["expired"] and meta["workflow_run"]["id"] == number(env["GITHUB_RUN_ID"]))
+        report = archive(download(meta["id"]), "proof.json", meta["digest"])
+        require(digest(report) == env["PROOF_DIGEST"])
+        publish_verified(api, report, env["EXPECTED"])
+    else:
+        raise ValueError("Недопустимый этап")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], os.environ)

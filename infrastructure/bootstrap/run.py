@@ -141,7 +141,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
                 data = json.loads(journal.read_text())["manifest"] if package is None else package[0]
                 selection = dict(version=data["version"], sha=data["sha"], main=main,
                                  digest=fingerprint(data), peer=settings["release_peer"],
-                                 ssh=settings["release_ssh"], recipient=settings["recipient"])
+                                 ssh=settings["release_ssh"], recipient=settings["recipient"],
+                                 staging=settings.get("enable_releases", False))
             except (OSError, KeyError, ValueError):
                 raise Blocked("release_manifest") from None
 

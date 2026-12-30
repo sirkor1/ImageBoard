@@ -57,6 +57,60 @@ class Revision(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
+    def test_select_a_after_push_b_and_recheck_after_approval(self):
+        import io
+        from zipfile import ZipFile
+        import promote
+        from test_build_record import fixture
+        from build_record import make_record
+        from schema import digest
+
+        self.git("tag", "v0.1.1", self.first)
+        self.git("commit", "--allow-empty", "-qm", "DVP-158 control")
+        control = self.git("rev-parse", "HEAD")
+        run, images, receipts = fixture()
+        run["head_sha"] = images["sha"] = self.second
+        receipts = [v.replace("a"*40, self.second) for v in receipts]
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.src)
+        record = make_record(run, images, receipts)
+        blobs, items = {}, []
+
+        def artifact(key, name, filename, data):
+            stream = io.BytesIO()
+            with ZipFile(stream, "w") as archive:
+                archive.writestr(filename, json.dumps(data))
+            blobs[key] = stream.getvalue()
+            return dict(name=name, id=key, expired=False, size_in_bytes=len(blobs[key]), expires_at="later",
+                        workflow_run=dict(id=11 if key == 41 else 71, head_sha=self.second),
+                        digest="sha256:" + hashlib.sha256(blobs[key]).hexdigest())
+
+        items.append(artifact(41, "build-" + self.second + "-1", "build.json", record))
+        for name in ("stand-" + self.second, "dotnet-results", "web-results", "java-http-results"):
+            items.append(dict(name=name + "-1", expired=False, size_in_bytes=13, expires_at="later"))
+        base = dict(tag_name="v0.1.1", draft=False, prerelease=False, published_at="2026")
+        routes = {"actions/runs/11/attempts/1": run, "releases?per_page=100&page=1": [base],
+                  "actions/runs/11/artifacts?per_page=100": dict(total_count=5, artifacts=items)}
+        api = promote.GitHub("sirkor1/ImageBoard", "test")
+        env = dict(GITHUB_SHA=control, GITHUB_RUN_ID="71", GITHUB_OUTPUT="out", GITHUB_STEP_SUMMARY="summary",
+                   NOTE="", BUILD_RUN="11", BUILD_ATTEMPT="1", LEVEL="patch")
+        with patch.object(api, "request", side_effect=routes.__getitem__), \
+                patch.object(promote, "download", side_effect=blobs.__getitem__):
+            promote.plan(api, env)
+            plan = read(Path("plan.json"))
+            self.assertEqual((plan["manifest"]["sha"], plan["manifest"]["control"]), (self.second, control))
+            self.assertNotIn("DVP-158 control", plan["notes"])
+            routes["actions/artifacts/42"] = artifact(42, "plan-1", "plan.json", plan)
+            env.update(EXPECTED=digest(plan), PLAN_ID="42")
+            self.assertEqual(promote.approved(api, env), plan)
+            items[2]["expired"] = True
+            with self.assertRaises(ValueError):
+                promote.approved(api, env)
+            items[2]["expired"] = False
+            base["tag_name"] = "v0.1.2"
+            with self.assertRaises(ValueError):
+                promote.approved(api, env)
+
     def test_two_releases_on_one_installation(self):
         root = self.base / "staging"
         (root / "state").mkdir(parents=True)

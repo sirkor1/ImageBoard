@@ -1,4 +1,5 @@
 """Клиент для одноразовой Ubuntu GitHub. Все секреты ограничены одним шагом."""
+import base64
 import ipaddress
 import json
 import os
@@ -42,13 +43,13 @@ def message(env):
         data["query"] = env["QUERY"]
     elif op == "infrastructure":
         data.update(role=env["ROLE"], action=env["ACTION"], plan=env["PLAN"], target=env["TARGET"])
-    elif op in ("deploy", "publish", "rollback"):
-        if op != "rollback":
-            data["token"] = env["GH_TOKEN"]
-        if op == "deploy":
-            data.update(checksum=env["EXPECTED"], artifact=env["ARTIFACT"])
-        else:
-            data["version"] = env["VERSION"]
+    elif op == "promote" and env["SCOPE"] == "staging":
+        raw = json.dumps(json.loads(Path("plan.json").read_bytes())).encode()
+        data.update(checksum=env["EXPECTED"], plan=base64.b64encode(raw).decode())
+    elif op in ("proof", "finalize") and env["SCOPE"] == "staging":
+        data.update(version=env["VERSION"], caller=env["CALLER"], checksum=env["EXPECTED"])
+    elif op == "rollback":
+        data["version"] = env["VERSION"]
     else:
         raise ValueError("Неизвестная операция")
     return data
@@ -94,9 +95,12 @@ def transmit(env, run=subprocess.run):
                    "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=20",
                    "-o", "ServerAliveCountMax=3", f"{user}@{SERVER}"]
             reporting = env["OPERATION"] == "status"
+            exporting = env["OPERATION"] == "proof"
             result = run(ssh + ["imageboard-check" if check else "imageboard"],
-                         input=payload, stdout=subprocess.PIPE if check or reporting else None,
+                         input=payload, stdout=subprocess.PIPE if check or reporting or exporting else None,
                          timeout=90 if reporting else 2700, **options)
+            if exporting:
+                Path("proof.json").write_bytes(result.stdout)
             if check and result.stdout != f"imageboard {env['SCOPE']}\n".encode():
                 raise ValueError("Другой профиль SSH")
             if reporting:

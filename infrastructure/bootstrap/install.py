@@ -172,7 +172,14 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         journal["released"] = True
         persist()
     from health import check
-    backup = check(nodes, demo, journal["manifest"], settings["release_peer"])
+    if "enable_releases" in settings and not journal.get("staging_configured"):
+        from promotion import staging
+        from reconcile import environment_lock
+        with environment_lock(app):
+            staging(app, settings)
+        journal["staging_configured"] = True
+        persist()
+    backup = check(nodes, demo, journal["manifest"], settings["release_peer"], settings.get("enable_releases", False))
     if journal["notes"] is not None and not journal.get("published"):
         from publish import publish
         proof = inspect(app, "cat /srv/imageboard/staging/state/installation.json", "release_proof")

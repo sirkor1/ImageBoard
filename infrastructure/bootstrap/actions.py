@@ -67,10 +67,17 @@ def register(machines, state, lock, files, installed, plan_only, approve, *, ret
     demo = inputs["inventory"]["all"]["vars"]["profiles"]["demo"]
     facts = reconcile.snapshot(nodes, demo, files, journal)
     profile = reconcile.profile_revision(state, nodes)
+    settings = {}
+    if not retire and (state.parent / "install.yml").is_file():
+        from inputs import read_yaml
+        from promotion import settings_valid, staging
+        settings = read_yaml(state.parent / "install.yml")
+        settings_valid(settings, read_yaml(state.parent / "access.yml")["peers"])
     if retire:
         require(json.loads((state / "actions.json").read_text()) == inputs, "register_first")
     stage = "retire_controller" if retire else "register_actions"
     report = dict(mode="Reconcile", target="demo", stage=stage, changes=[APP] if retire else ALL,
+                  staging=settings.get("enable_releases", "unchanged"),
                   fingerprint=fingerprint([stage, files, facts, profile, inputs]))
     if plan_only:
         return dict(report, result="planned")
@@ -81,6 +88,8 @@ def register(machines, state, lock, files, installed, plan_only, approve, *, ret
         for node in ([nodes[APP]] if retire else nodes.values()):
             require(guard.poll() is None, "APP-01:lock_lost")
             node.apply_role(stage, install_id=journal["id"])
+        if settings:
+            staging(nodes[APP], settings)
         reconcile.preserved(facts, reconcile.snapshot(nodes, demo, files, journal), [])
         save(state / "actions.json", lock, inputs)
     return dict(report, result="verified")

@@ -30,6 +30,11 @@ def registry():
     jwks.write_text(json.dumps({"keys": [{"kty": "RSA", "use": "sig", "kid": "lab", "alg": "RS256",
                                          "e": "AQAB", "n": encode(key.public_key().public_numbers().n.to_bytes(256))}]}))
     content = {"/.well-known/jwks": (jwks, "application/json")}
+    refs, _ = serve(content, "192.0.2.1")
+    return refs
+
+
+def serve(content, address, revisions=()):
     refs = {}
     with tarfile.open("/images/release.tar") as source:
         for record in json.load(source.extractfile("index.json"))["manifests"]:
@@ -50,6 +55,13 @@ def registry():
                     assert value == "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
                 route = "/manifests/" if item is record else "/blobs/"
                 content[path + route + value] = file, item["mediaType"]
+            for sha in revisions:
+                # У двух сборок одинаковые слои, разные метки исходной ревизии и digest.
+                cfg = json.loads((LAB / manifest["config"]["digest"]).read_bytes())
+                cfg["config"]["Labels"]["org.opencontainers.image.revision"] = sha
+                updated = dict(manifest, config=store(content, path + "/blobs/", manifest["config"], cfg))
+                item = store(content, path + "/manifests/", record, updated)
+                refs.setdefault(sha, {})[name] = "ghcr.io" + path[3:] + "@" + item["digest"]
 
     class Registry(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -77,7 +89,16 @@ def registry():
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(*issue("ghcr.io"))
-    server = ThreadingHTTPServer(("192.0.2.1", 443), Registry)
+    server = ThreadingHTTPServer((address, 443), Registry)
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return refs
+    return refs, server
+
+
+def store(content, route, descriptor, data):
+    raw = json.dumps(data).encode()
+    value = "sha256:" + hashlib.sha256(raw).hexdigest()
+    file = LAB / value
+    file.write_bytes(raw)
+    content[route + value] = file, descriptor["mediaType"]
+    return dict(descriptor, digest=value, size=len(raw))

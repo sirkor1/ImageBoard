@@ -1,0 +1,43 @@
+name: Check infrastructure
+description: Проверки ролей, выпуска и транспорта в одноразовых окружениях без секретов стенда
+runs:
+  using: composite
+  steps:
+    - name: Инвентарь, роли, шаблоны и локальный HTTPS
+      shell: bash
+      run: |
+        docker build -t ib-ansible:139 infrastructure/ansible
+        docker run --rm --network none -v "$PWD:/work:ro" ib-ansible:139 sh check.sh
+        mkdir -p artifacts/infra
+        docker run --rm --network none -v "$PWD:/work:ro" -v "$PWD/artifacts/infra:/render" ib-ansible:139 ansible-playbook -i inventory.yml render.yml -e output=/render
+        docker run --rm --network none -v "$PWD/artifacts/infra:/cfg:ro" -w /cfg --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config prometheus.yml
+        docker build -t ib-proxy:139 -f infrastructure/ansible/proxy.Dockerfile infrastructure/ansible
+        docker run --rm --network none -v "$PWD:/work:ro" ib-proxy:139
+    - name: Проверка копирования без доступа к стенду
+      shell: bash
+      run: |
+        docker build -t ib-backup:139 infrastructure/backup
+        docker run --rm --network none -v "$PWD:/work:ro" ib-backup:139 python -B -m unittest -v
+    - name: Подготовка стенда из чистого клона без подключения к VPS
+      shell: pwsh
+      run: ./infrastructure/bootstrap/Test.ps1
+    - name: Проверить протокол выпуска и ограниченный SSH без VPN и рабочих ключей
+      shell: bash
+      run: |
+        python3 -B -m unittest discover -s scripts/release -v
+        docker run --rm --network none -v "$PWD:/work:ro" -w /work ib-backup:139 bash infrastructure/access/check-ssh.sh
+    - name: Репетиция WireGuard с временными ключами в изолированной сети
+      shell: bash
+      run: |
+        docker build -f infrastructure/access/test.Dockerfile -t ib-access:151 infrastructure/access
+        project="ib151-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        trap 'docker compose -p "$project" -f infrastructure/access/trial.yml down -v' EXIT
+        docker compose -p "$project" -f infrastructure/access/trial.yml up --abort-on-container-exit --exit-code-from runner
+    - name: Проверка наблюдаемости
+      shell: bash
+      run: sh infrastructure/monitoring/check.sh
+    - name: Проверка PostgreSQL на одноразовом томе
+      shell: bash
+      run: |
+        docker build -t ib-migrator:trial -f infrastructure/release/migrator.Dockerfile .
+        python3 -B infrastructure/database/trial.py ib-migrator:trial

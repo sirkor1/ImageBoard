@@ -8,6 +8,9 @@ on:
         options: [all, verify, sql, docs, web, java]
         default: all
   workflow_call:
+    outputs:
+      receipts:
+        value: ${{ jobs.checks.outputs.receipts }} ${{ jobs.java.outputs.receipts }}
     inputs:
       sha:
         type: string

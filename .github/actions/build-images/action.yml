@@ -12,7 +12,13 @@ runs:
         REGISTRY_TOKEN: ${{ inputs.token }}
       run: |
         test "$GITHUB_REF" = refs/heads/main
-        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$GITHUB_REF_PROTECTED" = true
+        test "$GITHUB_REPOSITORY" = sirkor1/ImageBoard
+        case "$GITHUB_EVENT_NAME:$GITHUB_WORKFLOW_REF" in
+          push:sirkor1/ImageBoard/.github/workflows/build-candidate.yml@refs/heads/main) ;;
+          workflow_dispatch:sirkor1/ImageBoard/.github/workflows/create-release.yml@refs/heads/main) ;;
+          *) exit 1 ;;
+        esac
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         export DOCKER_CONFIG="$(mktemp -d)"
         trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT

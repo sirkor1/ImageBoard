@@ -205,7 +205,9 @@ if __name__ == "__main__":
     assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
     if len(sys.argv) == 1:
+        from lab import build_trial
         acceptance.main()
+        build_trial.exercise()
         copied()
     else:
         for name in sys.argv[1:]:

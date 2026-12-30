@@ -7,6 +7,44 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 class Workflows(unittest.TestCase):
+    def test_build_only_from_main_and_no_transport_or_git_write(self):
+        wf = yaml.load((WORKFLOWS / "build-candidate.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(wf["on"], {"push": {"branches": ["main"]}})
+        self.assertNotIn("concurrency", wf)
+        self.assertEqual(wf["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets.", str(wf))
+        jobs = wf["jobs"]
+        self.assertEqual(set(jobs), {"tests", "infrastructure", "build", "candidate"})
+        self.assertEqual(jobs["tests"]["uses"], "./.github/workflows/run-tests.yml")
+        for name, job in jobs.items():
+            rights = job.get("permissions", wf["permissions"])
+            self.assertNotIn("environment", job)
+            self.assertEqual(rights["contents"], "read")
+            self.assertEqual(rights.get("packages") == "write", name == "build")
+            self.assertNotIn("id-token", rights)
+        self.assertEqual(set(jobs["build"]["needs"]), {"tests", "infrastructure"})
+        self.assertEqual(set(jobs["candidate"]["needs"]), {"tests", "infrastructure", "build"})
+        steps = str(jobs["candidate"]["steps"])
+        self.assertLess(steps.index("build_record.py check"), steps.index("stand.py"))
+        self.assertLess(steps.index("rehearse.py"), steps.index("build_record.py record"))
+        self.assertNotIn("candidate.py", steps)
+        self.assertIn("artifact-digest", str(jobs["candidate"]["outputs"]))
+
+    def test_build_action_rejects_pull_request_and_unprotected_ref(self):
+        import os
+        import subprocess
+        action = WORKFLOWS.parent / "actions/build-images/action.yml"
+        script = yaml.load(action.read_text(), Loader=yaml.BaseLoader)["runs"]["steps"][0]["run"]
+        guard = script.split('test "$(git rev-parse HEAD)"')[0]
+        self.assertNotIn("docker", guard)
+        base = dict(GITHUB_REPOSITORY="sirkor1/ImageBoard", GITHUB_REF="refs/heads/main",
+                    GITHUB_REF_PROTECTED="true", GITHUB_EVENT_NAME="push",
+                    GITHUB_WORKFLOW_REF="sirkor1/ImageBoard/.github/workflows/build-candidate.yml@refs/heads/main")
+        for overrides in ({}, {"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_REF": "refs/heads/dev"},
+                          {"GITHUB_REF_PROTECTED": "false"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+            p = subprocess.run(["bash", "-ec", guard], env={**os.environ, **base, **overrides})
+            self.assertEqual(p.returncode == 0, not overrides)
+
     def test_direct_plan_and_apply_isolated_before_release(self):
         def jobs(name):
             return yaml.load((WORKFLOWS / (name + ".yml")).read_text(), Loader=yaml.BaseLoader)["jobs"]

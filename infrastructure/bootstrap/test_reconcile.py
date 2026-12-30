@@ -39,6 +39,18 @@ class PlanTests(unittest.TestCase):
         self.facts[DB]["forwarding"] = True
         self.assertEqual("stop", self.plan()["changes"][0]["action"])
 
+    def test_app_change_alone_does_not_replace_handler(self):
+        self.inputs[APP]["delivery"] = "files"
+        self.facts[APP]["units"]["delivery"] = dict(digest=revision("files"), pending=False, live=True)
+        for sha in ("a" * 40, "b" * 40):
+            self.meta["app"] = sha
+            self.assertFalse(self.plan()["changes"])
+        self.inputs[APP]["delivery"] = "changed"
+        item, = self.plan()["changes"]
+        self.assertEqual((item["node"], item["unit"], item["action"]), (APP, "delivery", "install"))
+        self.facts[APP]["units"]["delivery"].update(digest=item["after"], pending=True)
+        self.assertEqual(self.plan()["changes"][0]["action"], "verify")
+
     def test_stale_label_or_owner_invalidates_approval(self):
         before = self.plan()
         self.facts[MON]["units"]["collector"]["label"] = "a" * 64

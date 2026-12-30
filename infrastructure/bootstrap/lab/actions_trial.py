@@ -30,7 +30,7 @@ def operator(trust, plan=False):
         return run.run(profile(), "Reconcile", None, plan, trust=trust)
 
 
-def prepare():
+def issuer():
     certificate = base64.b64encode((LAB / "ghcr.io.crt").read_bytes()).decode()
     with connected() as machines:
         for name in (MON, DB):
@@ -38,6 +38,10 @@ def prepare():
 grep -q token.actions.githubusercontent.com /etc/hosts || echo '192.0.2.1 token.actions.githubusercontent.com' >>/etc/hosts
 echo {certificate} | base64 -d >/usr/local/share/ca-certificates/issuer.crt
 update-ca-certificates""", "issuer")
+
+
+def prepare():
+    issuer()
     pristine(context=dict(CONTEXT, workflow="infrastructure", candidate=""))
     print("OK прямой доступ для Infrastructure подготовлен самим Install", flush=True)
     before = acceptance.snapshot(profile())
@@ -187,7 +191,9 @@ def reboot():
 
 def exercise():
     assert ROOT.is_relative_to(Path("/tmp"))
-    for phase in (prepare, pristine, denied, drift, stale, busy, apply, rollback, retire, reboot, isolation):
+    from lab import delivery_trial
+    for phase in (prepare, pristine, denied, drift, stale, busy, apply, rollback, delivery_trial.exercise,
+                  retire, reboot, isolation):
         print("Проверка", phase.__name__, flush=True)
         phase()
 

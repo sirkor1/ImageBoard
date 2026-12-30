@@ -136,6 +136,16 @@ def collect():
         result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
         result["events"] = (history / "events.jsonl").stat().st_size
         result["units"]["nginx"] = settings("nginx", Path("/etc/nginx/conf.d") / (project + ".conf"))
+        helper = Path("/usr/local/lib/imageboard-actions/bundle.py")
+        if helper.exists():
+            check(owner(helper) == "root" and not helper.stat().st_mode & 0o022, "delivery_owner")
+            result["units"]["delivery"] = json.loads(subprocess.check_output(
+                ["/usr/bin/python3", "-IB", helper, "observe"], timeout=10, stderr=subprocess.DEVNULL))
+        else:
+            # До регистрации разрешено только принять узел без действующего комплекта.
+            check(not Path("/opt/imageboard/current").is_symlink(), "delivery_registration")
+            result["units"]["delivery"] = dict(digest=digest(b""), raw=digest(b""), live=False,
+                                                label="", pending=False, checkpoint="")
     if db:
         status = services.get("ib-telemetry", {}).get("State", {}).get("Status", "absent")
         check(status in ("absent", "running", "exited", "created"), "forward_state")

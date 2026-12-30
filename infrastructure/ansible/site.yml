@@ -85,6 +85,11 @@
     - role: backup
       when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)
   post_tasks:
+    - name: Подготовить штатную команду при первой установке или замене APP
+      ansible.builtin.include_role:
+        name: application
+        tasks_from: delivery
+      when: operation == 'install' and delivery_revision is defined and inventory_hostname == 'APP-01'
     - name: Подготовить прямой доступ заданий при первой установке или замене
       ansible.builtin.include_role:
         name: base

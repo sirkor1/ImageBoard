@@ -73,6 +73,8 @@ class Workflows(unittest.TestCase):
                                      Loader=yaml.BaseLoader)["jobs"] for name in ("create", "publish")]
         self.assertNotIn("build-images", str(create))
         self.assertIn("needs.configure.outputs.verified", create["reserve"]["if"])
+        self.assertIn("needs.configure.outputs.verified != 'true'", create["incomplete"]["if"])
+        self.assertIn("exit 1", str(create["incomplete"]["steps"]))
         self.assertIn("configuration_only", create["reserve"]["if"])
         self.assertIn("reserve", create["deploy"]["needs"])
         for job in (create["deploy"], publish["proof"], publish["finalize"]):

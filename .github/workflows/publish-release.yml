@@ -30,7 +30,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
+          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
+          TARGET: ${{ inputs.environment }}
+        run: |
+          test "$GITHUB_REF/$GITHUB_REF_PROTECTED" = refs/heads/main/true
+          test "$TARGET/$ENABLED/$DIRECT/$CHANGE" = staging/true/true/DVP-138
+
   proof:
+    needs: guard
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&

@@ -70,9 +70,7 @@ jobs:
           INSTALL_ID: ${{ inputs.install_id }}
 
   plan:
-    if: >-
-      inputs.install_id == '' && inputs.install_version == '' && inputs.destination == '' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: inputs.install_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -100,7 +98,11 @@ jobs:
           ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
           CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
           DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
+          INSTALL_VERSION: ${{ inputs.install_version }}
+          DESTINATION: ${{ inputs.destination }}
         run: |
+          test "$GITHUB_REF/$GITHUB_REF_PROTECTED" = refs/heads/main/true
+          test -z "$INSTALL_VERSION$DESTINATION"
           if [[ "$TARGET" != candidate ]]; then
             test "$TARGET/$ENABLED/$CHANGE/$DIRECT" = staging/true/DVP-138/true
           fi
@@ -135,6 +137,18 @@ jobs:
       target: demo
       candidate: ${{ needs.plan.outputs.checksum }}
       apply: true
+
+  incomplete:
+    needs: [plan, configure]
+    if: >-
+      !cancelled() && inputs.environment == 'staging' && needs.plan.result == 'success' &&
+      (needs.configure.result != 'success' || needs.configure.outputs.verified != 'true')
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Нет подтверждения результата настройки стенда"
+          exit 1
 
   reserve:
     needs: [plan, configure]

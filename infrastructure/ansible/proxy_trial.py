@@ -31,11 +31,26 @@ def check():
                     "-addext", "subjectAltName=IP:127.0.0.1"], cwd=cert, check=True, stderr=subprocess.PIPE)
     config = render("site.conf", "demo").replace("/etc/letsencrypt/live/demo.example.org", str(cert))
     config = config.replace("10.10.0.10:", "127.0.0.1:")
+    page = Path("/var/www/imageboard/cat.html")
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes("<title>Кот</title>".encode())
     Path("/etc/nginx/sites-enabled/default").unlink(missing_ok=True)
     Path("/etc/nginx/conf.d/trial.conf").write_text(config)
     subprocess.run(["nginx", "-t"], check=True)
     subprocess.run(["nginx"], check=True)
     tls = ssl.create_default_context(cafile=str(cert / "fullchain.pem"))
+    # Без upstream только точный путь должен возвращать файл.
+    with urlopen("https://127.0.0.1/static/cat", context=tls, timeout=5) as response:
+        assert response.status == 200 and response.read() == page.read_bytes()
+        assert response.headers.get_content_type() == "text/html"
+        assert response.headers.get_content_charset() == "utf-8"
+        assert "sandbox allow-scripts;" in response.headers["Content-Security-Policy"]
+    for path in ("/static/cat/", "/static/cat.html"):
+        try:
+            urlopen("https://127.0.0.1" + path, context=tls, timeout=5)
+            raise AssertionError("Соседний путь должен остаться у Web")
+        except HTTPError as error:
+            assert error.code == 502
     request = Request("https://127.0.0.1/api/posts/by-tag?key=" + marker, headers=headers)
     with http.server.HTTPServer(("127.0.0.1", 13000), Probe) as server:
         thread = threading.Thread(target=server.handle_request, daemon=True)
@@ -50,7 +65,7 @@ def check():
         assert error.code == 502 and "no-store" in error.headers["Cache-Control"]
     for log in Path("/var/log/nginx").glob("*.log"):
         assert marker not in log.read_text()
-    print("OK: TLS, headers, private cache, 200/502, marker absent")
+    print("OK: TLS, /static/cat, headers, private cache, 200/502, marker absent")
 
 
 if __name__ == "__main__":

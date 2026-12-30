@@ -35,7 +35,7 @@ def sql_policy(sql, owner=None):
     if re.search(r"(?im)^\s*--\s*\+goose\s+NO\s+TRANSACTION\b", sql):
         return "concurrent_index" if re.search(r"(?i)\bINDEX\s+CONCURRENTLY\b", sql) else "non_transactional"
     parts = re.split(r"(?m)^-- \+goose Down[ \t]*$", sql)
-    if len(parts) > 2 or (len(parts) == 2 and "-- +goose" in parts[1]):
+    if len(parts) > 2 or (len(parts) == 2 and re.search(r"(?i)--\s*\+goose", parts[1])):
         return "unknown"
     up = parts[0].strip()
     if up.startswith("-- +goose Up\n"):
@@ -213,11 +213,11 @@ def verified_report(job, report):
         raise InvalidEvidence("Недействительный отчёт владельца") from exc
 
 
-def match_state(root, job, proof, side):
+def match_state(root, job, proof, side, actual=None):
     data = job["manifest"]
     image = data["images"]["migrator"]
     expected = job["source"] if side == "before" else data["schema"]
-    compare(expected, expected, migrator(root, image, "history"))
+    compare(expected, expected, migrator(root, image, "history") if actual is None else actual)
     ensure(migrator(root, image, "inspect") == proof[side])
 
 
@@ -272,12 +272,24 @@ def review(root, msg):
             stopped(root)
             ensure(job["approval"] != msg["run"] and proof["archive"] == job["archive"]
                    and proof["after"] == job["after"])
-        match_state(root, job, proof, "after")
+        actual = migrator(root, data["images"]["migrator"], "history")
+        side = "after"
+        if "report" not in job and set(actual) == set(job["source"]):
+            # Откат одной или нескольких транзакций доказан только при полном совпадении
+            # с исходным состоянием. Сверка не запускает SQL и не меняет резерв выпуска.
+            source = job["source"]
+            pending = compare(data["schema"], source, actual)
+            ensure(source and pending and pending == job["pending"] and read(state / "schema.json") == source
+                   and all(data["schema"][k]["risk"] == "expand" and
+                           data["schema"][k].get("online") == ONLINE for k in pending))
+            side = "before"
+        match_state(root, job, proof, side, actual)
         validate_report(job, proof, int(time.time()))
         dest = state / "reconciled"
         dest.mkdir(exist_ok=True)
-        save(state / "schema.json", data["schema"])
-        save(marker, dict(job, confirmed=msg["run"], reconciliation=msg["report"]))
+        if side == "after":
+            save(state / "schema.json", data["schema"])
+        save(marker, dict(job, confirmed=msg["run"], reconciliation=msg["report"], observed=side))
         marker.replace(dest / (job["incident"] + ".json"))
         return
     ensure(read(state / "schema.json") == job["source"])

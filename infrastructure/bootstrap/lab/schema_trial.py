@@ -22,7 +22,7 @@ from manifest import ROOT, APP, DB, MON
 import recovery_proof
 import recovery
 import restore_db
-from schema import digest, read
+from schema import ONLINE, digest, read
 
 STATE = "/srv/imageboard/staging/state"
 SQL = b"""-- +goose NO TRANSACTION
@@ -93,27 +93,56 @@ docker pull {image} >/dev/null""", "trial_image", timeout=240)
         return recovery_proof.issue(plan, base, LAB / name, OWNER, KEYS / "review")
 
 
-def lock_trial(app, db, sql):
-    # Только в лаборатории. Блокируем чтение истории goose, не таблицу приложения.
-    command = """cd /opt/imageboard/current
-runuser -u ib_release -- /usr/bin/python3 -IB -c '
-import sys, subprocess
+ADDITION = b"-- +goose Up\nALTER TABLE users.profiles ADD COLUMN lab_note text;\n"
+CHECK_DDL = """import base64, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0,"scripts/release")
 import schema
-root = Path("/srv/imageboard/staging")
-image = schema.read(root / "state/current.json")["images"]["migrator"]
-try:
-    schema.current(root, image)
-except subprocess.CalledProcessError:
-    print("blocked")
+source = Path("/srv/imageboard/staging")
+if sys.argv[1] == "lock":
+    # Временный журнал использует те же защищённые подключения к испытательной БД.
+    root = Path(tempfile.mkdtemp()) / "staging"
+    state = root / "state"
+    state.mkdir(parents=True)
+    for name in ("config.json", "roles.env", "secrets"):
+        (root / name).symlink_to(source / name)
+    plan = json.loads(base64.b64decode(sys.argv[2]))
+    data = plan["manifest"]
+    schema.save(state / "schema.json", schema.read(source / "state/schema.json"))
+    schema.save(state / "pending-release.json", dict(plan=schema.digest(plan)))
+    schema.save(state / "attempt.json", data)
+    import subprocess
+    try:
+        schema.migrate(root, data, reviewed_schema=data["schema"])
+    except subprocess.CalledProcessError:
+        assert (state / "uncertain.json").exists()
+        print(root, flush=True)
+        sys.exit(0)
+    raise AssertionError("Не сработал lock_timeout")
 else:
-    print("ready")
-'"""
-    assert inspect(app, command, "before_lock") == "ready"
+    root = Path(sys.argv[2])
+    state = root / "state"
+    marker = schema.read(state / "uncertain.json")
+    schema.review(root, dict(action="reconcile", report=sys.argv[3], run="18142",
+                             version=marker["manifest"]["version"], checksum=marker["plan"]))
+    assert not (state / "uncertain.json").exists()
+    assert schema.read(state / "schema.json") == marker["source"]
+    assert schema.read(state / "reconciled" / (marker["incident"] + ".json"))["observed"] == "before"
+    print("before")
+"""
+
+
+def ddl_command(*values):
+    return "cd /opt/imageboard/current\n" + shlex.join(
+        ("runuser", "-u", "ib_release", "--", "/usr/bin/python3", "-IB", "-c", CHECK_DDL, *values))
+
+
+def lock_trial(app, db, sql, plan):
+    image = plan["manifest"]["images"]["migrator"]
+    inspect(app, "docker pull " + shlex.quote(image) + " >/dev/null", "online_image", timeout=240)
     inspect(db, """docker exec -d -e PGAPPNAME=ib_lab_181 -u postgres ib-demo-db-database-1 \
 psql -XAtq -v ON_ERROR_STOP=1 -d imageboard_demo -c \
-'BEGIN; LOCK TABLE users.goose_db_version IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(120); COMMIT;'""", "lock")
+'BEGIN; LOCK TABLE users.profiles IN ACCESS SHARE MODE; SELECT pg_sleep(180); COMMIT;'""", "lock")
     session = "FROM pg_stat_activity WHERE application_name='ib_lab_181'"
     try:
         for _ in range(30):
@@ -122,13 +151,20 @@ psql -XAtq -v ON_ERROR_STOP=1 -d imageboard_demo -c \
             time.sleep(1)
         else:
             raise AssertionError("Нет ожидаемой блокировки")
-        assert inspect(app, command, "bounded_lock", timeout=60) == "blocked"
+        result = inspect(app, ddl_command("lock", base64.b64encode(json.dumps(plan).encode()).decode()) +
+                         " 2>&1", "bounded_lock", timeout=100)
+        assert "55P03" in result or "canceling statement due to lock timeout" in result
+        location = result.splitlines()[-1]
+        assert location.startswith("/tmp/tmp") and location.endswith("/staging")
         assert sql("SELECT count(*) " + session + " AND wait_event='PgSleep'") == "1"
+        assert sql("SELECT count(*) FROM users.goose_db_version WHERE version_id=20310101010101") == "0"
+        assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='users' "
+                   "AND table_name='profiles' AND column_name='lab_note'") == "0"
         recovery.request("lab.invalid", "feed/fresh?limit=1")
     finally:
         sql("SELECT pg_terminate_backend(pid) " + session)
-    assert inspect(app, command, "after_lock") == "ready"
-    print("OK Migrator ограничивает ожидание блокировки при работающем API", flush=True)
+    print("OK таймаут ADD COLUMN при работающем API, запись goose отсутствует", flush=True)
+    return location
 
 
 def exercise(start="request"):
@@ -136,7 +172,8 @@ def exercise(start="request"):
     with status_trial.github(entries), connected() as nodes:
         app, db, mon = nodes[APP], nodes[DB], nodes[MON]
         (sha, control), catalog = fixture(app)
-        with trial.mirrors(app, [sha], sql=(FILE, SQL)) as refs, trial.staging(app) as ssh:
+        layers = {sha: (FILE, SQL), control: (FILE, ADDITION)}
+        with trial.mirrors(app, [sha, control], sql=layers) as refs, trial.staging(app) as ssh:
             plan = trial.candidate(entries, NEW, "v1.2.3", RUN, sha, control, refs[sha], catalog)
             checksum = digest(plan)
 
@@ -162,7 +199,11 @@ def exercise(start="request"):
                 inspect(app, f"test ! -e {STATE}/schema-request.json && test ! -e {STATE}/pending-release.json",
                         "no_hold")
                 inspect(db, "test ! -e /var/lib/imageboard-last-dump", "no_release_dump")
-                lock_trial(app, db, sql)
+                online = json.loads(json.dumps(plan))
+                online["manifest"].update(sha=control, images=refs[control], version="v1.2.5")
+                online["manifest"]["schema"]["users/20310101010101"] = dict(
+                    file=Path(FILE).name, risk="expand", online=ONLINE, hash=hashlib.sha256(ADDITION).hexdigest())
+                location = lock_trial(app, db, sql, online)
                 assert before == trial.snapshot(nodes)
                 print("OK несовместимый выпуск отклонён без остановки, дампа и создания допуска", flush=True)
 
@@ -188,6 +229,10 @@ def exercise(start="request"):
             assert "\n" not in name
             attempt = restore_db.stamp(db)
             base = json.loads(inspect(app, f"cat {STATE}/current.json", "base"))
+            if start == "request":
+                signed = evidence(nodes, online, base, name)
+                assert inspect(app, ddl_command("confirm", location, signed), "confirm_before", timeout=180) == "before"
+                print("OK исходное состояние после отменённого DDL подтверждено без повторного Up", flush=True)
             if start in ("request", "proof"):
                 report = evidence(nodes, plan, base, name)
                 (LAB / "signed").write_text(report)

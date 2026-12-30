@@ -12,6 +12,12 @@ from schema import catalog, compare, compatible, require_approval, dangerous
 
 
 class Schema(unittest.TestCase):
+    def test_extra_goose_annotation_after_down_is_not_an_addition(self):
+        from schema import sql_policy
+        for line in ("--   +goose Up", "--\t+goose Up", "  -- +goose Up"):
+            text = "-- +goose Up\nCREATE TABLE users.t(id int);\n-- +goose Down\n" + line + "\nDROP TABLE users.t;"
+            self.assertEqual(sql_policy(text, "users"), "unknown")
+
     def test_maintenance_phases_have_distinct_reasons(self):
         import schema
         for ddl, kind in (("CREATE INDEX i ON users.t(id);", "blocking_index"),

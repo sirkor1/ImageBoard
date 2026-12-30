@@ -65,7 +65,32 @@ class Schema(unittest.TestCase):
             schema.save(root / "config.json", {"network": "test"})
             schema.migrator(root, "image", "release")
             command = run.call_args.args[0]
-            self.assertIn("PGOPTIONS=-c lock_timeout=1s -c statement_timeout=240s", command)
+            self.assertEqual(command[:2], ["docker", "compose"])
+            self.assertEqual(command[-9:], ["run", "--rm", "--no-deps", "-T", "--pull", "never",
+                                            "migrator", "-phase", "release"])
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["MIGRATOR_IMAGE"], "image")
+            self.assertEqual(env["MIGRATOR_ENV"], str(root / "roles.env"))
+            self.assertEqual(env["APP_NETWORK"], "test")
+            self.assertNotIn(str(root / "roles.env"), command)
+            service = Path("infrastructure/release/migrator.yml").read_text()
+            self.assertIn("PGOPTIONS: -c lock_timeout=1s -c statement_timeout=240s", service)
+            self.assertIn("format: raw", service)
+
+    def test_incomplete_or_divergent_plan_cannot_start_ddl(self):
+        import schema
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "state").mkdir()
+            item = dict(risk="expand", file="x.sql")
+            data = dict(sample(), schema={"users/1": item, "users/2": item})
+            schema.save(root / "state/schema.json", {"users/1": item})
+            for bad in ([], ["users/1"], ["users/3"], ["users/2", "users/2"]):
+                with patch("schema.migrator", return_value=dict(applied=["users/1"], pending=bad)) as run:
+                    with self.assertRaises(ValueError):
+                        migrate(root, data, reviewed_schema=data["schema"])
+                    self.assertEqual([x.args[2] for x in run.call_args_list], ["plan"])
+                    self.assertFalse((root / "state/uncertain.json").exists())
 
     def test_catalog_matches_checkout(self):
         self.assertGreaterEqual(len(catalog()), 30)
@@ -99,8 +124,9 @@ class Schema(unittest.TestCase):
             root = Path(folder)
             (root / "state").mkdir()
             data = dict(sample(), schema={"users/1": {"risk": "breaking", "file": "change.sql"}})
+            plan = dict(applied=[], pending=["users/1"])
             with patch("schema.catalog", return_value=data["schema"]), \
-                    patch("schema.migrator", side_effect=[[], OSError("phase failed"), []]):
+                    patch("schema.migrator", side_effect=[plan, plan, OSError("phase failed")]):
                 approve_fixture(root, data)
                 with self.assertRaises(OSError):
                     migrate(root, data)

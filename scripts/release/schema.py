@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -9,7 +10,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from postgres import CA_PATH, check_migration_tls, postgres_ca
+from postgres import check_migration_tls, postgres_ca
 
 
 def digest(value):
@@ -27,7 +28,6 @@ def save(path, data):
 
 
 ONLINE = {"read": "both", "write": "both", "retry": "reconcile"}
-PG_LIMITS = "PGOPTIONS=-c lock_timeout=1s -c statement_timeout=240s"
 
 
 def sql_policy(sql, owner=None):
@@ -110,10 +110,14 @@ def validate_catalog(reviews, entries, policies=None):
 def compare(target, known, actual):
     if set(known) != set(actual) or len(actual) != len(known):
         raise ValueError("История goose расходится с журналом")
+    verify_catalog(target, known)
+    return sorted(set(target) - set(known))
+
+
+def verify_catalog(target, known):
     for key in known:
         if target.get(key) != known[key]:
             raise ValueError(f"Изменена опубликованная миграция {key}")
-    return sorted(set(target) - set(known))
 
 
 def compatible(old, current):
@@ -128,27 +132,52 @@ def require_approval(proof, plan):
         raise ValueError("Нужны подтверждение и проверенная точка восстановления")
 
 
-def migrator(root, image, mode):
-    network = read(root / "config.json")["network"]
+def migrator_command(root, image):
     check_migration_tls(root)
+    env = dict(os.environ, APP_NETWORK=read(root / "config.json")["network"],
+               MIGRATOR_ENV=str(root.resolve() / "roles.env"), MIGRATOR_IMAGE=image)
+    command = ["docker", "compose", "-p", "ib-migrator", "-f", "infrastructure/release/migrator.yml"]
     ca = postgres_ca(root)
-    trust = ["--mount", f"type=bind,src={ca},dst={CA_PATH},readonly",
-             "--env", f"PGSSLROOTCERT={CA_PATH}"] if ca else []
-    result = subprocess.run(["docker", "run", "--rm", "--network", network,
-                             "--env-file", str(root / "roles.env"), "--env", PG_LIMITS,
-                             *trust, image, "-phase", mode],
-                            check=True, stdout=subprocess.PIPE, timeout=330)
-    if mode in ("history", "inspect"):
+    if ca:
+        env["PG_CA_FILE"] = str(ca)
+        command.extend(["-f", "infrastructure/release/migrator-ca.yml"])
+    return command, env
+
+
+def migrator(root, image, mode):
+    command, env = migrator_command(root, image)
+    result = subprocess.run([*command, "run", "--rm", "--no-deps", "-T", "--pull", "never",
+                             "migrator", "-phase", mode],
+                            check=True, env=env, stdout=subprocess.PIPE, timeout=330)
+    if mode in ("plan", "history", "inspect"):
         return json.loads(result.stdout)
 
 
-def current(root, image):
+def recorded(root):
     if (root / "state/uncertain.json").exists():
         raise ValueError("Нужна ручная сверка схемы после сбоя миграции")
     path = root / "state/schema.json"
-    known = read(path) if path.exists() else {}
+    return read(path) if path.exists() else {}
+
+
+def current(root, image):
+    known = recorded(root)
     compare(known, known, migrator(root, image, "history"))
     return known
+
+
+def release_plan(root, image, target):
+    known = recorded(root)
+    plan = migrator(root, image, "plan")
+    if not isinstance(plan, dict) or set(plan) != {"applied", "pending"} or any(
+            not isinstance(items, list) or not all(isinstance(k, str) for k in items) for items in plan.values()):
+        raise ValueError("Некорректный план Migrator")
+    compare(known, known, plan["applied"])
+    verify_catalog(target, known)
+    combined = plan["applied"] + plan["pending"]
+    if len(combined) != len(target) or set(combined) != set(target):
+        raise ValueError("План Migrator расходится с каталогом")
+    return known, plan["pending"]
 
 
 class WaitingForReview(ValueError):
@@ -279,7 +308,7 @@ def review(root, msg):
             # с исходным состоянием. Сверка не запускает SQL и не меняет резерв выпуска.
             source = job["source"]
             pending = compare(data["schema"], source, actual)
-            ensure(source and pending and pending == job["pending"] and read(state / "schema.json") == source
+            ensure(source and pending and pending == sorted(job["pending"]) and read(state / "schema.json") == source
                    and all(data["schema"][k]["risk"] == "expand" and
                            data["schema"][k].get("online") == ONLINE for k in pending))
             side = "before"
@@ -337,10 +366,9 @@ def migrate(root, data, *, reviewed_schema=None, first_install=False):
     target = data["schema"]
     if target != (catalog() if reviewed_schema is None else reviewed_schema):
         raise ValueError("Каталог не соответствует кандидату")
-    known = current(root, image)
+    known, pending = release_plan(root, image, target)
     if first_install and (known or (root / "state/current.json").exists()):
         raise ValueError("Для первой установки требуется пустая БД")
-    pending = compare(target, known, list(known))
     if not pending:
         return
     plan = digest([root.name, data["sha"], target, pending])

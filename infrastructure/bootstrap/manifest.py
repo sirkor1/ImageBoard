@@ -61,7 +61,7 @@ register("recovery", [APP], roles + "/backup", "tasks/send.yml")
 register("recovery", [MON], roles + "/backup", "tasks/receive.yml")
 register("release", [APP], "infrastructure/access", "access.py entry.sh verify_identity.py")
 register("transport", [], "infrastructure/access", "runner.py controller.ssh.example")
-register("application", [APP], "infrastructure/release", "app.yml postgres-ca.yml preview.yml")
+register("application", [APP], "infrastructure/release", "app.yml postgres-ca.yml preview.yml migrator.yml migrator-ca.yml")
 register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",

@@ -83,6 +83,9 @@ jobs:
           go-version-file: database/migrator/go.mod
           cache-dependency-path: database/migrator/go.sum
 
+      - name: Test release migration plan
+        working-directory: database/migrator
+        run: go test -mod=readonly ./...
       - name: Validate PostgreSQL migrations
         shell: pwsh
         run: |

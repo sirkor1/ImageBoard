@@ -19,6 +19,7 @@ class Recovery(unittest.TestCase):
         self.state.mkdir(parents=True)
         self.old = {"users/1": {"risk": "initial"}}
         self.target = {**self.old, "users/2": {"risk": "breaking", "file": "change.sql"}}
+        self.plan = dict(applied=list(self.old), pending=["users/2"])
         self.data = dict(sample(), version="v1.0.1", run="run/1", schema=self.target)
         schema.save(self.state / "schema.json", self.old)
         self.job = dict(manifest=self.data, plan="a"*64, source=self.old, held=1699999900)
@@ -57,9 +58,9 @@ class Recovery(unittest.TestCase):
         self.assertFalse((self.state / "uncertain.json").exists())
 
     def test_initial_path_refuses_existing_history(self):
-        with patch("schema.migrator", return_value=list(self.old)) as run, self.assertRaises(ValueError):
+        with patch("schema.migrator", return_value=self.plan) as run, self.assertRaisesRegex(ValueError, "пустая"):
             schema.migrate(self.root, self.data, reviewed_schema=self.target, first_install=True)
-        self.assertEqual([x.args[2] for x in run.call_args_list], ["history"])
+        self.assertEqual([x.args[2] for x in run.call_args_list], ["plan"])
 
     def test_cancel_recovers_if_connection_dies_during_stop(self):
         path = self.state / "schema-request.json"
@@ -87,7 +88,7 @@ class Recovery(unittest.TestCase):
         msg = dict(action="reconcile", report="signed", version=self.data["version"], checksum=job["plan"], run="3")
         with patch("schema.stopped"), patch("schema.time.time", return_value=1700000150), \
                 patch("schema.verified_report", return_value=self.proof) as verify, \
-                patch("schema.migrator", side_effect=[list(self.old), list(self.old), self.fp, OSError()]) as run:
+                patch("schema.migrator", side_effect=[self.plan, list(self.old), self.fp, OSError()]) as run:
             with self.assertRaises(OSError):
                 schema.migrate(self.root, self.data, reviewed_schema=self.target)
             self.assertTrue(schema.read(path)["consumed"])
@@ -130,7 +131,7 @@ class Recovery(unittest.TestCase):
             self.assertEqual(schema.read(self.state / "schema.json"), self.old)
             self.assertEqual(schema.read(self.state / "reconciled" / ("c"*32 + ".json"))["observed"], "before")
             self.assertNotIn("release", [x.args[2] for x in run.call_args_list])
-            run.side_effect = [list(self.old), None, list(target)]
+            run.side_effect = [self.plan, None, list(target)]
             schema.migrate(self.root, data, reviewed_schema=target)
             self.assertEqual(schema.read(self.state / "schema.json"), target)
             self.assertEqual([x.args[2] for x in run.call_args_list].count("release"), 1)
@@ -153,7 +154,7 @@ class Recovery(unittest.TestCase):
     def test_legacy_file_cannot_authorize_staging(self):
         schema.save(self.root / "approval.json", dict(approved=True, verified=True, point="trial",
             expires="2099-01-01T00:00:00Z", plan=schema.digest(["staging", self.data["sha"], self.target, ["users/2"]])))
-        with patch("schema.migrator", return_value=list(self.old)) as run, self.assertRaises(ValueError):
+        with patch("schema.migrator", return_value=self.plan) as run, self.assertRaises(ValueError):
             schema.migrate(self.root, self.data, reviewed_schema=self.target)
         self.assertNotIn("release", [call.args[2] for call in run.call_args_list])
 

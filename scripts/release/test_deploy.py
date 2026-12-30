@@ -37,8 +37,10 @@ class Deploy(unittest.TestCase):
             self.assertTrue(public.stat().st_mode & 4)
             migrator(root, "image", "release")
             args = run.call_args.args[0]
-            self.assertIn("PGSSLROOTCERT=/run/pg-ca.pem", args)
-            self.assertIn(f"type=bind,src={public},dst=/run/pg-ca.pem,readonly", args)
+            self.assertIn("infrastructure/release/migrator-ca.yml", args)
+            self.assertEqual(run.call_args.kwargs["env"]["PG_CA_FILE"], str(public))
+            self.assertNotIn("example@", " ".join(args))
+            self.assertNotIn("infrastructure/release/app.yml", args)
             ca.write_text(pem+"-----BEGIN PRIVATE KEY-----\n")
             with self.assertRaises(ValueError):
                 compose(root, sample(), "config", "-q")

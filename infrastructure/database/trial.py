@@ -80,8 +80,12 @@ def trial(image):
                 raise AssertionError("Мигратор принял недоверенный сертификат")
             shutil.copyfile(source / "server.crt", source / "pg-ca.pem")
             (source / "pg-ca.pem").chmod(0o600)
+            plan = migrate("plan")
+            assert plan["applied"] == [] and len(plan["pending"]) == 30
+            assert sql("select count(*) from pg_tables where tablename='goose_db_version'") == "0"
             migrate("release")
-            assert len(migrate("history")) == 30
+            assert migrate("history") == plan["pending"]
+            assert migrate("plan") == dict(applied=plan["pending"], pending=[])
             empty = migrate("inspect")
             assert set(empty) == {"objects", "history", "data"}
             assert sql("select pg_has_role('ib_backup','pg_read_all_data','member') and "
@@ -125,6 +129,18 @@ def trial(image):
                 assert b"pg_up 1" in metrics.read(), "Нет соединения экспортёра"
             print("OK: empty volume, restore, permissions, history, exporter. Seconds:",
                   round(time.monotonic() - started, 2))
+            # Одноразовая восстановленная база. Чужая версия должна остановить даже прямой Up.
+            sql("insert into users.goose_db_version(version_id,is_applied) values (20990101000000,true)")
+            damaged = migrate("inspect")
+            for mode in ("plan", "release"):
+                try:
+                    migrate(mode)
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise AssertionError("Принята неизвестная версия")
+                assert migrate("inspect") == damaged
+            print("OK отказ до DDL при расхождении истории")
         finally:
             compose("down", "--timeout", "4")
             if env["DB_VOLUME"] == recovered:

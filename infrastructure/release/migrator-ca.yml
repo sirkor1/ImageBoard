@@ -1,0 +1,11 @@
+services:
+  migrator:
+    environment:
+      PGSSLROOTCERT: /run/pg-ca.pem
+    volumes:
+      - type: bind
+        source: ${PG_CA_FILE:?}
+        target: /run/pg-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

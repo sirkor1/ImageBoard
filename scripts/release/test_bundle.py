@@ -26,18 +26,25 @@ class ReleaseFilesTests(unittest.TestCase):
             bundle.revision({**self.data, "../file": ""})
 
     def test_previous_contract_can_be_upgraded_and_restored_but_not_installed(self):
-        added = {"scripts/release/preview.py", "infrastructure/release/preview.yml"}
+        added = {"infrastructure/release/migrator.yml", "infrastructure/release/migrator-ca.yml"}
+        self.assertTrue(added <= self.data.keys())
+        self.check_previous(added)
+        self.check_previous(added | {"scripts/release/preview.py", "infrastructure/release/preview.yml"})
+
+    def check_previous(self, added):
+        base = self.base / f"old-{len(added)}"
+        base.mkdir()
         legacy = {key:value for key,value in self.data.items() if key not in added}
         with patch.object(bundle, "smoke"), patch.object(bundle, "FILES", tuple(legacy)):
             previous = bundle.revision(legacy)
-            bundle.change(self.base, "install", legacy, previous)
-        self.assertEqual(bundle.current(self.base), previous)
+            bundle.change(base, "install", legacy, previous)
+        self.assertEqual(bundle.current(base), previous)
         with self.assertRaises(ValueError):
             bundle.revision(legacy)
         with patch.object(bundle, "smoke"):
-            bundle.change(self.base, "apply", self.data, self.revision, previous)
-            bundle.change(self.base, "rollback", None, self.revision)
-            self.assertEqual(bundle.current(self.base), previous)
+            bundle.change(base, "apply", self.data, self.revision, previous)
+            bundle.change(base, "rollback", None, self.revision)
+            self.assertEqual(bundle.current(base), previous)
 
     def test_repeat_and_revert_without_touching_data(self):
         with patch.object(bundle, "smoke"):

@@ -103,7 +103,7 @@ try {
             $ref = "ib-${name}:dvp166"
             if ($name -eq 'api') { $ref = 'ib-api:dvp182' }
             # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
-            if ($Schema -and $name -eq 'migrator') { $ref = 'ib-migrator:dvp181' }
+            if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp186' }
             if ($Cached -and -not ($Schema -and $name -eq 'migrator')) {
                 docker image inspect $ref --format '{{.Id}}' | Out-Null
             } else {

@@ -14,7 +14,8 @@ BASE = Path("/opt/imageboard")
 EMPTY = hashlib.sha256(b"").hexdigest()
 ENTRY = "infrastructure/access/entry.sh"
 FILES = (ENTRY, "infrastructure/release/app.yml", "infrastructure/release/postgres-ca.yml",
-         "infrastructure/release/preview.yml",
+         "infrastructure/release/preview.yml", "infrastructure/release/migrator.yml",
+         "infrastructure/release/migrator-ca.yml",
          *("scripts/release/" + name + ".py" for name in
            "bundle candidate deploy identity images postgres preview publish remote revision rollback schema stand".split()))
 
@@ -48,7 +49,9 @@ def verify(folder, uid=0):
     trusted(folder, uid, True)
     paths = {p.relative_to(folder).as_posix() for p in folder.rglob("*")}
     names = set(FILES)
-    if "scripts/release/preview.py" not in paths:
+    if "infrastructure/release/migrator.yml" not in paths:
+        names -= {"infrastructure/release/migrator.yml", "infrastructure/release/migrator-ca.yml"}
+    if "scripts/release/preview.py" not in paths and "infrastructure/release/migrator.yml" not in paths:
         # Разрешаем прежний точный состав при чтении и возврате уже проверенного каталога.
         # Для записи нового descriptor и revision требуют полный FILES.
         names -= {"scripts/release/preview.py", "infrastructure/release/preview.yml"}
@@ -72,9 +75,13 @@ sys.path.insert(0, 'scripts/release')
 import remote
 from pathlib import Path
 from deploy import compose, checked_config
+from schema import migrator_command
+import subprocess
 root = Path('/srv/imageboard/staging')
 checked_config(root)
 compose(root, dict(images=dict(api='local/api:check', web='local/web:check')), 'config', '-q')
+command, env = migrator_command(root, 'local/migrator:check')
+subprocess.run([*command, 'config', '-q'], env=env, check=True, timeout=30)
 """
     subprocess.run(["/usr/sbin/runuser", "-u", "ib_release", "--", "/usr/bin/python3", "-IB", "-c", code],
                    cwd=folder, capture_output=True, check=True, timeout=60)

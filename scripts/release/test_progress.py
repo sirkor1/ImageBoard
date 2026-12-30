@@ -1,0 +1,90 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import deploy
+import remote
+from schema import save
+from test_images import sample
+
+
+class ReleaseProgress(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "staging"
+        self.state = self.root / "state"
+        self.state.mkdir(parents=True)
+        self.folder = self.root / "input"
+        self.folder.mkdir()
+        self.data = dict(sample(), version="v1.0.0", schema={"sql": {}},
+                         run="https://github.com/sirkor1/ImageBoard/actions/runs/157")
+        save(self.folder / "manifest.json", self.data)
+        (self.folder / "notes.md").write_text("private-input")
+
+    def test_strict_read_only_status(self):
+        msg = dict(oidc="test", operation="status", target="staging", sha="a"*40, run="7",
+                   attempt="1", query="157")
+        def parse(scope, **change):
+            return remote.parse(scope, "imageboard", io.BytesIO(json.dumps({**msg, **change}).encode()))
+        self.assertEqual(parse("staging"), msg)
+        for scope, args in [("infra-plan", {}), ("production", {}), ("staging", {"query": "../7"}),
+                            ("staging", {"token": "bad"})]:
+            with self.assertRaises(ValueError):
+                parse(scope, **args)
+        self.assertEqual(remote.status(self.root, "157")["result"], "unknown")
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_recover_lost_response_and_do_not_repeat_completed_changes(self):
+        def deployed(*args, **kwargs):
+            save(self.state / "current.json", self.data)
+            return dict(result="verified", target=self.data["version"])
+        with patch.object(deploy, "deploy", side_effect=deployed) as apply, \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "confirm"), patch.object(deploy, "preflight"):
+            deploy.prepare(self.root, self.folder, self.data, "registry")
+            result = remote.status(self.root, "157")
+            self.assertEqual(result["next"], "publish")
+            self.assertNotIn("private-input", json.dumps(result))
+            deploy.prepare(self.root, self.folder, self.data, "registry")
+            apply.assert_called_once()
+            (self.folder / "notes.md").write_text("other")
+            with self.assertRaises(ValueError):
+                deploy.prepare(self.root, self.folder, self.data, "registry")
+            save(self.state / "uncertain.json", {"private": "do-not-export"})
+            self.assertEqual(remote.status(self.root, "157")["next"], "review_schema")
+            with self.assertRaises(ValueError):
+                deploy.assert_idle(self.root)
+            self.assertNotIn("do-not-export", json.dumps(remote.status(self.root, "157")))
+
+    def test_quota_differs_from_forbidden_and_network(self):
+        for code, headers, expected in ((403, {}, 12), (403, {"X-RateLimit-Remaining": "0"}, 13),
+                                        (429, {}, 13), (403, {"Retry-After": "30"}, 13)):
+            self.assertEqual(remote.failure_code(HTTPError("hidden", code, "", headers, None)), expected)
+        self.assertEqual(remote.failure_code(TimeoutError()), 14)
+        self.assertEqual(remote.failure_code(BlockingIOError()), 15)
+
+    def test_disconnect_after_container_switch_recovers_from_live_state(self):
+        ids = {"api": "first", "web": "second"}
+        observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        with patch.object(deploy, "deploy", side_effect=TimeoutError) as apply, \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "confirm", return_value=observed) as confirm, \
+                patch.object(deploy, "preflight", return_value=ids):
+            with self.assertRaises(TimeoutError):
+                deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(remote.status(self.root, "157")["next"], "retry_same")
+            proof = deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(proof["actual"], observed)
+            apply.assert_called_once()
+            confirm.assert_called_once()
+            (self.state / "pending-release.json").unlink()
+            other = dict(self.data, version="v1.0.1")
+            save(self.folder / "manifest.json", other)
+            with self.assertRaises(ValueError):
+                deploy.prepare(self.root, self.folder, other, "registry")

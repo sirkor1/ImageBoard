@@ -4,11 +4,12 @@ from pathlib import Path
 import re
 
 from candidate import VERSION, require_main
-from deploy import deploy, locked
+from deploy import assert_idle, deploy, locked
 from schema import read
 
 
 def rollback(root, version, repository, run):
+    assert_idle(root)
     if not re.fullmatch(VERSION, version):
         raise ValueError("Недопустимая версия")
     data = read(root / "state/published" / (version + ".json"))

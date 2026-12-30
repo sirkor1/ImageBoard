@@ -17,6 +17,7 @@ from install import inspect
 from manifest import APP, DB, MON, ROOT, TELEMETRY, build
 from operations import Blocked
 import signals
+import bundle
 
 # Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
@@ -39,6 +40,13 @@ def verify_volume(volume, name, service, path, expected):
 
 def build_plan(desired, facts, inputs, secrets):
     changes = []
+    if "delivery" in desired[APP]:
+        current = facts[APP]["units"]["delivery"]
+        target = revision(desired[APP]["delivery"])
+        if current["digest"] != target or current["pending"] or not current["live"]:
+            changes.append(dict(node=APP, unit="delivery", service="release-files", label="",
+                                action="verify" if current["pending"] and current["digest"] == target else "install",
+                                before=current["digest"], after=target, resume=current["pending"]))
     for node, unit, service in TARGETS:
         if node == DB:
             if facts[node]["forwarding"]:
@@ -62,6 +70,10 @@ def build_plan(desired, facts, inputs, secrets):
 
 def desired_files(demo, nodes, files):
     desired = {APP: {}, DB: {}, MON: {}}
+    contents = bundle.payload(ROOT)
+    require(all(files[path]["nodes"] == [APP] and files[path]["sha256"] == revision(content)
+                for path, content in contents.items()), "delivery_sources")
+    desired[APP]["delivery"] = bundle.descriptor(contents)
     for node, filename in TELEMETRY.items():
         relative = "infrastructure/monitoring/" + filename
         entry = files[relative]
@@ -103,7 +115,7 @@ def require_snapshot(facts):
                 and re.fullmatch("[0-9a-f]{64}", row["keys"])
                 and required | {"node", "containers"} <= row["services"].keys()
                 and all(len(item) == 4 and all(item) for item in row["services"].values())
-                and set(row["units"]) == {APP: {"agent", "nginx"}, DB: set(), MON: {"collector"}}[node]
+                and set(row["units"]) == {APP: {"agent", "nginx", "delivery"}, DB: set(), MON: {"collector"}}[node]
                 and type(row["forwarding"]) is bool, node + ":incomplete_snapshot")
         for item in row["units"].values():
             require({"digest", "raw", "label", "live", "pending", "checkpoint"} <= item.keys()
@@ -288,7 +300,7 @@ def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_run
 
 
 def managed(path, entry):
-    return (not entry["nodes"] or entry["unit"] == "replace" or
+    return (not entry["nodes"] or entry["unit"] == "replace" or path in bundle.FILES or
             path in ("infrastructure/monitoring/agent.yml", "infrastructure/monitoring/collector.yml",
                      "infrastructure/ansible/roles/application/templates/site.conf.j2") or
             path.endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml")))

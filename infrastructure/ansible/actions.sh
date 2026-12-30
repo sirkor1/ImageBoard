@@ -19,4 +19,4 @@ jq -e --arg expected "$IB_APPROVED" '
 ' "$report" >/dev/null
 jq -r '"fingerprint=\(.fingerprint)\nchanged=\(.changes | length > 0)"' "$report" >>"$GITHUB_OUTPUT"
 jq -r '"### demo · \(.result)\n\nПлан " + .fingerprint + "\n\nИзменений \(.changes|length)",
-       (.changes[] | "- \(.node) · \(.service) · \(.action)")' "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+       (.changes[] | "- \(.node) · \(.service) · \(.action) · \(.before // "running") → \(.after // "stopped")")' "$report" | tee -a "$GITHUB_STEP_SUMMARY"

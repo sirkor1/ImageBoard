@@ -7,6 +7,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ansible"))
+sys.path.append(str(HERE.parents[1] / "scripts/release"))
 
 from control import fingerprint
 from disk import check_space

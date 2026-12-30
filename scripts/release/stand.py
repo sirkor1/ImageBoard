@@ -10,7 +10,6 @@ from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 
 from images import validate
-from reports import count
 
 
 def wait_http(url, healthy=False, timeout=60):
@@ -34,6 +33,7 @@ def browser_count(total):
 
 
 def browser(env, container):
+    from reports import count
     tests = Path("tests/EndToEnd").resolve()
     cmd = ["mvn", "-B", "-ntp", "-Dgroups=browser", "-DexcludedGroups=", "clean", "test"]
     if container:

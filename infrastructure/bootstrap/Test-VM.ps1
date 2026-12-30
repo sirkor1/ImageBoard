@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$Cached)
+      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$Cached,
+      [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -11,7 +12,7 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
 }
 
 if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
-if ($Schema -and ($Actions -or $Cached)) { throw 'Для испытания SQL нужен свежий Migrator и только -Schema.' }
+if ($Schema -and $Actions) { throw 'Для испытания SQL укажите -Schema без -Actions.' }
 if ($Schema) { $Actions = $true }
 if ($Cached -and -not ($Matrix -or $Actions)) { throw 'Для кэша нужен -Matrix или -Actions.' }
 if ($Actions -and ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB)) {
@@ -21,7 +22,7 @@ if ($Matrix -and ($Install -or $Reconcile -or $Replace -or $RestoreDB)) {
     throw 'Для всей матрицы укажите только -Matrix.'
 }
 if ($Cached) {
-    $image = 'ib-lab:166'
+    $image = $CachedLab
 } else {
     docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
     if ($LASTEXITCODE) { throw 'Не удалось собрать Ansible.' }
@@ -29,6 +30,10 @@ if ($Cached) {
     if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
 }
 
+if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly) {
+    docker run --rm --pull never --network none $image sh -ec 'age --version && age-keygen --version' | Out-Null
+    if ($LASTEXITCODE) { throw 'В лабораторном образе нужны age и age-keygen. Пересоберите его или укажите -CachedLab.' }
+}
 $mounts = @()
 foreach ($directory in 'infrastructure','scripts/release','.github/actions','.github/workflows') {
     $source = Join-Path $root $directory
@@ -92,7 +97,9 @@ try {
         }
         $groups['release'] = foreach ($name in 'api','web','migrator') {
             $ref = "ib-${name}:dvp166"
-            if ($Cached) {
+            # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
+            if ($Schema -and $name -eq 'migrator') { $ref = 'ib-migrator:dvp181' }
+            if ($Cached -and -not ($Schema -and $name -eq 'migrator')) {
                 docker image inspect $ref --format '{{.Id}}' | Out-Null
             } else {
                 docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host

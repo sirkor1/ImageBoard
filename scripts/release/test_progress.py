@@ -67,3 +67,24 @@ class ReleaseProgress(unittest.TestCase):
             self.assertEqual(remote.failure_code(HTTPError("hidden", code, "", headers, None)), expected)
         self.assertEqual(remote.failure_code(TimeoutError()), 14)
         self.assertEqual(remote.failure_code(BlockingIOError()), 15)
+
+    def test_disconnect_after_container_switch_recovers_from_live_state(self):
+        ids = {"api": "first", "web": "second"}
+        observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        with patch.object(deploy, "deploy", side_effect=TimeoutError) as apply, \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "confirm", return_value=observed) as confirm, \
+                patch.object(deploy, "preflight", return_value=ids):
+            with self.assertRaises(TimeoutError):
+                deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(remote.status(self.root, "157")["next"], "retry_same")
+            proof = deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(proof["actual"], observed)
+            apply.assert_called_once()
+            confirm.assert_called_once()
+            (self.state / "pending-release.json").unlink()
+            other = dict(self.data, version="v1.0.1")
+            save(self.folder / "manifest.json", other)
+            with self.assertRaises(ValueError):
+                deploy.prepare(self.root, self.folder, other, "registry")

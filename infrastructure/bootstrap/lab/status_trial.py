@@ -84,7 +84,8 @@ def exercise():
             raw = base64.b64encode(json.dumps(request).encode()).decode()
             actual = inspect(nodes[APP], f"""
 set +e
-echo {raw} | base64 -d | runuser -u ib_release -- env SSH_ORIGINAL_COMMAND=imageboard /opt/imageboard/current/infrastructure/access/entry.sh staging 2>/dev/null
+echo {raw} | base64 -d | runuser -u ib_release -- env SSH_ORIGINAL_COMMAND=imageboard \
+  /opt/imageboard/current/infrastructure/access/entry.sh staging 2>/dev/null
 echo "exit=$?" """, "status").strip().splitlines()
             if scope == "infra-plan":
                 assert actual == ["exit=11"]

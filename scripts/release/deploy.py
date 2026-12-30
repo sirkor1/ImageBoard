@@ -183,10 +183,17 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
     inputs = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
               for name in ("manifest.json", "notes.md")}
     request = dict(run=data["run"], version=version, inputs=inputs)
+    receipts = state / "requests"
+    receipt = receipts / (hashlib.sha256(data["run"].encode()).hexdigest() + ".json")
+    if receipt.exists() and read(receipt) != request:
+        raise ValueError("Параметры запуска уже зафиксированы")
     resumed = pending.exists()
     if resumed and read(pending) != request:
         raise ValueError("Другой незавершённый выпуск")
     if not resumed and not folder.exists():
+        receipts.mkdir(exist_ok=True)
+        if not receipt.exists():
+            save(receipt, request)
         save(pending, request)
     if resumed or folder.exists():
         ids = preflight(root, data, repository)

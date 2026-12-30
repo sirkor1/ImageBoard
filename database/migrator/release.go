@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// Режим history читает только каталоги и истории. Goose не должен создавать таблицу при проверке.
 func release(ctx context.Context, root, mode string) error {
 	phases := []string{"bootstrap"}
 	for _, module := range modules {
@@ -56,51 +55,19 @@ func release(ctx context.Context, root, mode string) error {
 	if mode == "inspect" {
 		return inspect(ctx, phases, connections)
 	}
-	if mode == "history" {
-		applied := []string{}
-		for _, name := range phases {
-			schema := name
-			if name == "bootstrap" {
-				schema = "public"
-			}
-			var exists bool
-			db := connections[name]
-			if err := db.QueryRowContext(ctx, `
-                SELECT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
-                    WHERE n.nspname=$1 AND c.relname='goose_db_version')`, schema).Scan(&exists); err != nil {
-				return fmt.Errorf("каталог %s", name)
-			}
-			if !exists {
-				continue
-			}
-			// Имя схемы только из статического списка модулей.
-			rows, err := db.QueryContext(ctx, "SELECT version_id,is_applied FROM "+schema+".goose_db_version WHERE version_id > 0 ORDER BY version_id")
-			if err != nil {
-				return fmt.Errorf("история %s", name)
-			}
-			for rows.Next() {
-				var version int64
-				var up bool
-				if err := rows.Scan(&version, &up); err != nil || !up {
-					rows.Close()
-					return fmt.Errorf("неизвестное состояние %s", name)
-				}
-				applied = append(applied, fmt.Sprintf("%s/%d", name, version))
-			}
-			rows.Close()
-			if rows.Err() != nil {
-				return fmt.Errorf("неполная история %s", name)
-			}
-		}
-		if len(applied) == 0 {
-			var populated bool
-			err = owner.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_tables
-                WHERE schemaname NOT IN ('pg_catalog','information_schema') AND tablename <> 'goose_db_version')`).Scan(&populated)
-			if err != nil || populated {
-				return fmt.Errorf("непустая база без истории")
-			}
-		}
-		return json.NewEncoder(os.Stdout).Encode(applied)
+	plan, err := readPlan(ctx, root, phases, connections, mode != "history")
+	if err != nil {
+		return err
+	}
+	switch mode {
+	case "history":
+		return json.NewEncoder(os.Stdout).Encode(plan.Applied)
+	case "plan":
+		return json.NewEncoder(os.Stdout).Encode(plan)
+	case "release":
+		// Только после проверки историй всех фаз разрешены GRANT и Up.
+	default:
+		return fmt.Errorf("неизвестный режим выпуска")
 	}
 	for _, phase := range phases {
 		log.Printf("Migrate Up %s", phase)

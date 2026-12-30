@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from schema import catalog, current, digest, migrate, migrator, read, save
+from schema import catalog, current, digest, migrate, migrator, read, release_plan, save
 
 
 def docker(*args, **kwargs):
@@ -60,9 +60,9 @@ def sandbox():
 
 def approve_fixture(root, data):
     # Только одноразовая БД, созданная sandbox(). Не является подтверждением для APP-01.
-    state = root / "state/schema.json"
-    known = read(state) if state.exists() else {}
-    pending = sorted(set(data["schema"]) - set(known))
+    if not any(item["risk"] == "breaking" for item in data["schema"].values()):
+        return
+    _, pending = release_plan(root, data["images"]["migrator"], data["schema"])
     if any(data["schema"][k]["risk"] == "breaking" for k in pending):
         save(root / "approval.json", dict(
             plan=digest([root.name, data["sha"], data["schema"], pending]), point="fixture",

@@ -92,10 +92,16 @@ class DatabaseRecoveryTests(unittest.TestCase):
     def test_changed_migration_history_blocks_writes(self):
         import restore_db
         schema = {"bootstrap/42": {"hash": "expected"}}
-        with patch.object(restore_db, "inspect", side_effect=['["bootstrap/41"]', json.dumps(schema)]):
+        with patch.object(restore_db, "inspect", side_effect=['["bootstrap/41"]', json.dumps(schema)]) as inspect:
             with self.assertRaisesRegex(Blocked, "goose_history"):
                 restore_db.history(Mock(), dict(images={"migrator": "image"}, schema=schema),
                                    dict(root="/staging", project="demo"))
+
+        script = inspect.call_args_list[0].args[1]
+        self.assertIn("docker compose", script)
+        self.assertIn("migrator-ca.yml", script)
+        self.assertIn("migrator -phase history", script)
+        self.assertNotIn("docker run", script)
 
     def test_old_cursor_does_not_prove_new_feed_visibility(self):
         import restore_db

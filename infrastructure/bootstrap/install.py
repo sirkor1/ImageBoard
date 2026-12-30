@@ -109,7 +109,7 @@ def pack(directory, journal):
         for folder, files in (
             ("scripts/release", "deploy.py preview.py schema.py images.py candidate.py postgres.py stand.py "
                                 "reports.py identity.py publish.py"),
-            ("infrastructure/release", "app.yml postgres-ca.yml preview.yml migrations.json"),
+            ("infrastructure/release", "app.yml postgres-ca.yml preview.yml migrator.yml migrator-ca.yml migrations.json"),
         ):
             for name in files.split():
                 path = Path(folder) / name

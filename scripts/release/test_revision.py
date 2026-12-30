@@ -140,6 +140,9 @@ class Revision(unittest.TestCase):
                 (Path(cmd[cmd.index("--dir") + 1]) / name).write_bytes(body)
 
         def migrate(root, image, mode):
+            if mode == "plan":
+                target = read(root / "state/attempt.json")["schema"]
+                return dict(applied=history.copy(), pending=[k for k in target if k not in history])
             if mode == "release":
                 history[:] = list(read(root / "state/attempt.json")["schema"])
             return history.copy()
@@ -158,7 +161,7 @@ class Revision(unittest.TestCase):
                 patch.object(remote, "subprocess", wraps=subprocess) as commands, \
                 patch("revision.ORIGIN", self.src.as_uri()), \
                 patch("revision.PROTOCOL", "file"), \
-                patch("deploy.preflight", return_value=ids), patch("deploy.confirm", return_value=ids), \
+                patch("deploy.verify"), patch("deploy.preflight", return_value=ids), patch("deploy.confirm", return_value=ids), \
                 patch("deploy.actual", side_effect=lambda *a: live.copy()), \
                 patch("deploy.replace", side_effect=lambda _, data: live.update(sha=data["sha"])), \
                 patch("schema.migrator", side_effect=migrate), \

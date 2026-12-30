@@ -6,6 +6,16 @@
 
 При отказе мигратор указывает этап. Для ошибки PostgreSQL ищи `SQLSTATE`, для сбоя выполнения goose — `version`. Если сервер вернул `position`, отсчёт идёт с единицы от начала ошибочного оператора. Например, для `22P02` проверь преобразование типа в SQL-файле с указанной версией. Значение, которое не удалось преобразовать, может содержать персональные данные. Мигратор исключает из журнала текст ошибки сервера, SQL, реквизиты подключения и пути. Для межмодульного ключа остаётся направление между известными схемами.
 
+## Выпуск на APP
+
+Для проверки и применения используется один [образ Go](../infrastructure/release/migrator.Dockerfile) с SQL выбранной ревизии. [Одноразовый сервис Compose](../infrastructure/release/migrator.yml) подключается к внешней сети APP. Его запускает [команда выпуска](../scripts/release/schema.py). Вручную выполнять команды на VPS не требуется.
+
+- `-phase plan` возвращает JSON с массивами `applied` и `pending`. Идентификатор включает фазу и версию, например `users/20310101010101`. Порядок соответствует Up. На пустой базе проверка не создаёт таблицы.
+- `-phase release` повторно проверяет историю всех фаз до выдачи прав и запускает goose Up под раздельными ролями. Неизвестная версия, пропуск, повтор или запись с признаком отмены останавливают выпуск.
+- `-phase history` читает применённые версии для сверки с журналом, в том числе при возврате совместимого старого приложения. `-phase inspect` возвращает отпечатки объектов, истории и данных для сверки восстановления.
+
+[Правила допуска](../docs/specifications/0024-release.md#migrate-up) и журнал результата остаются ответственностью выпуска.
+
 ## Порядок запуска
 
 Мигратор использует Go 1.26 и библиотеку goose. Сначала миграции из [`bootstrap/`](bootstrap/) создают схемы `identity`, `users`, `communities`, `posts`, `comments`, `voting`, `moderation` и `reading_history` и ведут историю в `public.goose_db_version`. Затем последовательно применяются миграции [Identity](../src/Modules/Identity/Persistence/Migrations/), [Users](../src/Modules/Users/Persistence/Migrations/), [Communities](../src/Modules/Communities/Persistence/Migrations/), [Posts](../src/Modules/Posts/Persistence/Migrations/), [Comments](../src/Modules/Comments/Persistence/Migrations/), [Voting](../src/Modules/Voting/Persistence/Migrations/), [Moderation](../src/Modules/Moderation/Persistence/Migrations/) и [ReadingHistory](../src/Modules/ReadingHistory/Persistence/Migrations/) с отдельной историей `goose_db_version` в каждой схеме. Goose удерживает сеансовую advisory-блокировку PostgreSQL на время чтения истории и применения каждой группы. При закрытии соединения PostgreSQL освобождает блокировку.

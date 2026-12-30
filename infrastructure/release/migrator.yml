@@ -1,0 +1,15 @@
+services:
+  migrator:
+    image: ${MIGRATOR_IMAGE:?}
+    pull_policy: never
+    env_file:
+      - path: ${MIGRATOR_ENV:?}
+        format: raw
+    environment:
+      PGOPTIONS: -c lock_timeout=1s -c statement_timeout=240s
+    networks: [app]
+
+networks:
+  app:
+    external: true
+    name: ${APP_NETWORK:?}

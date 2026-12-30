@@ -38,14 +38,14 @@ var modules = []struct{ name, schema string }{
 
 func main() {
 	root := flag.String("root", "../..", "корень репозитория или каталога поставки с SQL")
-	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation, reading_history, release, history или inspect")
+	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation, reading_history, release, plan, history или inspect")
 	flag.Parse()
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(signals, 5*time.Minute)
 	defer cancel()
-	if *phase == "history" || *phase == "inspect" || *phase == "release" {
+	if *phase == "plan" || *phase == "history" || *phase == "inspect" || *phase == "release" {
 		if err := release(ctx, *root, *phase); err != nil {
 			log.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func run(ctx context.Context, root, phase string) error {
 
 func apply(ctx context.Context, root, phase string, db *sql.DB) error {
 	if phase == "all" || phase == "bootstrap" {
-		if err := migrate(ctx, db, os.DirFS(filepath.Join(root, "database/bootstrap")), "public.goose_db_version"); err != nil {
+		if err := migrate(ctx, db, root, "bootstrap"); err != nil {
 			return err
 		}
 	}
@@ -93,8 +93,7 @@ func apply(ctx context.Context, root, phase string, db *sql.DB) error {
 		if phase != "all" && phase != module.schema {
 			continue
 		}
-		directory := filepath.Join(root, "src", "Modules", module.name, "Persistence", "Migrations")
-		if err := migrate(ctx, db, os.DirFS(directory), module.schema+".goose_db_version"); err != nil {
+		if err := migrate(ctx, db, root, module.schema); err != nil {
 			return err
 		}
 	}
@@ -124,16 +123,43 @@ func databaseFailure(stage string, err error) error {
 	return errors.New(stage)
 }
 
-func migrate(ctx context.Context, db *sql.DB, migrations fs.FS, table string) error {
-	store, err := database.NewStore(database.DialectPostgres, table)
-	if err != nil {
-		return databaseFailure("подготовка истории "+table, err)
+func migrationStore(phase string) (database.Store, error) {
+	schema := phase
+	if phase == "bootstrap" {
+		schema = "public"
+	}
+	return database.NewStore(database.DialectPostgres, schema+".goose_db_version")
+}
+
+func providerFor(db *sql.DB, root, phase string, store database.Store) (*goose.Provider, error) {
+	var migrations fs.FS
+	if phase == "bootstrap" {
+		migrations = os.DirFS(filepath.Join(root, "database/bootstrap"))
+	} else {
+		for _, module := range modules {
+			if phase == module.schema {
+				migrations = os.DirFS(filepath.Join(root, "src", "Modules", module.name, "Persistence", "Migrations"))
+				break
+			}
+		}
+	}
+	if migrations == nil {
+		return nil, fmt.Errorf("неизвестный этап миграции")
 	}
 	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(migrationLockID))
 	if err != nil {
-		return databaseFailure("подготовка блокировки "+table, err)
+		return nil, databaseFailure("подготовка блокировки "+phase, err)
 	}
-	provider, err := goose.NewProvider("", db, migrations, goose.WithStore(store), goose.WithSessionLocker(locker))
+	return goose.NewProvider("", db, migrations, goose.WithStore(store), goose.WithSessionLocker(locker))
+}
+
+func migrate(ctx context.Context, db *sql.DB, root, phase string) error {
+	store, err := migrationStore(phase)
+	if err != nil {
+		return databaseFailure("подготовка истории "+phase, err)
+	}
+	table := store.Tablename()
+	provider, err := providerFor(db, root, phase, store)
 	if err != nil {
 		return databaseFailure("подготовка миграций "+table, err)
 	}

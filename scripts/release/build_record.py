@@ -45,7 +45,7 @@ def make_record(run, images, receipts):
     require(set(images) == {"images", "sha"} and images["sha"] == meta["sha"])
     validate(images, "ghcr.io/" + REPO.lower())
     files = manifest.build()
-    record = dict(format=1, **meta, images=images["images"], schema=catalog(),
+    record = dict(format=1, migratorPlan=1, **meta, images=images["images"], schema=catalog(),
                   reports=reports(meta, receipts),
                   url=f"https://github.com/{REPO}/actions/runs/{meta['run']}/attempts/{meta['attempt']}",
                   infrastructure=dict(format=1, sha256=digest(files), files=files))
@@ -57,8 +57,9 @@ def validate_build(record: dict, run: dict) -> None:
     try:
         require(run["status"] == "completed" and run["conclusion"] == "success")
         meta = source(run)
-        require(record.keys() == meta.keys() | {"format", "images", "reports", "url", "schema",
+        require(record.keys() == meta.keys() | {"format", "migratorPlan", "images", "reports", "url", "schema",
                                                 "infrastructure", "checksum"})
+        require(record["migratorPlan"] == 1)
         require(record["format"] == 1 and all(record[k] == v for k, v in meta.items()))
         require(record["checksum"] == digest({k: v for k, v in record.items() if k != "checksum"}))
         require(record["reports"] == reports(meta, record["reports"].values()))

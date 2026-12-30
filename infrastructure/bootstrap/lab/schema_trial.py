@@ -99,6 +99,11 @@ from pathlib import Path
 sys.path.insert(0,"scripts/release")
 import schema
 source = Path("/srv/imageboard/staging")
+if sys.argv[1] == "rollback_history":
+    import deploy
+    attempt = json.loads(base64.b64decode(sys.argv[2]))
+    assert deploy.rollback_schema(source, attempt) == schema.read(source / "state/schema.json")
+    sys.exit(0)
 if sys.argv[1] == "lock":
     # Временный журнал использует те же защищённые подключения к испытательной БД.
     root = Path(tempfile.mkdtemp()) / "staging"
@@ -139,7 +144,11 @@ def ddl_command(*values):
 
 def lock_trial(app, db, sql, plan):
     image = plan["manifest"]["images"]["migrator"]
-    inspect(app, "docker pull " + shlex.quote(image) + " >/dev/null", "online_image", timeout=240)
+    inspect(app, "! docker image inspect " + shlex.quote(image) + " >/dev/null 2>&1 || exit 1",
+            "cold_image")
+    attempt = base64.b64encode(json.dumps(plan["manifest"]).encode()).decode()
+    inspect(app, ddl_command("rollback_history", attempt), "rollback_history", timeout=360)
+    print("OK при возврате получен и проверен отсутствовавший Migrator попытки", flush=True)
     inspect(db, """docker exec -d -e PGAPPNAME=ib_lab_181 -u postgres ib-demo-db-database-1 \
 psql -XAtq -v ON_ERROR_STOP=1 -d imageboard_demo -c \
 'BEGIN; LOCK TABLE users.profiles IN ACCESS SHARE MODE; SELECT pg_sleep(180); COMMIT;'""", "lock")
@@ -194,6 +203,13 @@ def exercise(start="request"):
 
             if start == "request":
                 before = trial.snapshot(nodes)
+                base = json.loads(inspect(app, f"cat {STATE}/current.json", "installed"))
+                restore_db.history(app, base, app.inventory["all"]["vars"]["profiles"]["demo"])
+                old = json.loads(json.dumps(plan))
+                del old["manifest"]["build"]["migratorPlan"]
+                trial.invoke(ssh, entries, "promote", RUN, control, expected=10, checksum=digest(old),
+                             plan=base64.b64encode(json.dumps(old).encode()).decode())
+                print("OK история восстановления через Compose и отказ старой сборке до записи", flush=True)
                 promote(18)
                 assert status()["next"] != "hold"
                 inspect(app, f"test ! -e {STATE}/schema-request.json && test ! -e {STATE}/pending-release.json",

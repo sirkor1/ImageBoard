@@ -145,6 +145,13 @@ def record_event(state, event):
     print(json.dumps(event))
 
 
+def rollback_schema(root, attempt):
+    # После замены APP на узле может остаться только комплект выбранной версии.
+    image = attempt["images"]["migrator"]
+    verify(image, attempt["sha"])
+    return current(root, image)
+
+
 def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
@@ -161,7 +168,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
         if rollback_run:
             latest = read(attempt)
             validate(latest, repository)
-            live_schema = current(root, latest["images"]["migrator"])
+            live_schema = rollback_schema(root, latest)
             if not compatible(data["schema"], live_schema):
                 raise ValueError("Схема несовместима с выбранной версией")
             replace(root, data)

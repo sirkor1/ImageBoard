@@ -72,7 +72,7 @@ def recover(root, data, repository, run, failed_run, delivery):
         attempt = data
     started = int(time.time())
     ids = deploy.preflight(root, data, repository, rollback=True)
-    schema = deploy.current(root, attempt["images"]["migrator"])
+    schema = deploy.rollback_schema(root, attempt)
     require(compatible(data["schema"], schema))
     before = deploy.actual(root, data)
     require(set(before) == {"api", "web"} and all(

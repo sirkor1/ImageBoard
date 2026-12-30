@@ -38,7 +38,7 @@ class Recovery(unittest.TestCase):
                          for k, v in self.ids.items()}
         for name, value in (("preflight", self.ids), ("actual", self.original),
                             ("current", self.live["schema"]), ("confirm", self.original),
-                            ("migrate", None), ("replace", None)):
+                            ("verify", "migrator"), ("migrate", None), ("replace", None)):
             hook = patch.object(deploy, name, return_value=value)
             setattr(self, name, hook.start())
             self.addCleanup(hook.stop)
@@ -72,6 +72,7 @@ class Recovery(unittest.TestCase):
             self.recover("13")
         self.assertTrue(self.pending.exists())
         self.recover()
+        self.verify.assert_called_once_with(self.live["images"]["migrator"], self.live["sha"])
         self.assertFalse(self.pending.exists())
         self.replace.assert_not_called()
         self.migrate.assert_not_called()
@@ -101,6 +102,7 @@ class Recovery(unittest.TestCase):
         self.confirm.side_effect = None
         self.recover()
         self.replace.assert_called_once()
+        self.verify.assert_called_with(self.new["images"]["migrator"], self.new["sha"])
         self.migrate.assert_not_called()
         self.assertEqual(read(self.state / "current.json"), self.live)
         self.assertFalse(self.pending.exists())

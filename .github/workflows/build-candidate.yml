@@ -1,0 +1,135 @@
+name: Build Candidate
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/run-tests.yml
+    with:
+      sha: ${{ github.sha }}
+
+  infrastructure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/check-infrastructure
+      - id: complete
+        run: echo "receipt=infrastructure:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [tests, infrastructure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - name: Проверить источник и полноту этой попытки
+        env:
+          CHECKS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }}
+        run: |
+          test "$GITHUB_REPOSITORY" = sirkor1/ImageBoard
+          test "$GITHUB_REF_PROTECTED" = true
+          for group in verify sql docs web java infrastructure; do
+            grep -Fwq "$group:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" <<< "$CHECKS"
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-images
+        with:
+          token: ${{ github.token }}
+      - id: images
+        run: echo "images=$(jq -c . images.json)" >> "$GITHUB_OUTPUT"
+
+  candidate:
+    needs: [tests, infrastructure, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+      digest: ${{ steps.archive.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить три образа по digest и метке ревизии
+        env:
+          IMAGES: ${{ needs.build.outputs.images }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset REGISTRY_TOKEN
+          printf '%s' "$IMAGES" > images.json
+          python3 -B scripts/release/build_record.py check
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: tests/EndToEnd/pom.xml
+      - name: Install Chromium
+        run: >-
+          mvn -B -ntp -f tests/EndToEnd/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.0:java
+          -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.classpathScope=test
+          "-Dexec.args=install --with-deps chromium"
+      - name: PostgreSQL 18 and real Web
+        id: stand
+        run: |
+          python3 -B scripts/release/stand.py images.json "ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "receipt=stand:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: stand-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            artifacts/stand/
+            tests/EndToEnd/target/surefire-reports/TEST-*.xml
+      - name: Rehearse Migrate Up with separate roles
+        id: migrations
+        run: |
+          python3 -B scripts/release/rehearse.py images.json
+          echo "receipt=migrations:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Зафиксировать проверенный комплект без резерва версии
+        env:
+          RECEIPTS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }} ${{ steps.stand.outputs.receipt }} ${{ steps.migrations.outputs.receipt }}
+          EXPECTED: ${{ needs.build.outputs.images }}
+        run: |
+          test "$(cat images.json)" = "$EXPECTED"
+          python3 -B scripts/release/build_record.py record
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build-${{ github.sha }}-${{ github.run_attempt }}
+          path: build.json
+          if-no-files-found: error
+      - name: Показать идентификатор кандидата
+        env:
+          ID: ${{ steps.archive.outputs.artifact-id }}
+          DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: |
+          [[ "$ID" =~ ^[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          {
+            echo "### $GITHUB_SHA · запуск $GITHUB_RUN_ID · попытка $GITHUB_RUN_ATTEMPT"
+            echo "Артефакт $ID · SHA-256 $DIGEST"
+            jq -r '.images | to_entries[] | "- " + .key + " · " + .value' build.json
+          } >> "$GITHUB_STEP_SUMMARY"

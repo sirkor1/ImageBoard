@@ -3,6 +3,9 @@ name: ImageBoard CI
 on:
   pull_request:
   workflow_call:
+    outputs:
+      receipts:
+        value: ${{ jobs.verify.outputs.receipt }} ${{ jobs.sql.outputs.receipt }} ${{ jobs.docs.outputs.receipt }} ${{ jobs.web.outputs.receipt }}
     inputs:
       sha:
         type: string
@@ -19,6 +22,8 @@ jobs:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'verify'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,14 +58,18 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: dotnet-results
+          name: dotnet-results-${{ github.run_attempt }}
           path: artifacts/*/*.trx
           if-no-files-found: error
+      - id: complete
+        run: echo "receipt=verify:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   sql:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'sql'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,11 +90,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = (Join-Path (go env GOPATH) bin) + [IO.Path]::PathSeparator + $env:PATH
           ./scripts/check-migrations.ps1 -BaseRef HEAD^1
+      - id: complete
+        run: echo "receipt=sql:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   docs:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,6 +110,8 @@ jobs:
         shell: pwsh
         run: ./scripts/check-docs.ps1
       - run: python3 -B -m unittest discover -s scripts/release -v
+      - id: complete
+        run: echo "receipt=docs:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   web:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'web'
@@ -108,6 +123,8 @@ jobs:
         working-directory: frontend/web
     env:
       NEXT_TELEMETRY_DISABLED: '1'
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,12 +155,18 @@ jobs:
         shell: bash
 
       - name: Test counts
-        run: grep 'выполнено' functional.log production.log | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        run: |
+          for file in functional.log production.log; do
+            grep -E 'выполнено [1-9][0-9]*,' "$file" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: web-results
+          name: web-results-${{ github.run_attempt }}
           path: |
             frontend/web/functional.log
             frontend/web/production.log
           if-no-files-found: error
+      - id: complete
+        run: echo "receipt=web:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

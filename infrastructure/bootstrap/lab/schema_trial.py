@@ -151,7 +151,8 @@ def exercise(start="request"):
             report = (LAB / "signed").read_text()
             if start != "reconcile":
                 with ThreadPoolExecutor() as pool:
-                    task = pool.submit(promote, 137)
+                    # При завершении удалённой команды сигналом клиент OpenSSH сообщает потерю сеанса.
+                    task = pool.submit(promote, 255)
                     for _ in range(160):
                         if task.done():
                             task.result()
@@ -172,7 +173,12 @@ kill -KILL "$pid" """, "disconnect")
             trial.invoke(ssh, entries, "rollback", RUN+10, control, workflow="rollback", version="v1.2.3", fail=True)
             review("reconcile", RUN+11, "AAAA", 17)
             assert status()["next"] == "review_schema"
-            assert sql("SELECT count(*) FROM users.goose_db_version WHERE version_id=20310101010101") == "1"
+            for _ in range(60):
+                if sql("SELECT count(*) FROM users.goose_db_version WHERE version_id=20310101010101") == "1":
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError("Не завершилась запись goose")
             sql("UPDATE posts.posts SET is_hidden=true")
             review("reconcile", RUN+12, report, 17)
             sql("UPDATE posts.posts SET is_hidden=false")

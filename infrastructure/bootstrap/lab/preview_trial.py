@@ -236,6 +236,30 @@ traffic.public(root, old, "primary")
     print("OK возврат из-за ошибок Nginx и снятие кандидата без фиктивной истории", flush=True)
 
 
+def fail_temporary(nodes, candidate, probe):
+    # Проверка после реальной потери ответа и отказа обслуживающего контейнера.
+    app = nodes[APP]
+    with reconcile.environment_lock(app):
+        execute(app, """
+import traffic
+ids = {k:preview.inspect("image", v)["Id"] for k,v in data["images"].items()}
+old = deploy.read(root / "state/current.json")
+assert traffic.command("status") == "temporary"
+preview.docker("stop", preview.PROJECT + "-api-1", timeout=45)
+try:
+    traffic.switch(root, data, ids, data["run"])
+except ValueError as exc:
+    assert str(exc) == "switch_pair"
+else:
+    raise AssertionError
+assert not (root/"switch.json").exists() and not (root/"preview.json").exists()
+assert deploy.read(root / "state/current.json") == old
+traffic.public(root, old, "primary")
+""", candidate)
+    recovery.check_probe("lab.invalid", probe)
+    print("OK отказ временной пары после обрыва, возврат на исходную версию", flush=True)
+
+
 def exercise():
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
     actions_trial.issuer()
@@ -257,6 +281,8 @@ def exercise():
             reboot(app, probe)
             assert trial.source(app) == [a, b]
             restore_route(nodes, candidate, probe)
+            interrupt(nodes, candidate, probe)
+            fail_temporary(nodes, candidate, probe)
             with trial.staging(app) as ssh:
                 trial.release(ssh, nodes, entries, "v1.2.4", "v1.2.3", 1820, a, b, refs[a])
             recovery.check_probe("lab.invalid", probe)

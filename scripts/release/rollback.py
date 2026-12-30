@@ -79,7 +79,9 @@ def recover(root, data, repository, run, failed_run, delivery):
     require(set(before) == {"api", "web"} and all(
         before[k]["ref"] in (data["images"][k], attempt["images"][k]) for k in before))
     running = all(before[k] == dict(ref=data["images"][k], id=ids[k], status="running") for k in before)
-    require(running or attempt["run"] == failed)
+    # На демостенде незавершённое переключение продолжает только его владелец.
+    # Прекращение запроса допустимо при подтверждённой исходной паре.
+    require(running or (root != deploy.preview.ROOT and attempt["run"] == failed))
     if completed:
         require(running and deploy.confirm(root, data, ids) == last["actual"])
     else:

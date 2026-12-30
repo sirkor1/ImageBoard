@@ -117,7 +117,7 @@ def replace(root, data):
 
 def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
-    if (state / "current.json").exists():
+    if (state / "current.json").exists() and not (root / "switch.json").exists():
         save(state / "previous.json", read(state / "current.json"))
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     if (not initial and root == preview.ROOT and (state / "current.json").exists()
@@ -129,7 +129,7 @@ def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     replace(root, data)
 
 
-def confirm(root, data, ids):
+def confirm(root, data, ids, *, finishing=None):
     config = checked_config(root)
     for route in ("live", "ready"):
         wait_http(f"http://127.0.0.1:{config['apiPort']}/health/{route}", healthy=True)
@@ -140,7 +140,10 @@ def confirm(root, data, ids):
             raise ValueError(f"Фактический образ {k} не совпадает с манифестом")
     if root == preview.ROOT:
         import traffic
-        if (root / "switch.json").exists() or traffic.command("status") != "primary":
+        if (root / "switch.json").exists() and (not finishing or
+                traffic.begin(root, data, finishing)["phase"] != "cleanup"):
+            raise ValueError("switch_pending")
+        if traffic.command("status") != "primary":
             raise ValueError("switch_pending")
         if preview.inspect("image", ids["api"])["Config"]["Labels"].get("io.imageboard.switch") == "1":
             traffic.public(root, data, "primary")
@@ -179,7 +182,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             live_schema = rollback_schema(root, latest)
             if not compatible(data["schema"], live_schema):
                 raise ValueError("Схема несовместима с выбранной версией")
-            if root == preview.ROOT and previous != data:
+            if root == preview.ROOT and (previous != data or (root / "switch.json").exists()):
                 import traffic
                 traffic.switch(root, data, ids, rollback_run)
             elif root != preview.ROOT:
@@ -187,8 +190,14 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
         else:
             save(attempt, data)
             install(root, data, reviewed_schema=reviewed_schema, initial=initial, ids=ids)
-        event["actual"] = confirm(root, data, ids)
-        save(state / "current.json", data)
+        journal = root / "switch.json"
+        if root == preview.ROOT and journal.exists():
+            event["actual"] = confirm(root, data, ids, finishing=event["run"])
+            save(state / "current.json", data)
+            journal.unlink()
+        else:
+            event["actual"] = confirm(root, data, ids)
+            save(state / "current.json", data)
         event["result"] = "verified"
         event["actualVersion"] = data["version"]
     finally:

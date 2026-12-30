@@ -67,36 +67,43 @@ def observe(root, data, route):
     print("Nginx", route, json.dumps(sample), flush=True)
 
 
+def extract_assets(stage, container):
+    total = count = 0
+    with tempfile.TemporaryFile(dir=stage.parent) as archive:
+        subprocess.run(["docker", "cp", container + ":/app/.next/static/.", "-"],
+                       stdout=archive, check=True, timeout=60)
+        check(archive.tell() <= 128 * 1024**2, "switch_assets")
+        archive.seek(0)
+        with tarfile.open(fileobj=archive, mode="r:") as files:
+            for member in files:
+                name = Path(member.name)
+                check(not name.is_absolute() and ".." not in name.parts, "switch_path")
+                if member.isdir():
+                    continue
+                check(member.isfile(), "switch_asset_type")
+                if name.suffix not in {".js", ".css", ".woff", ".woff2", ".ttf", ".png", ".webp", ".svg"}:
+                    continue
+                total += member.size
+                count += 1
+                check(total <= 128 * 1024**2 and count <= 10000, "switch_assets")
+                path = stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.is_file():
+                    continue
+                with files.extractfile(member) as src, path.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                path.chmod(0o644)
+    check(count > 0, "switch_assets")
+
+
 def preserve():
     # Только публичные файлы Next.js. Не распаковываем ссылки, устройства и пути вне static.
     base = Path("/var/cache/imageboard/_next")
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         stage = Path(tmp) / "static"
         stage.mkdir(mode=0o755)
-        total = count = 0
-        with tempfile.TemporaryFile(dir=tmp) as archive:
-            subprocess.run(["docker", "cp", "ib-demo-app-web-1:/app/.next/static/.", "-"],
-                           stdout=archive, check=True, timeout=60)
-            check(archive.tell() <= 128 * 1024**2, "switch_assets")
-            archive.seek(0)
-            with tarfile.open(fileobj=archive, mode="r:") as files:
-                for member in files:
-                    name = Path(member.name)
-                    check(not name.is_absolute() and ".." not in name.parts, "switch_path")
-                    if member.isdir():
-                        continue
-                    check(member.isfile(), "switch_asset_type")
-                    if name.suffix not in {".js", ".css", ".woff", ".woff2", ".ttf", ".png", ".webp", ".svg"}:
-                        continue
-                    total += member.size
-                    count += 1
-                    check(total <= 128 * 1024**2 and count <= 10000, "switch_assets")
-                    path = stage / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    with files.extractfile(member) as src, path.open("xb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    path.chmod(0o644)
-        check(count > 0, "switch_assets")
+        for container in ("ib-demo-app-web-1", preview.PROJECT + "-web-1"):
+            extract_assets(stage, container)
         for directory, _, _ in os.walk(stage):
             os.chmod(directory, 0o755)
         live = base / "static"
@@ -115,6 +122,9 @@ def begin(root, data, run):
     if not path.exists():
         save(path, dict(key, phase="prepare"))
     job = read(path)
+    # Обрыв после сохранения current, до удаления журнала. Только тот же запрос.
+    if job["phase"] == "cleanup" and old == data:
+        key["previous"] = job["previous"]
     check(job == dict(key, phase=job["phase"]), "switch_conflict")
     return job
 
@@ -153,9 +163,9 @@ def prepare(root, old, data, ids):
           "switch_runtime")
     check_pair(root, old, validated_old(root, old))
     public(root, old, "primary")
-    preserve()
     preview.start(root, data, ids, serving=True)
     check_temporary(root, data, ids)
+    preserve()
 
 
 def finish(root, data, success):
@@ -164,7 +174,8 @@ def finish(root, data, success):
     preview.consumers(root, data, paired=False)
     if success:
         preview.remember(root, data)
-    (root / "switch.json").unlink()
+    else:
+        (root / "switch.json").unlink()
 
 
 def switch(root, data, ids, run):
@@ -193,25 +204,26 @@ def switch(root, data, ids, run):
     if job["phase"] in ("restore", "return"):
         restore()
         raise ValueError("switch_restored")
-    if job["phase"] == "prepare":
+    fresh = job["phase"] == "prepare"
+    if fresh:
         try:
             prepare(root, old, data, ids)
         except Exception:
             finish(root, data, False)
             raise
         phase("temporary")
-    elif job["phase"] in ("temporary", "replace", "primary"):
-        check_temporary(root, data, ids)
     try:
         if job["phase"] in ("temporary", "replace"):
+            if not fresh:
+                check_temporary(root, data, ids)
             move("temporary")
             observe(root, data, "temporary")
             phase("replace")
             deploy.replace(root, data)
-            check_pair(root, data, ids)
-            preview.consumers(root, data, paired=True)
             phase("primary")
         if job["phase"] == "primary":
+            check_pair(root, data, ids)
+            preview.consumers(root, data, paired=True)
             move("primary")
             observe(root, data, "primary")
             phase("cleanup")

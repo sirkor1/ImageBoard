@@ -61,6 +61,56 @@ class Switch(unittest.TestCase):
             move.assert_not_called()
             finish.assert_not_called()
 
+    def test_preserve_static_from_both_web_images_including_failed_candidate(self):
+        import io
+        import tarfile
+
+        def copy(args, stdout, **kwargs):
+            with tarfile.open(fileobj=stdout, mode="w") as archive:
+                for name in ("shared.js", "b.js" if "preview" in args[2] else "a.js"):
+                    entry = tarfile.TarInfo(name)
+                    entry.size = 1
+                    archive.addfile(entry, io.BytesIO(b"x"))
+
+        with patch.object(traffic.subprocess, "run", copy):
+            for container in ("old", "preview"):
+                traffic.extract_assets(self.root, container)
+        self.assertEqual({path.name for path in self.root.glob("*.js")}, {"shared.js", "a.js", "b.js"})
+
+    def test_dead_temporary_pair_after_interruption_returns_to_old_version(self):
+        job = traffic.begin(self.root, self.after, "next")
+        save(self.root / "switch.json", dict(job, phase="temporary"))
+        with patch.object(traffic, "check_temporary", side_effect=ValueError("dead")), \
+                patch.object(traffic, "validated_old"), patch.object(traffic, "check_pair"), \
+                patch.object(traffic, "move") as move, patch.object(traffic, "observe") as observe, \
+                patch.object(traffic, "finish") as finish:
+            with self.assertRaisesRegex(ValueError, "dead"):
+                traffic.switch(self.root, self.after, {}, "next")
+            move.assert_called_once_with("primary")
+            observe.assert_called_once_with(self.root, self.before, "primary")
+            finish.assert_called_once_with(self.root, self.after, False)
+
+    def test_resuming_primary_checks_warm_pair_first(self):
+        job = traffic.begin(self.root, self.after, "next")
+        save(self.root / "switch.json", dict(job, phase="primary"))
+        with patch.object(traffic, "check_temporary"), patch.object(traffic, "move") as move, \
+                patch.object(traffic, "check_pair", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                traffic.switch(self.root, self.after, {}, "next")
+            move.assert_not_called()
+
+    def test_switch_survives_interruption_on_either_side_of_current(self):
+        job = traffic.begin(self.root, self.after, "rollback")
+        save(self.root / "switch.json", dict(job, phase="cleanup"))
+        with patch.object(traffic, "command", return_value="primary"), patch("preview.stop"), \
+                patch("preview.consumers"), patch.object(traffic, "check_pair"), patch.object(traffic, "public"):
+            traffic.switch(self.root, self.after, {}, "rollback")
+            self.assertTrue((self.root / "switch.json").exists())
+            save(self.root / "state/current.json", self.after)
+            with self.assertRaisesRegex(ValueError, "switch_conflict"):
+                traffic.begin(self.root, self.after, "other")
+            self.assertEqual(traffic.begin(self.root, self.after, "rollback")["previous"], self.before)
+
     def test_interrupted_cleanup_checks_primary_and_never_switches_again(self):
         job = traffic.begin(self.root, self.after, "next")
         save(self.root / "switch.json", dict(job, phase="cleanup"))

@@ -90,7 +90,11 @@ def register(machines, state, lock, files, installed, plan_only, approve, *, ret
             node.apply_role(stage, install_id=journal["id"])
         if settings:
             staging(nodes[APP], settings)
-        reconcile.preserved(facts, reconcile.snapshot(nodes, demo, files, journal), [])
+        after = reconcile.snapshot(nodes, demo, files, journal)
+        if "enable_releases" in settings:
+            for name in ("staging", "registry", "reviewer"):
+                facts[APP]["generations"][name] = after[APP]["generations"][name]
+        reconcile.preserved(facts, after, [])
         save(state / "actions.json", lock, inputs)
     return dict(report, result="verified")
 

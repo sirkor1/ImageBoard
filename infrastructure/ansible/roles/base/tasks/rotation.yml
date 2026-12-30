@@ -1,0 +1,23 @@
+---
+- name: Проверить полномочия владельца и получателя
+  ansible.builtin.assert:
+    that:
+      - target == 'demo' and ansible_user == 'ib_infra'
+      - inventory_hostname in ['APP-01', 'DB-01']
+      - rotation_kind in ['fence', 'postgres-api', 'postgres-tls', 'registry', 'staging']
+      - inventory_hostname == 'APP-01' or rotation_kind in ['postgres-api', 'postgres-tls']
+      - not ansible_check_mode
+- name: Выполнить один шаг с данными только этого узла
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - -c
+      - "{{ lookup('ansible.builtin.file', playbook_dir + '/../bootstrap/rotate_node.py') }}"
+    stdin: >-
+      {{ {'node':inventory_hostname, 'kind':rotation_kind, 'step':rotation_step, 'data':rotation_data,
+          'root':profile.root, 'project':profile.project, 'db':profile.database, 'db_ip':db_ip,
+          'port':profile.db_port, 'device':vpn_interface} | to_json }}
+  no_log: true
+  diff: false
+  changed_when: rotation_step not in ['verify', 'confirm']

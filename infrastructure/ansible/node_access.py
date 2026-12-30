@@ -108,6 +108,7 @@ def main():
     authenticate(SCOPES[user], request, request["workflow"])
     op = request["operation"]
     profile = cfg["profile"]
+    check(cfg["node"] != "APP-01" or not Path("/etc/imageboard-release/rotation").exists())
     if op == "observe":
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
                                        cfg["address"], json.dumps(profile)], timeout=130)

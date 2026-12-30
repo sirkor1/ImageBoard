@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$Cached,
+      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
@@ -11,6 +11,7 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($RotateOnly -and (-not $Actions -or $ReleaseOnly -or $Schema)) { throw 'Для ротации укажите только -Actions -RotateOnly.' }
 if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
 if ($Schema -and $Actions) { throw 'Для испытания SQL укажите -Schema без -Actions.' }
 if ($Schema) { $Actions = $true }
@@ -30,7 +31,7 @@ if ($Cached) {
     if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
 }
 
-if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly) {
+if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly -or $RotateOnly) {
     docker run --rm --pull never --network none $image sh -ec 'age --version && age-keygen --version' | Out-Null
     if ($LASTEXITCODE) { throw 'В лабораторном образе нужны age и age-keygen. Пересоберите его или укажите -CachedLab.' }
 }
@@ -76,6 +77,7 @@ try {
     $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
     if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+        if ($RotateOnly) { $module = 'lab.rotation_trial' }
         if ($Schema) { $module = 'lab.schema_trial' }
         if ($ReleaseOnly) { $module = 'lab.release_trial' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')

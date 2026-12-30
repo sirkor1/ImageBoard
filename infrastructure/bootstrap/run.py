@@ -79,8 +79,10 @@ def confirm_access(report):
 
 
 def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=False, trust=None) -> dict:
+    if trust != "rotate" and not example:
+        require(not (STATE / "rotation.json").exists(), "rotation_pending")
     if trust:
-        require(mode == "Reconcile" and not example and trust in ("register", "retire")
+        require(mode == "Reconcile" and not example and trust in ("register", "retire", "rotate")
                 and (INPUT / "access.yml").is_file(), "operator_required")
     if example and not plan_only:
         raise Blocked("example_read_only")
@@ -152,6 +154,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             from reconcile import reconcile
 
             def complete(lock, machines, report):
+                if trust == "rotate":
+                    from rotation import rotate
+                    return rotate(machines, INPUT, STATE, lock, files, plan_only, confirm_reconcile)
                 if trust:
                     from actions import register
                     return register(machines, STATE, lock, files, installed, plan_only, confirm_reconcile,
@@ -189,6 +194,7 @@ def main():
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--example", action="store_true")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--rotate", dest="trust", action="store_const", const="rotate")
     group.add_argument("--register-actions", dest="trust", action="store_const", const="register")
     group.add_argument("--retire-controller", dest="trust", action="store_const", const="retire")
     args = parser.parse_args()

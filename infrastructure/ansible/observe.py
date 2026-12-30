@@ -1,5 +1,6 @@
 """Только чтение. Передаётся по SSH без установки на диск и без вывода переменных Docker."""
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import pwd
@@ -76,6 +77,33 @@ def settings(unit, path, row=None):
     return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state)
 
 
+def generations(folder):
+    # Отдельные привязки потребителей. Ключ HMAC остаётся на узле.
+    groups = {"telemetry": ["cert.pem", "ca.pem", "key.pem"]}
+    if app:
+        groups.update(api=["api.env"], migrations=["roles.env"], postgres_tls=["pg-ca.pem"],
+                      registry=["/etc/imageboard-release/config.json"],
+                      staging=["/etc/ssh/imageboard/ib_release", "/etc/wireguard/wg0.conf"],
+                      reviewer=["/etc/imageboard-release/review.pub"],
+                      recovery=["/etc/imageboard-recovery/send", "/etc/imageboard-recovery/recipient"])
+    elif db:
+        groups.update(roles=["roles.env"], postgres_tls=["server.key", "server.crt"],
+                      admin=["postgres"], exporter=["exporter"], backup=["backup"])
+    else:
+        groups.update(dashboard=["grafana"], notifications=["telegram"])
+    key = hashlib.sha256(b"imageboard/input-version/v1" + regular(folder / "key.pem")).digest()
+    result = {}
+    for consumer, names in groups.items():
+        mac = hmac.new(key, consumer.encode(), "sha256")
+        for name in names:
+            path = folder / name
+            check(not path.is_symlink(), "linked_input")
+            mac.update(name.encode())
+            mac.update(hashlib.sha256(regular(path)).digest() if path.exists() else b"absent")
+        result[consumer] = mac.hexdigest()
+    return result
+
+
 def collect():
     expected_owner = "ib_release" if app else "root"
     check(owner(root) == expected_owner and root.resolve() == root and owner(root / "state") == expected_owner,
@@ -118,6 +146,7 @@ def collect():
           and all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in files), "secrets")
     if not db:
         check(all(regular(mon / "tls" / name) == regular(secret_dir / name) for name in certs), "tls_source")
+    result["generations"] = generations(secret_dir)
     result["keys"] = digest(b"".join(p.name.encode() + regular(p) for p in files))
     if app or db:
         result["volume"] = volume(rows, profile["keys"] if app else profile["db_volume"],

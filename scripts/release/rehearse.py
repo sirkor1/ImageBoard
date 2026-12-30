@@ -84,9 +84,13 @@ def failure_and_retry(data):
         image = data["images"]["migrator"]
         actual = migrator(root, image, "history")
         assert {k.split("/")[0] for k in actual} == {"bootstrap", "identity"}
-        assert set(actual) == set(read(root / "state/schema.json"))
+        assert not (root / "state/schema.json").exists()
         assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='users' AND tablename='profiles'") == "0"
-        (root / "state/uncertain.json").unlink()
+        # Имитация подтверждения только для созданной выше одноразовой БД с известной точкой отказа.
+        state = root / "state"
+        assert read(state / "uncertain.json")["source"] == {}
+        save(state / "schema.json", {k: data["schema"][k] for k in actual})
+        (state / "uncertain.json").replace(state / "fixture-failure.json")
         approve_fixture(root, data)
         sql("""DROP EVENT TRIGGER block_users;
             SET ROLE imageboard_api;

@@ -1,0 +1,56 @@
+name: Schema Approval
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [approve, hold, cancel, reconcile]
+        description: hold останавливает API, cancel отменяет ожидание до DDL
+        required: true
+      version:
+        type: string
+        description: Версия vX.Y.Z из плана Create Release
+        required: true
+      checksum:
+        type: string
+        description: Отпечаток плана Create Release
+        required: true
+      report:
+        type: string
+        description: Подписанный отчёт восстановления для approve или reconcile
+
+permissions: {}
+concurrency:
+  group: imageboard-staging
+  cancel-in-progress: false
+
+jobs:
+  schema:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 32
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wireguard
+        env:
+          ACTION: ${{ inputs.action }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED: ${{ inputs.checksum }}
+          REPORT: ${{ inputs.report }}
+        with:
+          scope: staging
+          operation: schema
+          endpoint: ${{ vars.WG_ENDPOINT }}
+          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
+          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}

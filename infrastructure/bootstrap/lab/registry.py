@@ -1,5 +1,6 @@
 """Только чтение локального OCI-архива через HTTPS. Запускается в --network none."""
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -34,9 +35,26 @@ def registry():
     return refs
 
 
-def serve(content, address, revisions=()):
+def layer(content, path, sql):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        name, raw = sql
+        item = tarfile.TarInfo("sql/" + name)
+        item.size = len(raw)
+        archive.addfile(item, io.BytesIO(raw))
+    raw = buffer.getvalue()
+    value = "sha256:" + hashlib.sha256(raw).hexdigest()
+    file = LAB / value
+    file.write_bytes(raw)
+    mime = "application/vnd.oci.image.layer.v1.tar"
+    content[path + "/blobs/" + value] = file, mime
+    return dict(digest=value, size=len(raw), mediaType=mime)
+
+
+def serve(content, address, revisions=(), *, sql=None):
     refs = {}
-    with tarfile.open("/images/release.tar") as source:
+    fixture = Path("/images/schema.tar")
+    with tarfile.open(fixture if sql and fixture.is_file() else "/images/release.tar") as source:
         for record in json.load(source.extractfile("index.json"))["manifests"]:
             image = record["annotations"]["io.containerd.image.name"].split("/")[-1]
             name = image.split(":")[0].removeprefix("ib-")
@@ -59,7 +77,12 @@ def serve(content, address, revisions=()):
                 # У двух сборок одинаковые слои, разные метки исходной ревизии и digest.
                 cfg = json.loads((LAB / manifest["config"]["digest"]).read_bytes())
                 cfg["config"]["Labels"]["org.opencontainers.image.revision"] = sha
-                updated = dict(manifest, config=store(content, path + "/blobs/", manifest["config"], cfg))
+                layers = manifest["layers"].copy()
+                if sql and name == "migrator":
+                    layers.append(layer(content, path, sql))
+                    cfg["rootfs"]["diff_ids"].append(layers[-1]["digest"])
+                    cfg.setdefault("history", []).append({"created_by": "lab"})
+                updated = dict(manifest, layers=layers, config=store(content, path + "/blobs/", manifest["config"], cfg))
                 item = store(content, path + "/manifests/", record, updated)
                 refs.setdefault(sha, {})[name] = "ghcr.io" + path[3:] + "@" + item["digest"]
 

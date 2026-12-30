@@ -29,14 +29,14 @@ GIT = "192.0.2.252"
 OCI = "192.0.2.253"
 
 
-def source(app):
+def source(app, root=ROOT):
     # Отдельный одноразовый Git с одними SQL. В каталог команды APP файлы не попадают.
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as archive:
         for pattern in ("database/bootstrap/*.sql", "src/Modules/*/Persistence/Migrations/*.sql",
                         "infrastructure/release/migrations.json"):
-            for path in ROOT.glob(pattern):
-                archive.add(path, path.relative_to(ROOT))
+            for path in root.glob(pattern):
+                archive.add(path, path.relative_to(root))
     cert = base64.b64encode(registry.issue("github.com")[0].read_bytes()).decode()
     inspect(app, f"""
 grep -q ' github.com$' /etc/hosts || echo '{GIT} github.com' >>/etc/hosts
@@ -63,7 +63,7 @@ done""", "commits").splitlines()
 
 
 @contextmanager
-def mirrors(app, commits):
+def mirrors(app, commits, *, sql=None):
     class Git(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -88,7 +88,7 @@ def mirrors(app, commits):
     for address in (GIT, OCI):
         command("ip", "addr", "add", address + "/32", "dev", "wan")
     try:
-        refs, images = registry.serve({}, OCI, commits)
+        refs, images = registry.serve({}, OCI, commits, sql=sql)
         with images, ThreadingHTTPServer((GIT, 443), Git) as git:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(*registry.issue("github.com"))
@@ -125,12 +125,12 @@ def staging(app):
         command("ip", "link", "del", "staging")
 
 
-def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, **fields):
+def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, expected=0, **fields):
     msg = dict(sha=sha, operation=op, run=str(run), target="staging", attempt="1", **fields)
     entries[PREFIX + "actions/runs/" + str(run)] = run_record(msg, workflow)
     msg["oidc"] = signing.token(msg, workflow=workflow)
     result = subprocess.run(ssh + ["imageboard"], input=json.dumps(msg).encode(), timeout=1200, capture_output=True)
-    assert result.returncode == (10 if fail else 0), (op, result.returncode)
+    assert result.returncode == (10 if fail else expected), (op, result.returncode)
     if result.stdout:
         return json.loads(result.stdout)
 
@@ -142,12 +142,12 @@ if test -e /srv/imageboard/staging/state/events.jsonl; then wc -l </srv/imageboa
 """, "stable") for k, node in nodes.items()}
 
 
-def release(ssh, nodes, entries, version, previous, run, sha, control, images):
+def candidate(entries, version, previous, run, sha, control, images, catalog=None):
     print("Выпуск", version, sha, flush=True)
     build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
     data = dict(version=version, previousRelease=previous, control=control, sha=sha, images=images,
                 delivery=bundle.revision(bundle.payload(ROOT)),
-                schema=json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),
+                schema=catalog or json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),
                 build=build, reports=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run+100}/attempts/1",
                 run=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run}")
     plan = dict(manifest=data, notes="Лабораторный выпуск\n")
@@ -156,6 +156,12 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images):
     entries[PREFIX + f"actions/runs/{run+100}/attempts/1"] = dict(
         id=run+100, head_repository=dict(id=1511668061), head_sha=sha, head_branch="main", event="push",
         path=".github/workflows/build-candidate.yml", run_attempt=1, status="completed", conclusion="success")
+    return plan
+
+
+def release(ssh, nodes, entries, version, previous, run, sha, control, images):
+    plan = candidate(entries, version, previous, run, sha, control, images)
+    data = plan["manifest"]
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
     before = snapshot(nodes)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)

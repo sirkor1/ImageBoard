@@ -38,15 +38,15 @@ var modules = []struct{ name, schema string }{
 
 func main() {
 	root := flag.String("root", "../..", "корень репозитория или каталога поставки с SQL")
-	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation, reading_history, release или history")
+	phase := flag.String("phase", "all", "порядок запуска: all, bootstrap, identity, users, communities, posts, comments, voting, moderation, reading_history, release, history или inspect")
 	flag.Parse()
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(signals, 5*time.Minute)
 	defer cancel()
-	if *phase == "history" || *phase == "release" {
-		if err := release(ctx, *root, *phase == "history"); err != nil {
+	if *phase == "history" || *phase == "inspect" || *phase == "release" {
+		if err := release(ctx, *root, *phase); err != nil {
 			log.Fatal(err)
 		}
 		return

@@ -57,6 +57,19 @@
     group: ib_release
     mode: '0750'
   when: release_enabled
+- name: Закрепить открытый ключ сверки схемы
+  ansible.builtin.copy:
+    dest: /etc/imageboard-release/review.pub
+    content: "{{ schema_reviewer }}"
+    owner: root
+    group: ib_release
+    mode: '0640'
+  when: release_enabled and schema_reviewer | default('') | length > 0
+- name: Отозвать допуск опасного SQL при отсутствии ключа
+  ansible.builtin.file:
+    path: /etc/imageboard-release/review.pub
+    state: absent
+  when: not release_enabled or schema_reviewer | default('') | length == 0
 - name: Установить только конфигурацию чтения пакетов GHCR
   ansible.builtin.copy:
     dest: /etc/imageboard-release/config.json

@@ -98,7 +98,7 @@ def verified(root, version):
     if marker.exists() and read(marker)["version"] != version:
         raise ValueError("Другой незавершённый выпуск")
     folder = state / "verified" / version
-    if (state / "uncertain.json").exists():
+    if (state / "uncertain.json").exists() or (state / "schema-request.json").exists():
         raise ValueError("Нужна сверка схемы")
     data = read(folder / "manifest.json")
     if data["version"] != version or read(state / "current.json") != data:

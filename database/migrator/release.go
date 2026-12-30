@@ -14,7 +14,7 @@ import (
 )
 
 // Режим history читает только каталоги и истории. Goose не должен создавать таблицу при проверке.
-func release(ctx context.Context, root string, readOnly bool) error {
+func release(ctx context.Context, root, mode string) error {
 	phases := []string{"bootstrap"}
 	for _, module := range modules {
 		phases = append(phases, module.schema)
@@ -53,7 +53,10 @@ func release(ctx context.Context, root string, readOnly bool) error {
 	if err != nil || unsafe {
 		return fmt.Errorf("проверьте права роли API")
 	}
-	if readOnly {
+	if mode == "inspect" {
+		return inspect(ctx, phases, connections)
+	}
+	if mode == "history" {
 		applied := []string{}
 		for _, name := range phases {
 			schema := name

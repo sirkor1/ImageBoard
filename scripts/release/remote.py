@@ -18,14 +18,14 @@ from identity import authenticate
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
-from schema import compatible, digest, read, save
+from schema import InvalidEvidence, WaitingForReview, digest, read, request, review, save
 
 REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
 INSTALLED = Path(__file__).resolve().parents[2]
 WORKFLOWS = dict(promote="create-release", deploy="create-release", publish="publish-release", status="release-status",
-                 rollback="rollback", infrastructure="infrastructure")
+                 rollback="rollback", infrastructure="infrastructure", schema="schema-approval")
 HEX = r"[0-9a-f]{64}"
 
 
@@ -42,6 +42,9 @@ def parse(scope, command, stream):
                   oidc=r"[a-zA-Z0-9_.-]{1,32768}")
     if scope == "staging" and op == "status":
         fields.update(target="staging", query=number)
+    elif scope == "staging" and op == "schema":
+        fields.update(target=scope, action="hold|approve|cancel|reconcile", version=VERSION, checksum=HEX,
+                      report=r"[a-zA-Z0-9+/]{1,4096}={0,2}" if msg.get("action") in ("approve", "reconcile") else "")
     elif scope == "staging" and op == "promote":
         fields.update(target=scope, checksum=HEX, plan=r"[a-zA-Z0-9+/]{1,54000}={0,2}")
     elif scope == "staging" and op in ("proof", "finalize"):
@@ -188,12 +191,21 @@ def status(root, query):
             stage, result, action = "publication_pending", "verified", "publish"
         if published.exists() and read(published)["run"] == run:
             stage, result, action = "published", "verified", "none"
+    pending = state / "schema-request.json"
+    if pending.exists() and (job := read(pending))["manifest"]["run"] == run:
+        version = job["manifest"]["version"]
+        stage, result = "schema", "pending"
+        action = "retry_same" if "report" in job else "approve" if "held" in job else "hold"
     if (state / "uncertain.json").exists():
         stage, result, action = "schema", "blocked", "review_schema"
     return dict(run=query, operation=op, version=version, stage=stage, result=result, next=action)
 
 
 def failure_code(error):
+    if isinstance(error, WaitingForReview):
+        return 16
+    if isinstance(error, InvalidEvidence):
+        return 17
     if isinstance(error, HTTPError):
         if error.code == 429 or (error.code == 403 and (
                 error.headers.get("X-RateLimit-Remaining") == "0" or error.headers.get("Retry-After"))):
@@ -230,13 +242,15 @@ def promote(root, msg):
             or public("releases/latest")["tag_name"] != data["previousRelease"]):
         raise ValueError("Сборка, резерв или база выпуска изменились")
     sql = checked_catalog(data["sha"])
-    if sql != data["schema"] or not compatible(read(root / "state/schema.json"), sql):
+    if sql != data["schema"]:
         raise ValueError("Недопустимый переход схемы")
+    request(root, data, msg["checksum"])
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         save(folder / "manifest.json", data)
         (folder / "notes.md").write_text(plan["notes"], encoding="utf-8")
         prepare(root, folder, data, REGISTRY, reviewed_schema=sql)
+        (root / "state/schema-request.json").unlink(missing_ok=True)
 
 
 def receipt(root, msg):
@@ -276,6 +290,8 @@ def dispatch(scope, msg):
         root = ROOT / scope
         if msg["operation"] == "status":
             return status(root, msg["query"])
+        if msg["operation"] == "schema":
+            return review(root, msg)
         if msg["operation"] == "promote":
             return promote(root, msg)
         if msg["operation"] in ("proof", "finalize"):

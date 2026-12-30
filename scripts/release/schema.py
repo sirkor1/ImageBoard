@@ -1,9 +1,12 @@
 """План, проверка и применение SQL. Файл состояния изменяется под блокировкой окружения."""
+import base64
 import hashlib
 import json
 from pathlib import Path
 import re
+import secrets
 import subprocess
+import time
 from datetime import datetime, timezone
 
 from postgres import CA_PATH, check_migration_tls, postgres_ca
@@ -25,7 +28,7 @@ def save(path, data):
 
 def dangerous(sql):
     up = sql.split("-- +goose Down", 1)[0]
-    return bool(re.search(r"\b(drop|truncate|delete|update|alter\s+column|merge|execute)\b|NO TRANSACTION",
+    return bool(re.search(r"\b(drop|truncate|delete|update|alter\s+column|merge|execute)\b|NO\s+TRANSACTION",
                           up, re.I))
 
 
@@ -95,7 +98,7 @@ def migrator(root, image, mode):
     result = subprocess.run(["docker", "run", "--rm", "--network", network,
                              "--env-file", str(root / "roles.env"), *trust, image, "-phase", mode],
                             check=True, stdout=subprocess.PIPE, timeout=330)
-    if mode == "history":
+    if mode in ("history", "inspect"):
         return json.loads(result.stdout)
 
 
@@ -108,12 +111,179 @@ def current(root, image):
     return known
 
 
-def migrate(root, data, *, reviewed_schema=None):
+class WaitingForReview(ValueError):
+    pass
+
+
+class InvalidEvidence(ValueError):
+    pass
+
+
+REVIEWER = Path("/etc/imageboard-release/review.pub")
+ARCHIVE = re.compile(r"([0-9]{19})-([0-9a-f]{64})\.dump\.age")
+DAY = 86400
+TTL = 1800
+
+
+def ensure(ok):
+    if not ok:
+        raise InvalidEvidence("Требуется полное доказательство восстановления")
+
+
+def fingerprint(value):
+    return (isinstance(value, dict) and set(value) == {"objects", "history", "data"}
+            and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in value.values()))
+
+
+def validate_report(job, proof, now):
+    data = job["manifest"]
+    fixed = dict(plan=job["plan"], environment="staging", version=data["version"],
+                 source=digest(job["source"]), target=digest(data["schema"]))
+    ensure(isinstance(proof, dict) and set(proof) == set(fixed) | {"before", "after", "archive", "issued", "expires"}
+           and all(proof[k] == v for k, v in fixed.items()))
+    archive = ARCHIVE.fullmatch(str(proof["archive"]))
+    ensure(archive and fingerprint(proof["before"]) and fingerprint(proof["after"]))
+    point = int(archive[1]) // 10**9
+    issued, expires = proof["issued"], proof["expires"]
+    ensure(type(issued) is type(expires) is int and job.get("held", 0) <= point <= issued <= now
+           and now < expires <= issued + TTL and now < point + DAY)
+
+
+def signed_bytes(proof):
+    return b"imageboard/recovery/v1\n" + json.dumps(proof, sort_keys=True).encode()
+
+
+def verified_report(job, report):
+    from cryptography.hazmat.primitives.serialization import load_ssh_public_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    try:
+        packet = base64.b64decode(report, validate=True)
+        proof = json.loads(packet[64:])
+        key = load_ssh_public_key(REVIEWER.read_bytes())
+        ensure(isinstance(key, Ed25519PublicKey))
+        key.verify(packet[:64], signed_bytes(proof))
+        validate_report(job, proof, int(time.time()))
+        return proof
+    except Exception as exc:
+        raise InvalidEvidence("Недействительный отчёт владельца") from exc
+
+
+def match_state(root, job, proof, side):
+    data = job["manifest"]
+    image = data["images"]["migrator"]
+    expected = job["source"] if side == "before" else data["schema"]
+    compare(expected, expected, migrator(root, image, "history"))
+    ensure(migrator(root, image, "inspect") == proof[side])
+
+
+def stopped(root):
+    from deploy import actual
+    live = read(root / "state/current.json")
+    api = actual(root, live).get("api", {})
+    ensure(api.get("status") == "exited" and api.get("ref") == live["images"]["api"])
+
+
+def request(root, data, checksum):
+    state = root / "state"
+    if (state / "uncertain.json").exists():
+        raise ValueError("Нужна сверка схемы")
+    known = read(state / "schema.json")
+    pending = compare(data["schema"], known, list(known))
+    ensure(known and all(data["schema"][k]["risk"] in ("expand", "breaking") for k in pending))
+    path = state / "schema-request.json"
+    if path.exists():
+        job = read(path)
+        ensure(job["manifest"] == data and job["plan"] == checksum)
+        if known == data["schema"] and (state / "pending-release.json").exists():
+            return
+        ensure(known == job["source"])
+        if "report" not in job:
+            raise WaitingForReview()
+        verified_report(job, job["report"])
+        return
+    if any(data["schema"][k]["risk"] == "breaking" for k in pending):
+        ensure(not (state / "pending-release.json").exists())
+        save(path, dict(manifest=data, plan=checksum, source=known))
+        raise WaitingForReview()
+
+
+def review(root, msg):
+    from deploy import compose, confirm
+    from images import verify
+
+    state = root / "state"
+    path = state / "schema-request.json"
+    marker = state / "uncertain.json"
+    action = msg["action"]
+    ensure(root.name == "staging" and marker.exists() == (action == "reconcile"))
+    job = read(marker if marker.exists() else path)
+    data = job["manifest"]
+    ensure(job["plan"] == msg["checksum"] and data["version"] == msg["version"]
+           and not data["run"].endswith("/" + msg["run"]))
+    if action == "reconcile":
+        ensure(read(state / "attempt.json") == data and read(state / "pending-release.json")["plan"] == job["plan"])
+        proof = verified_report(job, msg["report"])
+        if "report" in job:
+            stopped(root)
+            ensure(job["approval"] != msg["run"] and proof["archive"] == job["archive"]
+                   and proof["after"] == job["after"])
+        match_state(root, job, proof, "after")
+        validate_report(job, proof, int(time.time()))
+        dest = state / "reconciled"
+        dest.mkdir(exist_ok=True)
+        save(state / "schema.json", data["schema"])
+        save(marker, dict(job, confirmed=msg["run"], reconciliation=msg["report"]))
+        marker.replace(dest / (job["incident"] + ".json"))
+        return
+    ensure(read(state / "schema.json") == job["source"])
+    live = read(state / "current.json")
+    image = data["images"]["migrator"]
+    if action == "cancel":
+        ensure("consumed" not in job)
+        if "hold" in job:
+            ensure(current(root, image) == job["source"])
+            compose(root, live, "start", "api")
+            from images import inspect
+            confirm(root, live, {k: inspect(live["images"][k])["Id"] for k in ("api", "web")})
+        (state / "pending-release.json").unlink(missing_ok=True)
+        path.unlink()
+        return
+    ensure("report" not in job)
+    if action == "hold":
+        ensure(REVIEWER.is_file())
+        verify(image, data["sha"])
+        ensure(current(root, image) == job["source"])
+        if "held" in job:
+            stopped(root)
+            return
+        # После потери ответа от Compose отмена должна проверить и запустить прежний API.
+        save(path, dict(job, hold=msg["run"]))
+        compose(root, live, "stop", "api")
+        stopped(root)
+        save(path, dict(job, held=int(time.time()) + 1, hold=msg["run"]))
+        return
+    ensure(action == "approve" and "held" in job and job["hold"] != msg["run"])
+    stopped(root)
+    proof = verified_report(job, msg["report"])
+    match_state(root, job, proof, "before")
+    validate_report(job, proof, int(time.time()))
+    used = state / "approvals"
+    used.mkdir(exist_ok=True)
+    entry = dict(job, approval=msg["run"], report=msg["report"], archive=proof["archive"], after=proof["after"])
+    with (used / (proof["archive"][20:84] + ".json")).open("x") as out:
+        json.dump(entry, out)
+    save(path, entry)
+
+
+def migrate(root, data, *, reviewed_schema=None, first_install=False):
     image = data["images"]["migrator"]
     target = data["schema"]
     if target != (catalog() if reviewed_schema is None else reviewed_schema):
         raise ValueError("Каталог не соответствует кандидату")
     known = current(root, image)
+    if first_install and (known or (root / "state/current.json").exists()):
+        raise ValueError("Для первой установки требуется пустая БД")
     pending = compare(target, known, list(known))
     if not pending:
         return
@@ -131,18 +301,35 @@ def migrate(root, data, *, reviewed_schema=None):
             raise ValueError("Нужна сверка исходной схемы")
         if not known:
             save(initial, digest(target))
-    if any(target[k]["risk"] == "breaking" for k in pending):
-        proof = root / "approval.json"
-        require_approval(read(proof) if proof.exists() else None, plan)
-    # При сбое или прерывании DDL мог выполниться без записи в goose.
     marker = state / "uncertain.json"
-    save(marker, {"plan": plan, "pending": pending})
-    try:
-        migrator(root, image, "release")
-    finally:
-        actual = migrator(root, image, "history")
-        if not set(known) <= set(actual) <= set(target) or len(set(actual)) != len(actual):
-            raise ValueError("Неизвестная история после миграции")
-        save(state / "schema.json", {k: target[k] for k in actual})
-    compare(target, target, actual)
+    incident = dict(manifest=data, source=known, pending=pending, incident=secrets.token_hex(16), plan=plan)
+    pending_release = state / "pending-release.json"
+    if pending_release.exists():
+        incident["plan"] = read(pending_release)["plan"]
+    proof = None
+    if not first_install and any(target[k]["risk"] == "breaking" for k in pending):
+        if root.name in ("staging", "production"):
+            path = state / "schema-request.json"
+            ensure(root.name == "staging" and pending_release.exists() and path.exists())
+            job = read(path)
+            ensure(job["manifest"] == data and job["plan"] == incident["plan"] and job["source"] == known
+                   and "report" in job and "consumed" not in job)
+            stopped(root)
+            proof = verified_report(job, job["report"])
+            match_state(root, job, proof, "before")
+            validate_report(job, proof, int(time.time()))
+            incident.update(job, consumed=True)
+        else:
+            # Только локальная репетиция с одноразовыми синтетическими данными.
+            fixture = root / "approval.json"
+            require_approval(read(fixture) if fixture.exists() else None, plan)
+    save(marker, incident)
+    if proof:
+        save(path, incident)
+    migrator(root, image, "release")
+    if proof:
+        match_state(root, incident, proof, "after")
+    else:
+        compare(target, target, migrator(root, image, "history"))
+    save(state / "schema.json", target)
     marker.unlink()

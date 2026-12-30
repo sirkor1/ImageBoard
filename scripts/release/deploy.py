@@ -15,7 +15,7 @@ from candidate import VERSION, require_main
 from images import validate, verify
 from postgres import CA_PATH, postgres_ca
 from publish import complete
-from schema import compatible, current, migrate, read, save
+from schema import compatible, current, digest, migrate, read, save
 from stand import wait_http
 
 
@@ -105,11 +105,11 @@ def replace(root, data):
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
 
 
-def install(root, data, *, reviewed_schema=None):
+def install(root, data, *, reviewed_schema=None, initial=False):
     state = root / "state"
     if (state / "current.json").exists():
         save(state / "previous.json", read(state / "current.json"))
-    migrate(root, data, reviewed_schema=reviewed_schema)
+    migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     replace(root, data)
 
 
@@ -125,7 +125,7 @@ def confirm(root, data, ids):
     return observed
 
 
-def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
+def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
@@ -147,7 +147,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
             replace(root, data)
         else:
             save(attempt, data)
-            install(root, data, reviewed_schema=reviewed_schema)
+            install(root, data, reviewed_schema=reviewed_schema, initial=initial)
         event["actual"] = confirm(root, data, ids)
         save(state / "current.json", data)
         event["result"] = "verified"
@@ -167,7 +167,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None):
 
 def assert_idle(root):
     state = root / "state"
-    if any((state / name).exists() for name in ("uncertain.json", "pending-release.json")):
+    if any((state / name).exists() for name in ("uncertain.json", "pending-release.json", "schema-request.json")):
         raise ValueError("Требуется завершить прежний выпуск или сверить схему")
 
 
@@ -182,7 +182,8 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
     folder = state / "verified" / version
     inputs = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
               for name in ("manifest.json", "notes.md")}
-    request = dict(run=data["run"], version=version, inputs=inputs)
+    plan = digest(dict(manifest=data, notes=(directory / "notes.md").read_text(encoding="utf-8")))
+    request = dict(run=data["run"], version=version, inputs=inputs, plan=plan)
     receipts = state / "requests"
     receipt = receipts / (hashlib.sha256(data["run"].encode()).hexdigest() + ".json")
     if receipt.exists() and read(receipt) != request:
@@ -257,7 +258,7 @@ def first_install(request=None):
                 raise ValueError("На APP уже есть другой выпуск")
             confirm(root, data, preflight(root, data, repository))
             return
-        proof = deploy(root, data, repository, reviewed_schema=reviewed)
+        proof = deploy(root, data, repository, reviewed_schema=reviewed, initial=True)
         save(root / "state/installation.json", proof)
 
 

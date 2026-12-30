@@ -23,6 +23,9 @@ class NetworkTests(unittest.TestCase):
             self.assertLess(rules.index("iifname \"wg0\" drop"), rules.index("fib daddr"))
             self.assertIn("ip saddr @recovery", rules)
             self.assertIn("ip saddr @hold", rules)
+            self.assertEqual(rules.count("tcp dport 2223"), int(role == "monitoring"))
+            if role == "monitoring":
+                self.assertIn('iifname "eth1" ip saddr 10.10.0.10 ip daddr 10.10.0.30 tcp dport 2223 accept', rules)
 
     def test_duplicate_ip(self):
         source = yaml.safe_load(Path("inventory.yml").read_text())
@@ -47,6 +50,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual("80, 443" in rules, role == "application")
             self.assertNotIn("10.10.0.30 tcp dport 5432", rules)
             self.assertEqual(rules.count("tcp dport 2222"), int(role == "database"))
+            self.assertNotIn("tcp dport 2223", rules)
             if role == "database":
                 self.assertIn('iifname "ens6" ip saddr 10.10.0.30 ip daddr 10.10.0.20 tcp dport 2222 accept', rules)
 

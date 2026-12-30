@@ -55,6 +55,10 @@ register("dump", [DB], roles + "/backup",
 register("receiver", [MON], roles + "/backup",
          "tasks/receiver.yml files/imageboard-backup.timer templates/client.conf.j2 templates/imageboard-backup.service.j2")
 register("receiver", [MON], "infrastructure/backup", "backup.py")
+register("recovery", [APP, MON], "infrastructure/bootstrap", "vault.py snapshot_files.py")
+register("recovery", [APP, MON], roles + "/backup", "tasks/vault.yml")
+register("recovery", [APP], roles + "/backup", "tasks/send.yml")
+register("recovery", [MON], roles + "/backup", "tasks/receive.yml")
 register("release", [APP], "infrastructure/access", "access.py entry.sh verify_identity.py")
 register("transport", [], "infrastructure/access", "runner.py controller.ssh.example")
 register("application", [APP], "infrastructure/release", "app.yml postgres-ca.yml")

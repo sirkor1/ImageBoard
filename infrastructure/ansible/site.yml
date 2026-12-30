@@ -90,6 +90,19 @@
     - role: backup
       when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)
   post_tasks:
+    - name: Установить ограниченную передачу ключей и журнала вне APP
+      ansible.builtin.import_role:
+        name: backup
+        tasks_from: vault
+      when:
+        - operation == 'install' and install_id is defined and target == 'demo'
+        - recovery_enabled | default(true) | bool
+        - inventory_hostname in ['APP-01', 'MON-01']
+    - name: Переключить доверие только к заменённой стороне передачи
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: vault
+      when: operation == 'pin_recovery' and inventory_hostname in ['APP-01', 'MON-01']
     - name: Подготовить штатную команду при первой установке или замене APP
       ansible.builtin.include_role:
         name: application

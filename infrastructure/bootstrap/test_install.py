@@ -81,6 +81,36 @@ class InstallTests(unittest.TestCase):
                 api.bundle("v1.0.0")
 
 
+    def test_only_restore_can_accept_an_older_release_on_a_reviewed_expansion(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        from promotion import Promotion
+        api = Promotion("test")
+        base = {"bootstrap/1": {"risk": "initial"}}
+        expanded = base | {"users/2": {"risk": "expand"}}
+        manifest = dict(version="v1.0.0", sha="a"*40, images={
+            name: f"ghcr.io/sirkor1/imageboard/{name}@sha256:" + "b"*64
+            for name in ("api", "web", "migrator")}, schema=base)
+        proof = dict(result="verified", actualVersion=manifest["version"])
+        raw = [json.dumps(d).encode() for d in (manifest, proof)]
+        assets = [dict(name=name, id=i+1, digest="sha256:" + hashlib.sha256(raw[i]).hexdigest())
+                  for i, name in enumerate(("manifest.json", "verification.json"))]
+        with patch.object(api, "ref", return_value=manifest["sha"]), \
+                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, assets=assets)), \
+                patch.object(api, "download", side_effect=raw * 4), \
+                patch.object(Path, "read_text", return_value=json.dumps(expanded)):
+            with self.assertRaisesRegex(Blocked, "schema_review"):
+                api.bundle("v1.0.0")
+            self.assertEqual(api.bundle("v1.0.0", restored_schema=expanded), (manifest, None))
+            with self.assertRaisesRegex(Blocked, "schema_review"):
+                api.bundle("v1.0.0", restored_schema=base)
+            incompatible = base | {"users/2": {"risk": "breaking"}}
+            with patch.object(Path, "read_text", return_value=json.dumps(incompatible)):
+                with self.assertRaisesRegex(Blocked, "schema_review"):
+                    api.bundle("v1.0.0", restored_schema=incompatible)
+
     def test_candidate_exact_run_artifact_and_reservation(self):
         from promotion import Promotion
         from io import BytesIO
@@ -177,7 +207,8 @@ class InstallTests(unittest.TestCase):
                 patch("install.material.generate", return_value={"files": {}}) as generate, \
                 patch("install.check_clean"), patch("install.provision"), \
                 patch("install.release", side_effect=dispatch) as release, \
-                patch("recovery.capture"), patch("health.check", return_value="awaiting_first_night") as check:
+                patch("reconcile.environment_lock"), patch("recovery.capture"), \
+                patch("health.check", return_value="awaiting_first_night") as check:
             root = Path(tmp)
             fd = os.open(root, os.O_DIRECTORY)
             args = (root, fd, nodes, {"release": "v1.0.0", "peak_bytes": 1}, {"revision": "current"},

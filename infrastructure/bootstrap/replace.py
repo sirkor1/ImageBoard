@@ -99,6 +99,14 @@ def receiver_keys():
         return dict(pull=path.read_text(), authorized_keys="restrict " + path.with_suffix(".pub").read_text())
 
 
+def sender_keys():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "send"
+        cmd("ssh-keygen", "-q", "-t", "ed25519", "-C", "ib_recovery", "-N", "", "-f", path)
+        return dict(send=path.read_text(), recovery_authorized="restrict " + path.with_suffix(".pub").read_text(),
+                    mac=os.urandom(32).hex() + "\n")
+
+
 def rotate_leaf(source, name, address):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -137,9 +145,9 @@ def sha(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def validate_target(node, proof, state, archives):
+def validate_target(node, proof, state, archives, restored=None):
     if node in (APP, DB):
-        bundle = read_state(state / "recovery.json")
+        bundle = read_state(state / "recovery.json") if restored is None else restored
         current = json.loads(bundle["history"]["current.json"])
         recovery.validate(bundle, current)
         require(current["version"] == proof["version"], "different_release")
@@ -163,12 +171,15 @@ def install_node(machine, journal, settings, job, persist, demo, peak, bundle, a
         folder = Path(tmp)
         source = deepcopy(journal["material"])
         source["files"][role].update(job["certificate"])
+        if machine.name == APP and "sender" in job:
+            source["files"][role].update({k: job["sender"][k] for k in ("send", "mac")})
         if machine.name == MON:
             source["files"][role]["pull"] = job["receiver"]["pull"]
         material.unpack(source, folder)
         options = dict(install_id=journal["id"], secret_source=tmp, peak_bytes=peak,
                        secret_revision=journal["id"], telegram_chat=settings["telegram_chat"],
-                       acme_email=settings["acme_email"], replacing=True)
+                       acme_email=settings["acme_email"], replacing=True,
+                       recovery_enabled="send" in source["files"]["application"])
         if not job.get("started"):
             check_clean([machine])
             job["started"] = True
@@ -210,6 +221,16 @@ def switch_receiver(nodes, job, journal):
         db.apply_role("authorize_receiver", previous_digest=original, receiver_key=key)
     require(source_key(db) == sha(key), "receiver_not_switched")
     nodes[MON].apply_role("enable_receiver", check_receiver=True)
+
+
+def switch_recovery(nodes, job, journal, target):
+    pair = journal["material"]["files"]
+    if target == MON and "recovery_known" in job:
+        nodes[APP].apply_role("pin_recovery", previous_digest=sha(pair["application"]["recovery_known"]),
+                              recovery_key=job["recovery_known"])
+    if target == APP and "sender" in job:
+        nodes[MON].apply_role("pin_recovery", previous_digest=sha(pair["monitoring"]["recovery_authorized"]),
+                              recovery_key=job["sender"]["recovery_authorized"])
 
 
 def verify(nodes, demo, settings, journal, bundle, node, before, names, data):
@@ -281,16 +302,25 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         require(new_host["user"] not in ("ib_infra", "ib_plan", "ib_apply", "ib_release"), "initial_user")
         archive_dir = directory / "archives"
         names = recovery.archives(archive_dir) if target == MON else []
-        bundle = validate_target(target, proof, state, names)
         activated = journal.get("active", {}).get(target, {}).get("host") == new_host
+        path = state / ("replace-" + fingerprint([target, new_host["host_key"]]) + ".json")
+        require(not path.is_symlink(), "replacement_link")
+        job = read_state(path) if path.exists() else {}
+        restored = None
+        if target == APP and restore_db.KEY.is_file() and not activated and not job:
+            local = read_state(state / "recovery.json")
+            mon = nodes[MON]
+            require(mon.keys and local["host"] == old.revision, "foreign_recovery")
+            recovery.validate(local, json.loads(local["history"]["current.json"]), installation=journal["id"])
+            with tunnel(MON, mon.host, mon.keys):
+                require(mon.status() == "ready", "MON-01:peer_access")
+                restored = recovery.download(mon, restore_db.KEY, journal, old.revision, local)
+        bundle = validate_target(target, proof, state, names, restored)
         source = nodes[APP] if target == DB else old
         require(not bundle or bundle["host"] == source.revision or
                 (target == APP and activated and bundle["host"] == new.revision), "foreign_recovery")
         revision = fingerprint([journal["id"], target, old.revision, new.revision, proof, names,
                                 journal["manifest"], inventory, bundle and bundle["sum"]])
-        path = state / ("replace-" + fingerprint([target, new_host["host_key"]]) + ".json")
-        require(not path.is_symlink(), "replacement_link")
-        job = read_state(path) if path.exists() else {}
         require(not job or job.get("revision") == revision, "different_replacement")
         done = job.get("done", False)
         require(job or not new.keys, "used_identity")
@@ -301,12 +331,13 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         require(gate == OPEN or (job and gate == nonce and not done), "foreign_gate")
         require(not job or not job.get("closed") or job.get("committed") or gate == nonce, "gate_lost")
         guard(api, gate)
-        data, _ = api.bundle(proof["version"])
+        restored_schema = json.loads(bundle["history"]["schema.json"]) if bundle else None
+        data, _ = api.bundle(proof["version"], restored_schema=restored_schema)
         if target == DB:
-            recovery.validate(bundle, data)
+            recovery.validate(bundle, data, installation=journal["id"])
             demo["db_volume"] = demo["project"] + "-restore-" + revision[:16]
         if target == APP:
-            recovery.validate(bundle, data)
+            recovery.validate(bundle, data, installation=journal["id"])
             require({v[4][0] for v in socket.getaddrinfo(demo["domain"], 443)} == {new_host["address"]},
                     "dns_target")
         for name, machine in nodes.items():
@@ -326,7 +357,7 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         stamp = None
         encrypted = None
         if target == DB:
-            require(before["release"] == data and before["schema"] == data["schema"], "different_release")
+            require(before["release"] == data and before["schema"] == restored_schema, "different_release")
             proof = dict(proof, archive=restore_db.select_archive(proof, job, before["latest"]))
             if not job.get("restore_started"):
                 restore_db.preflight(nodes, proof, job)
@@ -345,6 +376,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 expected.append(sha(job["receiver"]["authorized_keys"]))
             require(source_key(nodes[DB]) in expected, "receiver_changed")
         actions = [] if done else ([target, "DB-01:receiver_key"] if target == MON else [target])
+        vault_enabled = "send" in journal["material"]["files"]["application"]
+        if not done and vault_enabled and target in (MON, APP):
+            actions.append((APP if target == MON else MON) + ":pin_recovery")
         report = dict(mode="Replace", target=target, stage="replace", checked=list(nodes), changes=actions,
                       previous=pin(old_host), replacement=pin(new_host), version=data["version"],
                       endpoint=new_host["address"], archives=len(names), archive_loss=proof.get("archive_loss"),
@@ -375,11 +409,18 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
             require(dump_stamp(nodes[DB]) == stamp, "dump_changed")
         if not done and not job.get("committed"):
             if not job:
+                if restored is not None:
+                    # После согласия сохраняем ровно проверенную пару. Новая APP уже может заменить копию на MON.
+                    save(state / "recovery.json", lock, restored)
                 role = GROUP[target]
                 job.update(revision=revision, certificate=rotate_leaf(journal["material"], role,
                                                                      new.config["ansible_host"]))
                 if target == MON:
                     job["receiver"] = receiver_keys()
+                    if vault_enabled:
+                        job["recovery_known"] = f"[{new.config['ansible_host']}]:2223 {new.host['host_key']}\n"
+                if target == APP and vault_enabled:
+                    job["sender"] = sender_keys()
                 if target == DB:
                     restore_db.prepare(job, journal, new, proof, before)
                 persist()
@@ -398,6 +439,7 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                          archive_dir, names)
             require(db_lock.poll() is None, "DB-01:lock_lost")
             guard(api, nonce)
+            switch_recovery(nodes, job, journal, target)
             if target == MON:
                 switch_receiver(nodes, job, journal)
             elif target == DB:
@@ -430,14 +472,19 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 if target == DB:
                     secret_files["monitoring"]["known_hosts"] = job["pin"]
                     journal["db_volume"] = demo["db_volume"]
+                if target == APP and "sender" in job:
+                    secret_files["application"].update({k: job["sender"][k] for k in ("send", "mac")})
+                    secret_files["monitoring"]["recovery_authorized"] = job["sender"]["recovery_authorized"]
                 if target == MON:
+                    if "recovery_known" in job:
+                        secret_files["application"]["recovery_known"] = job["recovery_known"]
                     secret_files["database"]["authorized_keys"] = job["receiver"]["authorized_keys"]
                     secret_files["monitoring"]["pull"] = job["receiver"]["pull"]
                 save(state / "install.json", lock, journal)
                 from actions import public_inputs
                 save(state / "actions.json", lock, public_inputs(nodes))
                 if target == APP:
-                    save(state / "recovery.json", lock, dict(bundle, host=new.revision))
+                    save(state / "recovery.json", lock, recovery.bind(bundle, journal["id"], new.revision))
                 job["committed"] = True
                 persist()
             if api.request(GATE)["value"] == nonce:

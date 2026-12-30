@@ -1,5 +1,7 @@
 """Внешняя копия состояния APP и проверка непрерывности пользовательского сеанса."""
+import base64
 import hashlib
+import subprocess
 from http.cookies import SimpleCookie
 import json
 import re
@@ -12,49 +14,165 @@ from inputs import require, read_yaml
 from install import inspect
 from operations import Blocked, save
 
-# Только данные, необходимые для возврата последнего проверенного состояния.
-# stdout команды читается через SSH в память доверенного ПК, не в журнал.
-EXPORT = r"""
-from pathlib import Path
-import json, pwd, sys
-history = Path('/srv/imageboard/staging/state')
-keys = Path('/var/lib/docker/volumes') / sys.argv[1] / '_data'
-def files(root, uid):
-    assert root.is_dir() and root.resolve() == root and root.stat().st_uid == uid
-    result = {}
-    size = 0
-    for entry in root.rglob('*'):
-        assert not entry.is_symlink() and entry.stat().st_uid == uid
-        if entry.is_dir():
+from snapshot_files import EXPORT, HISTORY, KEY, VERSION
+
+
+def checksum(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def validate_records(history, events):
+    """Связать журнал, запросы и опубликованные версии, включая ранее отменённые запуски."""
+    requests = {}
+    returned = {}
+    releases = {}
+    installation = json.loads(history["installation.json"]) if "installation.json" in history else None
+    if installation is not None:
+        require(installation in events and installation["operation"] == "release"
+                and installation["result"] == "verified" and installation["source"] is None,
+                "installation_history")
+    for entry in events:
+        if entry.get("operation") == "release" and entry["result"] == "verified" and entry != installation:
+            require(entry["run"] not in releases, "duplicate_release")
+            releases[entry["run"]] = entry
+        if "failedRun" in entry:
+            require(entry["operation"] == "rollback" and entry["result"] == "verified"
+                    and entry["failedRun"] not in returned, "rollback_history")
+            returned[entry["failedRun"]] = entry
+    for name, content in history.items():
+        group, _, filename = name.partition("/")
+        if group not in ("requests", "approvals", "reconciled"):
             continue
-        size += entry.stat().st_size
-        assert entry.is_file() and entry.stat().st_nlink == 1 and size <= 32*1024**2
-        result[str(entry.relative_to(root))] = entry.read_text()
-    return result
-print(json.dumps(dict(history=files(history, pwd.getpwnam('ib_release').pw_uid), keys=files(keys,1654))))
-"""
+        record = json.loads(content)
+        if group == "approvals":
+            require(re.fullmatch(r"[0-9]{19}-[0-9a-f]{64}\.dump\.age", record["archive"])
+                    and filename == record["archive"][20:84] + ".json" and record["approval"]
+                    and record["report"], "approval_history")
+        elif group == "reconciled":
+            require(filename == record["incident"] + ".json" and record["confirmed"]
+                    and record["reconciliation"], "reconciliation_history")
+            if "archive" in record:
+                require("approvals/" + record["archive"][20:84] + ".json" in history, "approval_history")
+        else:
+            run = record["run"]
+            require(filename == checksum(run) + ".json" and re.fullmatch(VERSION, record["version"])
+                    and set(record["inputs"]) == {"manifest.json", "notes.md"}
+                    and all(re.fullmatch("[0-9a-f]{64}", v) for v in [record["plan"], *record["inputs"].values()]),
+                    "release_request")
+            if "recovery" in record:
+                proof = returned.pop(run)
+                require(record["recovery"] == dict(run=proof["run"], version=proof["target"],
+                                                   finished=proof["finished"])
+                        and proof["source"] == record["version"], "rollback_history")
+            requests[run] = record
+    require(not returned, "rollback_history")
+    require(set(releases) == {run for run, request in requests.items() if "recovery" not in request},
+            "release_request")
+    published = {}
+    for name, content in history.items():
+        if not name.startswith("published/"):
+            continue
+        manifest = json.loads(content)
+        version = manifest["version"]
+        folder = "verified/" + version + "/"
+        request = requests[manifest["run"]]
+        verified = json.loads(history[folder + "verification.json"])
+        require(verified == releases.pop(manifest["run"])
+                and name == "published/" + version + ".json" and request["version"] == version
+                and "recovery" not in request and verified["result"] == "verified"
+                and verified["run"] == manifest["run"] and verified["actualVersion"] == version
+                and json.loads(history[folder + "manifest.json"]) == manifest
+                and request["plan"] == fingerprint(dict(manifest=manifest, notes=history[folder + "notes.md"]))
+                and all(checksum(history[folder + k]) == v for k, v in request["inputs"].items()),
+                "published_history")
+        published[version] = manifest
+    require(not releases, "published_history")
+    for name in history:
+        if name.startswith("verified/"):
+            require("published/" + name.split("/")[1] + ".json" in history, "publication_pending")
+    return published, requests, installation
 
-KEY = r"(?:key-[0-9a-f-]{36}|revocation-[0-9a-z-]+)\.xml"
-HISTORY = (r"(?:(?:initial|attempt|installation|current|previous|schema)\.json|events\.jsonl"
-           r"|verified/v\d+\.\d+\.\d+/(?:manifest\.json|notes\.md|verification\.json)"
-           r"|published/v\d+\.\d+\.\d+\.json)")
+
+def bind(bundle, installation, host):
+    """Контрольная сумма связывает локальную копию с журналом конкретного стенда."""
+    data = dict(bundle, format=2, installation=installation, host=host, generation=fingerprint(bundle["keys"]))
+    data["binding"] = fingerprint([2, installation, host, data["generation"], data["sum"]])
+    return data
 
 
-def validate(bundle, release):
-    history, keys = bundle["history"], bundle["keys"]
-    require(keys and any(k.startswith("key-") for k in keys) and
-            all(re.fullmatch(KEY, k) and v.strip() for k, v in keys.items()), "protection_keys")
-    require({"events.jsonl", "current.json", "schema.json"} <= history.keys() and
-            all(re.fullmatch(HISTORY, k) for k in history), "release_history")
-    require(bundle["sum"] == fingerprint([keys, history]), "recovery_checksum")
+def validate(bundle, release, *, installation=None):
+    from schema import compatible
     try:
-        event = json.loads(history["events.jsonl"].splitlines()[-1])
+        history, keys = bundle["history"], bundle["keys"]
+        require(keys and any(k.startswith("key-") for k in keys) and
+                all(re.fullmatch(KEY, k) and v.strip() for k, v in keys.items()), "protection_keys")
+        require({"events.jsonl", "current.json", "schema.json"} <= history.keys() and
+                all(re.fullmatch(HISTORY, k) for k in history), "release_history")
+        require(bundle["sum"] == fingerprint([keys, history]), "recovery_checksum")
+        if "format" in bundle:
+            require(bundle["format"] == 2 and bundle["generation"] == fingerprint(keys), "recovery_format")
+            if installation is not None or "binding" in bundle:
+                require(bundle["installation"] and bundle["host"] and
+                        (installation is None or installation == bundle["installation"]) and
+                        bundle == bind(bundle, bundle["installation"], bundle["host"]), "foreign_recovery")
+        else:
+            require(not ({"installation", "binding", "generation"} & bundle.keys()) and
+                    not any(k.startswith(("requests/", "approvals/", "reconciled/")) for k in history),
+                    "recovery_format")
+        require(history["events.jsonl"].endswith("\n"), "truncated_history")
+        events = [json.loads(line) for line in history["events.jsonl"].splitlines()]
+        event = events[-1]
         require(json.loads(history["current.json"]) == release and
-                json.loads(history["schema.json"]) == release["schema"] and
                 event["result"] == "verified" and event["actualVersion"] == release["version"],
                 "release_history")
-    except (ValueError, IndexError, KeyError):
+        published, requests, first = validate_records(history, events)
+        if first is not None and not published:
+            require(first["run"] == release["run"] and first["actualVersion"] == release["version"]
+                    and first["target"] == release["version"], "installation_history")
+        elif published or release.get("build"):
+            require(published[release["version"]] == release, "published_history")
+        if bundle.get("format") == 2:
+            attempt = json.loads(history["attempt.json"])
+            if attempt != release and attempt != published.get(attempt["version"]):
+                request = requests[attempt["run"]]
+                require("recovery" in request and request["version"] == attempt["version"] and
+                        request["inputs"]["manifest.json"] == checksum(history["attempt.json"]), "release_attempt")
+        schema = json.loads(history["schema.json"])
+        if schema != release["schema"]:
+            require(bundle.get("format") == 2 and event["operation"] == "rollback"
+                    and compatible(release["schema"], schema)
+                    and any(item["schema"] == schema for item in published.values()), "different_schema")
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         raise Blocked("release_history") from None
+
+
+def download(mon, identity, journal, host, previous):
+    """Только у владельца. Старую локальную версию можно заменить проверенным продолжением."""
+    import vault
+    from first_access import cmd
+    app = journal["material"]["files"]["application"]
+    recipient = app["recipient"].strip()
+    require(identity.is_file() and not identity.is_symlink() and
+            cmd("age-keygen", "-y", identity, reason="owner_key").decode() == recipient, "owner_key")
+    config = dict(installation=journal["id"], host=host, recipient=recipient, mac=app["mac"].strip())
+
+    def packet(kind):
+        path = "/var/lib/imageboard-recovery/" + kind + ".age"
+        raw = inspect(mon, f'test -f {path} && test ! -L {path} && '
+                           f'test "$(stat -c %s {path})" -le {vault.LIMIT} && '
+                           f'head -c {vault.LIMIT + 1} {path} | base64 -w0', "recovery_packet")
+        return base64.b64decode(raw, validate=True)
+
+    try:
+        data = vault.open_bundle(config, identity, packet("keys"), packet("history"))
+        require(data["history"]["events.jsonl"].startswith(previous["history"]["events.jsonl"]),
+                "recovery_diverged")
+        data.update(sum=fingerprint([data["keys"], data["history"]]), probe=previous.get("probe"))
+        if "last_attempt_at" in previous:
+            data["last_attempt_at"] = previous["last_attempt_at"]
+        return bind(data, journal["id"], host)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+        raise Blocked("invalid_recovery_packets") from None
 
 
 def export(app, demo):
@@ -64,7 +182,7 @@ def export(app, demo):
     # Перенос в составе закрытой истории с mode 0600 лишил бы контейнеры доступа к УЦ.
     data["history"] = {name: content for name, content in data["history"].items()
                        if not re.fullmatch(r"pg-ca-[0-9a-f]{64}\.pem", name)}
-    data["sum"] = fingerprint([data["keys"], data["history"]])
+    data.update(format=2, generation=fingerprint(data["keys"]), sum=fingerprint([data["keys"], data["history"]]))
     return data
 
 
@@ -111,7 +229,7 @@ if test -e "$stamp"; then cat "$stamp"; fi""", "last_dump")
     return current
 
 
-def capture(state, lock, app, demo, release=None, *, db=None):
+def capture(state, lock, app, demo, release=None, *, db=None, installation):
     path = state / "recovery.json"
     require(not path.is_symlink(), "recovery_link")
     previous = json.loads(path.read_text()) if path.exists() else {}
@@ -125,11 +243,11 @@ def capture(state, lock, app, demo, release=None, *, db=None):
             probe = None
         if not probe:
             probe = login_probe(demo["domain"], read_yaml(credentials))
-    data = export(app, demo)
+    data = bind(export(app, demo), installation, app.revision)
     if release is None:
         release = json.loads(data["history"]["current.json"])
-    validate(data, release)
-    data.update(probe=probe, host=app.revision)
+    validate(data, release, installation=installation)
+    data.update(probe=probe)
     if db is not None:
         data["last_attempt_at"] = dump_attempt(db, previous.get("last_attempt_at"))
     if previous != data:

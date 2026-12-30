@@ -1,0 +1,99 @@
+---
+- name: Установить шифрование на APP
+  ansible.builtin.apt:
+    name: age
+    state: present
+- name: Подготовить защищённую очередь шифротекста
+  ansible.builtin.file:
+    path: /var/lib/imageboard-recovery
+    state: directory
+    owner: root
+    mode: '0700'
+- name: Разрешить выпуску только чтение одноразовой квитанции
+  ansible.builtin.file:
+    path: /var/lib/imageboard-ack
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Установить отдельный ключ отправителя, получателя age и доверие к MON
+  ansible.builtin.copy:
+    src: "{{ secret_source }}/demo/application/{{ item }}"
+    dest: "/etc/imageboard-recovery/{{ item }}"
+    owner: root
+    mode: '0600'
+  loop: [recipient, send, recovery_known, mac]
+  no_log: true
+  diff: false
+- name: Привязать поколение к конкретным установке и машине
+  ansible.builtin.copy:
+    dest: /etc/imageboard-recovery/app.json
+    mode: '0600'
+    content: "{{ {'volume': profile['keys'], 'installation': install_id, 'host': access_revision} | to_json }}"
+- name: Закрепить ключ и единственный адрес MON
+  ansible.builtin.copy:
+    dest: /etc/imageboard-recovery/ssh
+    mode: '0600'
+    content: |
+      Host recovery
+        HostName {{ mon_ip }}
+        Port 2223
+        User ib_recovery
+        IdentityFile /etc/imageboard-recovery/send
+        UserKnownHostsFile /etc/imageboard-recovery/recovery_known
+        GlobalKnownHostsFile /dev/null
+        IdentitiesOnly yes
+        StrictHostKeyChecking yes
+        BatchMode yes
+        ConnectTimeout 10
+        ClearAllForwardings yes
+- name: Зарегистрировать одноразовую передачу с APP без доступа к ключу владельца
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/imageboard-recovery.service
+    mode: '0644'
+    content: |
+      [Unit]
+      After=network-online.target docker.service
+      Wants=network-online.target
+      ConditionPathExistsGlob=/var/lib/docker/volumes/{{ profile['keys'] }}/_data/key-*.xml
+      [Service]
+      Type=oneshot
+      TimeoutStartSec=180
+      ExecStart=/usr/bin/python3 -IB /usr/local/lib/ib-recovery/vault.py send
+      UMask=0077
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectHome=yes
+      ProtectSystem=strict
+      ReadWritePaths=/var/lib/imageboard-recovery /var/lib/imageboard-ack
+- name: Наблюдать за появлением, изменением и отзывом ключей и сменой версии
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/imageboard-recovery.path
+    mode: '0644'
+    content: |
+      [Path]
+      PathChanged=/var/lib/docker/volumes/{{ profile['keys'] }}/_data
+      PathChanged={{ profile.root }}/state/current.json
+      PathChanged={{ profile.root }}/state/recovery-sync
+      [Install]
+      WantedBy=multi-user.target
+  register: recovery_path
+- name: Повторять передачу после сбоя и сверять квитанцию после перезагрузки
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/imageboard-recovery.timer
+    mode: '0644'
+    content: |
+      [Timer]
+      OnBootSec=45s
+      OnUnitInactiveSec=2min
+      AccuracySec=5s
+      [Install]
+      WantedBy=timers.target
+  register: recovery_retry
+- name: Включить наблюдение без ожидания плановой копии БД
+  ansible.builtin.systemd_service:
+    name: "imageboard-recovery.{{ item }}"
+    state: "{{ 'restarted' if recovery_path.changed or recovery_retry.changed else 'started' }}"
+    enabled: true
+    daemon_reload: true
+  loop: [path, timer]

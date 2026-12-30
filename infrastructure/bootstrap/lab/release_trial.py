@@ -7,21 +7,25 @@ import json
 import os
 from pathlib import Path
 import ssl
+import shutil
 import subprocess
 import tarfile
 import threading
+import time
 from unittest.mock import patch
 
 import yaml
 from lab import actions_trial, registry, signing, status_trial
 from lab.boot import LAB, PROFILE, KEYS, command
-from lab.replacement import connected
+from lab.replacement import connected, seed
 from lab.status_trial import PREFIX, run_record
 import first_access as access
 import bundle
 from install import inspect
 from manifest import APP, DB, MON, ROOT
 import promote
+import reconcile
+import recovery
 from schema import digest
 from test_publish import Registry
 
@@ -142,6 +146,18 @@ if test -e /srv/imageboard/staging/state/events.jsonl; then wc -l </srv/imageboa
 """, "stable") for k, node in nodes.items()}
 
 
+def check_history(app, data):
+    profile = app.inventory["all"]["vars"]["profiles"]["demo"]
+    installation = json.loads((PROFILE / "state/install.json").read_text())["id"]
+    with reconcile.environment_lock(app):
+        state = recovery.bind(recovery.export(app, profile), installation, app.revision)
+    recovery.validate(state, data, installation=installation)
+    assert "remote.log" not in state["history"]
+    assert any(path.startswith("requests/") for path in state["history"])
+    print("OK проверена история", data["version"], "и поколение ключей APP", flush=True)
+    return state
+
+
 def candidate(entries, version, previous, run, sha, control, images, catalog=None):
     print("Выпуск", version, sha, flush=True)
     build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
@@ -215,6 +231,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     entries[PREFIX + "releases/tags/" + version] = dict(api.draft, tag_name=version, prerelease=False)
     invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", checksum=digest(plan))
     assert invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))["stage"] == "published"
+    check_history(nodes[APP], data)
     assert after == snapshot(nodes)
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
 
@@ -249,37 +266,188 @@ def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, 
         assert before[APP].splitlines()[:-1] == after[APP].splitlines()[:-1]
     status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
     assert status["stage"] == "aborted" and status["next"] == "new_release"
+    current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "aborted"))
+    assert current["version"] == previous
+    check_history(app, current)
     invoke(ssh, entries, "rollback", run+1, sha, **recovery)
     invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
     assert after == snapshot(nodes)
     print("OK прекращение выпуска", version, "возврат", previous, "повтор не меняет узлы", flush=True)
 
 
-def exercise(base=3):
+def external(nodes, timeout=60):
+    from lab.restore import OWNER
+    from operations import Blocked
+    app = nodes[APP]
+    journal = json.loads((PROFILE / "state/install.json").read_text())
+    profile = app.inventory["all"]["vars"]["profiles"]["demo"]
+    expected = recovery.export(app, profile)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            restored = recovery.download(nodes[MON], OWNER, journal, app.revision,
+                                         dict(history={"events.jsonl": ""}))
+            if restored["sum"] == expected["sum"]:
+                recovery.validate(restored, json.loads(expected["history"]["current.json"]),
+                                  installation=journal["id"])
+                return restored
+        except Blocked:
+            pass
+        time.sleep(2)
+    for name, unit in ((APP, "recovery"), (MON, "receive")):
+        print(name, inspect(nodes[name], "systemctl show imageboard-" + unit +
+                            ".service -p ActiveState -p Result -p ExecMainStatus", "diagnostic"), flush=True)
+    raise AssertionError("Нет подтверждения записи согласованной пары на MON")
+
+
+def rotate_keys(nodes):
+    app = nodes[APP]
+    profile = app.inventory["all"]["vars"]["profiles"]["demo"]
+    first = external(nodes)
+    inspect(app, "systemctl is-active --quiet imageboard-recovery.path && "
+                 "systemctl stop imageboard-recovery.timer", "disable_retry")
+    try:
+        # Добавляем два ключа с независимыми секретами только в одноразовый том.
+        for change in (1, 2):
+            inspect(app, f"""cd /var/lib/docker/volumes/{profile['keys']}/_data
+python3 -IB - <<'PY'
+import base64, os, secrets, uuid, xml.etree.ElementTree as ET
+from pathlib import Path
+doc = ET.parse(next(Path(".").glob("key-*.xml")))
+identity = str(uuid.uuid4())
+doc.getroot().set("id", identity)
+value = doc.find(".//masterKey/value")
+value.text = base64.b64encode(secrets.token_bytes(len(base64.b64decode(value.text)))).decode()
+os.umask(0o077)
+os.setgid(1654)
+os.setuid(1654)
+doc.write("key-" + identity + ".xml", encoding="utf-8", xml_declaration=True)
+PY""", "key_generation")
+            after = external(nodes)
+            assert len(after["keys"]) == len(first["keys"]) + change
+            assert after["history"] == first["history"]
+            print("OK ключи на MON без таймера, изменение", change, flush=True)
+        inspect(nodes[DB], "test ! -e /var/lib/imageboard-last-dump", "unplanned_dump")
+    finally:
+        inspect(app, "systemctl start imageboard-recovery.timer", "retry")
+
+
+def replace_after_release(current, probe):
+    from lab import replacement, restore
+    from lab.trial import denied
+    import restore_db
+
+    # Профиль был вынесен на другой ПК до первого выпуска. Ключ владельца хранился отдельно.
+    (LAB / "published.json").write_text(json.dumps(current))
+    PROFILE.rename(LAB / "first-controller")
+    (LAB / "second-controller").rename(PROFILE)
+    state = PROFILE / "state/recovery.json"
+    assert json.loads(json.loads(state.read_text())["history"]["current.json"])["version"] == "v1.2.3"
+    replacement.isolate(APP)
+    with patch.object(restore_db, "KEY", restore.OWNER):
+        with connected() as nodes:
+            mon = nodes[MON]
+            backup = "/var/lib/imageboard-recovery/keys.age"
+            inspect(mon, f"mv {backup} {backup}.original && printf bad >{backup}", "damage")
+        try:
+            denied(lambda: replacement.invoke(APP, plan=True), "invalid_recovery_packets")
+        finally:
+            with connected() as nodes:
+                inspect(nodes[MON], f"mv -f {backup}.original {backup}", "repair")
+        assert replacement.invoke(APP, plan=True)["version"] == current["version"]
+        replacement.cutover(APP)
+        recovery.check_probe("lab.invalid", probe)
+        with connected() as nodes:
+            data = external(nodes, timeout=220)
+            assert json.loads(data["history"]["current.json"]) == current
+        print("OK чистая APP восстановлена с другого профиля по копии MON после отката", flush=True)
+        point = restore.checkpoint()
+        assert replacement.execute(replacement.profile())["result"] == "verified"
+        restore.lose_database(point)
+        restore.negative()
+        restore.interrupt()
+        restore.finish()
+        recovery.check_probe("lab.invalid", probe)
+
+    actions_trial.issuer()
+    entries = {}
+    with status_trial.github(entries), connected() as nodes:
+        app = nodes[APP]
+        a, b = source(app)
+        with mirrors(app, [a, b]) as refs, staging(app) as ssh:
+            release(ssh, nodes, entries, "v1.2.8", current["version"], 1801, b, b, refs[b])
+            external(nodes)
+        recovery.check_probe("lab.invalid", probe)
+        assert restore_db.stamp(nodes[DB]) == point["last_attempt_at"]
+        print("OK новый выпуск после потери APP и DB с прежней сессией, курсором и одним дампом", flush=True)
+
+
+def exercise(base=3, *, standalone=False):
     assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
+    if standalone:
+        actions_trial.issuer()
     path = PROFILE / "install.yml"
     settings = yaml.safe_load(path.read_text())
     if not settings.get("enable_releases"):
         path.write_text(yaml.safe_dump(dict(settings, enable_releases=True)))
         assert actions_trial.operator("register")["result"] == "verified"
+    if standalone:
+        status_trial.update()
+    seed()
+    probe = recovery.login_probe("lab.invalid", yaml.safe_load((PROFILE / "continuity.yml").read_text()))
     entries = {}
     with status_trial.github(entries), connected() as nodes:
         app = nodes[APP]
+        if standalone:
+            state = PROFILE / "state"
+            journal = json.loads((state / "install.json").read_text())
+            profile = app.inventory["all"]["vars"]["profiles"]["demo"]
+            fd = os.open(state, os.O_DIRECTORY)
+            try:
+                recovery.capture(state, fd, app, profile, db=nodes[DB], installation=journal["id"])
+            finally:
+                os.close(fd)
+            probe = json.loads((state / "recovery.json").read_text())["probe"]
+            shutil.copytree(PROFILE, LAB / "second-controller")
+            rotate_keys(nodes)
         a, b = source(app)
         with mirrors(app, [a, b]) as refs, staging(app) as ssh:
             assert command(*ssh, "imageboard-check").strip() == b"imageboard staging"
             print("OK доступ staging", flush=True)
             first, second = f"v1.2.{base+1}", f"v1.2.{base+4}"
             release(ssh, nodes, entries, first, f"v1.2.{base}", 1590+base, a, b, refs[a])
+            if standalone:
+                external(nodes)
             recover_failed(ssh, nodes, entries, f"v1.2.{base+2}", first, 1740+base, b, refs[b])
             recover_failed(ssh, nodes, entries, f"v1.2.{base+3}", first, 1750+base, b, refs[b], unavailable=True)
             release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b], interrupt=True)
+            if standalone:
+                external(nodes)
             invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
             assert current["images"] == refs[a]
+            restored = check_history(app, current)
+            if standalone:
+                assert external(nodes)["sum"] == restored["sum"]
+                inspect(nodes[DB], "test ! -e /var/lib/imageboard-last-dump", "unplanned_dump")
+                print("OK копия на MON после публикаций и возврата без дампа", flush=True)
+            for version in (first, second):
+                assert f"published/{version}.json" in restored["history"]
+            aborted = [json.loads(v)["recovery"] for k, v in restored["history"].items()
+                       if k.startswith("requests/") and "recovery" in json.loads(v)]
+            assert len(aborted) == 2 and all(r["finished"] for r in aborted)
+            recovery.check_probe("lab.invalid", probe)
+            print("OK прежняя сессия и курсор после двух публикаций и возврата", flush=True)
             print("OK возврат к опубликованным образам A", flush=True)
+    if standalone:
+        replace_after_release(current, probe)
 
 
 if __name__ == "__main__":
-    exercise()
+    from lab import acceptance
+    assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    if not (LAB / "ready").exists():
+        from lab.restore import OWNER
+        acceptance.main(OWNER)
+    exercise(standalone=True)

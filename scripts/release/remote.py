@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
@@ -220,9 +222,40 @@ def status(root, query):
     return dict(run=query, operation=op, version=version, stage=stage, result=result, next=action, **details)
 
 
+RECOVERY_ACK = Path("/var/lib/imageboard-ack")
+
+
+class RecoveryPending(ValueError):
+    pass
+
+
+def recovery_request(root):
+    # Старые установки подключают подтверждения при принятии настройки владельцем.
+    if not RECOVERY_ACK.is_dir():
+        return None
+    token = secrets.token_hex(32)
+    save(root / "state/recovery-sync", token)
+    return token
+
+
+def wait_recovery(token, timeout=180):
+    if token is None:
+        return
+    deadline = time.monotonic() + timeout
+    receipt = RECOVERY_ACK / "confirmed.json"
+    while True:
+        if receipt.is_file() and read(receipt) == token:
+            return
+        if time.monotonic() >= deadline:
+            raise RecoveryPending("Нет квитанции зашифрованной копии на MON")
+        time.sleep(1)
+
+
 def failure_code(error):
     if isinstance(error, MaintenanceRequired):
         return 18
+    if isinstance(error, RecoveryPending):
+        return 19
     if isinstance(error, WaitingForReview):
         return 16
     if isinstance(error, InvalidEvidence):
@@ -318,12 +351,16 @@ def dispatch(scope, msg):
             return review(root, msg)
         if msg["operation"] == "promote":
             return promote(root, msg)
-        if msg["operation"] in ("proof", "finalize"):
+        if msg["operation"] == "proof":
             return receipt(root, msg)
+        if msg["operation"] == "finalize":
+            receipt(root, msg)
+            return recovery_request(root)
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
-            return rollback(root, msg["version"], REGISTRY, run, failed_run=msg.get("failed_run"),
-                            delivery=INSTALLED.name)
+            rollback(root, msg["version"], REGISTRY, run, failed_run=msg.get("failed_run"),
+                     delivery=INSTALLED.name)
+            return recovery_request(root)
         if re.fullmatch(HEX, INSTALLED.name):
             raise ValueError("Прежний протокол отключён")
         # Совместимость с прежним каталогом Git до перехода на роль application.
@@ -364,6 +401,9 @@ def main(scope):
             os.dup2(out.fileno(), 2)
             print("Запуск", msg["run"], msg["operation"], flush=True)
             result = dispatch(scope, msg)
+            if msg["operation"] in ("finalize", "rollback"):
+                # Обработчик копии берёт общую блокировку только после освобождения environment.lock.
+                wait_recovery(result)
             if response is not None:
                 with os.fdopen(response, "w") as stream:
                     print(json.dumps(result), file=stream)

@@ -196,6 +196,8 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         save(state / "actions.json", lock, public_inputs({m.name: m for m in nodes}))
         save(state / "installed.json", lock, files)
     from recovery import capture
-    capture(state, lock, app, demo, journal["manifest"], db=db)
+    from reconcile import environment_lock
+    with environment_lock(app):
+        capture(state, lock, app, demo, journal["manifest"], db=db, installation=journal["id"])
     return {**result, "stage": "health", "result": "verified", "unknown": [],
             "run": journal["dispatch"], "backup": backup, "recovery": "not_rehearsed"}

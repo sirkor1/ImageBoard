@@ -1,0 +1,49 @@
+---
+- name: Подтвердить прежнюю привязку и заменить только открытый ключ
+  when: operation == 'pin_recovery'
+  vars:
+    sender: "{{ inventory_hostname == 'APP-01' }}"
+    pin: "/etc/imageboard-recovery/{{ 'recovery_known' if sender | bool else 'authorized_keys' }}"
+  block:
+    - name: Проверить отпечаток действующего ключа
+      ansible.builtin.stat:
+        path: "{{ pin }}"
+        checksum_algorithm: sha256
+      register: existing_pin
+    - name: Отклонить посторонний ключ и подмену файла
+      ansible.builtin.assert:
+        that:
+          - existing_pin.stat.isreg and existing_pin.stat.uid == 0
+          - existing_pin.stat.checksum in [previous_digest, recovery_key | hash('sha256')]
+          - recovery_key.strip().splitlines() | length == 1
+          - recovery_key.startswith('[' + mon_ip + ']:2223 ssh-ed25519 ' if sender | bool else 'restrict ssh-ed25519 ')
+    - name: Сохранить привязку новой машины
+      ansible.builtin.copy:
+        dest: "{{ pin }}"
+        content: "{{ recovery_key }}"
+        owner: root
+        mode: "{{ '0600' if sender | bool else '0644' }}"
+    - name: Завершить замену ключа без установки других компонентов
+      ansible.builtin.meta: end_host
+- name: Подготовить отдельный каталог настройки и программы восстановления
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [/etc/imageboard-recovery, /usr/local/lib/ib-recovery]
+- name: Установить программу из проверенной рабочей копии
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../bootstrap/{{ item }}"
+    dest: "/usr/local/lib/ib-recovery/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [vault.py, snapshot_files.py]
+- name: Установить отправитель только на APP
+  ansible.builtin.import_tasks: send.yml
+  when: inventory_hostname == 'APP-01'
+- name: Установить приёмник только на MON
+  ansible.builtin.import_tasks: receive.yml
+  when: inventory_hostname == 'MON-01'

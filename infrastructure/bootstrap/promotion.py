@@ -80,7 +80,7 @@ class Promotion(GitHub):
         require(len(data) <= 4 * 1024**2, "artifact_size")
         return data
 
-    def bundle(self, selection):
+    def bundle(self, selection, *, restored_schema=None):
         if selection.startswith("v"):
             release = self.request("releases/tags/" + selection)
             require(release["tag_name"] == selection and not release["draft"], "published_release")
@@ -117,8 +117,13 @@ class Promotion(GitHub):
                     and self.ref("heads/" + PREFIX + data["version"]) == data["sha"]
                     and self.ref("tags/" + data["version"]) is None, "reserved_version")
         validate(data, REGISTRY)
-        require(data["schema"] == json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),
-                "schema_review")
+        reviewed = json.loads((ROOT / "infrastructure/release/migrations.json").read_text())
+        if restored_schema is None:
+            require(data["schema"] == reviewed, "schema_review")
+        else:
+            from schema import compatible
+            require(selection.startswith("v") and restored_schema == reviewed
+                    and compatible(data["schema"], reviewed), "schema_review")
         return data, notes
 
     def preflight(self, domain, address):

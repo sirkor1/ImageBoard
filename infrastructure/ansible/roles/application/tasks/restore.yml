@@ -65,13 +65,14 @@
             import sys
             sys.path.insert(0, "scripts/release")
             import deploy
+            from schema import compatible
             root = deploy.Path("/srv/imageboard/staging")
             data = deploy.read(deploy.Path("candidate/manifest.json"))
             with deploy.locked(root):
                 if deploy.read(root / "state/current.json") != data:
                     raise ValueError("release_history")
                 ids = deploy.preflight(root, data, "ghcr.io/sirkor1/imageboard")
-                if deploy.current(root, data["images"]["migrator"]) != data["schema"]:
+                if not compatible(data["schema"], deploy.current(root, data["images"]["migrator"])):
                     raise ValueError("schema_history")
                 deploy.replace(root, data)
                 deploy.confirm(root, data, ids)

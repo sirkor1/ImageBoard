@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$Cached,
+      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
@@ -11,6 +11,7 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
 if ($Schema -and $Actions) { throw 'Для испытания SQL укажите -Schema без -Actions.' }
 if ($Schema) { $Actions = $true }
 if ($Cached -and -not ($Matrix -or $Actions)) { throw 'Для кэша нужен -Matrix или -Actions.' }
@@ -29,7 +30,7 @@ if ($Cached) {
     if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
 }
 
-if ($Schema -or $Matrix -or $RestoreDB) {
+if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly) {
     docker run --rm --pull never --network none $image sh -ec 'age --version && age-keygen --version' | Out-Null
     if ($LASTEXITCODE) { throw 'В лабораторном образе нужны age и age-keygen. Пересоберите его или укажите -CachedLab.' }
 }
@@ -59,6 +60,7 @@ $run = New-Item -ItemType Directory -Path (Join-Path $storage ([guid]::NewGuid()
 $disks = $null
 $nodes = @('APP-01','DB-01','MON-01')
 if ($Matrix) { $nodes += 'APP-01-new','DB-01-new','MON-01-new' }
+elseif ($ReleaseOnly) { $nodes += 'APP-01-new','DB-01-new' }
 elseif ($RestoreDB) { $nodes += 'DB-01-new' }
 elseif ($Replace) { $nodes += 'APP-01-new','MON-01-new' }
 try {
@@ -75,6 +77,7 @@ try {
     if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         if ($Schema) { $module = 'lab.schema_trial' }
+        if ($ReleaseOnly) { $module = 'lab.release_trial' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'

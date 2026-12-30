@@ -49,6 +49,9 @@ table inet imageboard {
 {% else %}
   iifname "{{ vpn_interface }}" tcp dport 3000 accept
   iifname "{{ private_interface }}" ip saddr { {{ app_ip }}, {{ db_ip }} } ip daddr {{ mon_ip }} tcp dport 4318 accept
+{% if access_address is defined %}
+  iifname "{{ private_interface }}" ip saddr {{ app_ip }} ip daddr {{ mon_ip }} tcp dport 2223 accept
+{% endif %}
 {% endif %}
   iifname "{{ private_interface }}" ip saddr {{ mon_ip }} tcp dport { 9100, 8081 } accept
   drop

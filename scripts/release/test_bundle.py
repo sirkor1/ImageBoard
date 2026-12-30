@@ -26,7 +26,9 @@ class ReleaseFilesTests(unittest.TestCase):
             bundle.revision({**self.data, "../file": ""})
 
     def test_previous_contract_can_be_upgraded_and_restored_but_not_installed(self):
-        added = {"infrastructure/release/migrator.yml", "infrastructure/release/migrator-ca.yml"}
+        self.check_previous({"scripts/release/traffic.py"})
+        added = {"scripts/release/traffic.py", "infrastructure/release/migrator.yml",
+                 "infrastructure/release/migrator-ca.yml"}
         self.assertTrue(added <= self.data.keys())
         self.check_previous(added)
         self.check_previous(added | {"scripts/release/preview.py", "infrastructure/release/preview.yml"})

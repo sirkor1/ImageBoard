@@ -73,17 +73,24 @@ else
 }
 
 var app = builder.Build();
-if (preview)
+var releaseRevision = app.Configuration["Release:Revision"];
+if (preview || !string.IsNullOrEmpty(releaseRevision))
 {
+    var readOnly = preview && !app.Configuration.GetValue<bool>("Release:Serving");
     app.Use((context, next) =>
     {
-        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        if (readOnly && !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
         {
             context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             return Task.CompletedTask;
         }
 
-        context.Response.Headers["X-ImageBoard-Preview"] = app.Configuration["Release:Revision"];
+        context.Response.Headers["X-ImageBoard-Revision"] = releaseRevision;
+        if (preview)
+        {
+            context.Response.Headers["X-ImageBoard-Preview"] = releaseRevision;
+        }
+
         return next(context);
     });
 }

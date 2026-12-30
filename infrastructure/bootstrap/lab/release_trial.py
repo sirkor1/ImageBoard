@@ -197,7 +197,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     assert before == snapshot(nodes)
     if interrupt:
         app = nodes[APP]
-        # Эмулируем отказ внешней проверки уже после замены. Только в изолированной ВМ.
+        # Сломанный внешний маршрут должен остановить выпуск ещё до смены пары.
         external_https(app, False)
         try:
             invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan), expected=14)
@@ -211,7 +211,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     assert all(before[n] == after[n] for n in (DB, MON))
     if interrupt:
         # Последняя строка снимка APP — число записей истории.
-        assert interrupted[APP].splitlines()[:-1] == after[APP].splitlines()[:-1]
+        assert interrupted[APP].splitlines()[:-1] == before[APP].splitlines()[:-1]
         state = "/srv/imageboard/staging/state"
         lines = inspect(app, f"tail -n 2 {state}/events.jsonl", "recovered_events").splitlines()
         failed, verified = map(json.loads, lines)
@@ -219,7 +219,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
         assert failed["result"] == "failed" and verified["result"] == "verified"
         assert verified["actualVersion"] == version
         assert verified == json.loads(inspect(app, f"cat {state}/verified/{version}/verification.json", "proof"))
-        print("OK повтор после отказа HTTPS, журнал и квитанция совпадают, без рестартов", flush=True)
+        print("OK до исправления HTTPS основная пара сохранена, после повтора журнал и квитанция совпадают", flush=True)
     print("OK контейнеры, БД, внешний вход", flush=True)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
     proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", checksum=digest(plan))

@@ -34,6 +34,23 @@ public sealed class ApiBootstrapTests(WebApplicationFactory<Program> factory)
     }
 
     [Fact]
+    public async Task TemporaryServingPairAcceptsApplicationMethodsWithoutStartingWorkers()
+    {
+        const string revision = "1234567890123456789012345678901234567890";
+        using var api = factory.WithWebHostBuilder(builder => builder
+            .UseSetting("Release:Preview", "true")
+            .UseSetting("Release:Serving", "true")
+            .UseSetting("Release:Revision", revision));
+        using var client = api.CreateClient(new() { AllowAutoRedirect = false });
+        using var write = await client.PostAsync("/missing-route", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, write.StatusCode);
+        Assert.Equal(revision, Assert.Single(write.Headers.GetValues("X-ImageBoard-Revision")));
+        Assert.DoesNotContain(api.Services.GetServices<IHostedService>(), worker =>
+            worker.GetType().Namespace?.StartsWith("ImageBoard.Modules.", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public async Task PreviewRejectsWritesButExposesRevisionOnReads()
     {
         const string revision = "1234567890123456789012345678901234567890";

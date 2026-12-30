@@ -42,7 +42,7 @@ register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml tasks/reconci
 register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml tasks/access.yml templates/access.nft.j2")
 register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml tasks/reconcile.yml tasks/configuration.yml")
 register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2 tasks/reconcile.yml")
-register("application", [APP], roles + "/application", "tasks/main.yml tasks/first_release.yml templates/config.json.j2")
+register("application", [APP], roles + "/application", "tasks/main.yml tasks/first_release.yml templates/config.json.j2 files/route.py")
 register("database", [DB], roles + "/database", "tasks/main.yml")
 register("database", [DB], "infrastructure/database",
          "access.sh compose.yml dump.sh init.sql measure.sql start.sh")
@@ -65,7 +65,7 @@ register("application", [APP], "infrastructure/release", "app.yml postgres-ca.ym
 register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",
-         "candidate.py deploy.py identity.py images.py postgres.py preview.py publish.py remote.py revision.py rollback.py schema.py stand.py")
+         "candidate.py deploy.py identity.py images.py postgres.py preview.py publish.py remote.py revision.py rollback.py schema.py stand.py traffic.py")
 register("pipeline", [], "scripts/release", "check_environments.py reports.py build_record.py promote.py recovery_proof.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
 register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")

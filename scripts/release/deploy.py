@@ -51,19 +51,20 @@ def api_connection(root):
             f"Username={username};SSL Mode={mode}")
 
 
-def compose(root, data, *args, candidate=False, **kwargs):
+def compose(root, data, *args, candidate=False, serving=False, **kwargs):
     config = read(root / "config.json")
     endpoint = "http://ib-telemetry:4318" if config.get("telemetry") is True else ""
     env = dict(os.environ, APP_OTLP_ENDPOINT=endpoint, API_CONNECTION=api_connection(root), APP_NETWORK=config["network"], KEY_VOLUME=config["keys"],
                API_ENV=str(root / "api.env"), WEB_PORT=str(config["webPort"]),
                API_PORT=str(config["apiPort"]), API_IMAGE=data["images"]["api"],
-               WEB_IMAGE=data["images"]["web"])
+               WEB_IMAGE=data["images"]["web"], APP_REVISION=data.get("sha", ""))
     files = ["-f", "infrastructure/release/app.yml"]
     if config["project"] == "ib-demo-app":
         env["API_CONNECTION"] += f";Maximum Pool Size={preview.POOL}"
     if candidate:
         config["project"] = preview.PROJECT
-        env.update(APP_NETWORK=preview.PROJECT, API_PORT="19080", WEB_PORT="14000", PREVIEW_SHA=data["sha"])
+        env.update(PREVIEW_SERVING="true" if serving else "false",
+                   APP_NETWORK=preview.PROJECT, API_PORT="19080", WEB_PORT="14000", PREVIEW_SHA=data["sha"])
         files.extend(["-f", "infrastructure/release/preview.yml"])
     ca = postgres_ca(root)
     if ca:
@@ -116,18 +117,19 @@ def replace(root, data):
 
 def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
-    if (state / "current.json").exists():
+    if (state / "current.json").exists() and not (root / "switch.json").exists():
         save(state / "previous.json", read(state / "current.json"))
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     if (not initial and root == preview.ROOT and (state / "current.json").exists()
-            and not (state / "schema-request.json").exists() and not preview.accepted(root, data)):
-        preview.rehearse(root, data, ids)
+            and not (state / "schema-request.json").exists()):
+        import traffic
+        return traffic.switch(root, data, ids, data["run"])
     if root == preview.ROOT and not initial and (state / "current.json").exists():
         preview.consumers(root, data, paired=False, allow_missing=preview.accepted(root, data))
     replace(root, data)
 
 
-def confirm(root, data, ids):
+def confirm(root, data, ids, *, finishing=None):
     config = checked_config(root)
     for route in ("live", "ready"):
         wait_http(f"http://127.0.0.1:{config['apiPort']}/health/{route}", healthy=True)
@@ -136,6 +138,15 @@ def confirm(root, data, ids):
     for k in ("api", "web"):
         if observed.get(k) != dict(ref=data["images"][k], id=ids[k], status="running"):
             raise ValueError(f"Фактический образ {k} не совпадает с манифестом")
+    if root == preview.ROOT:
+        import traffic
+        if (root / "switch.json").exists() and (not finishing or
+                traffic.begin(root, data, finishing)["phase"] != "cleanup"):
+            raise ValueError("switch_pending")
+        if traffic.command("status") != "primary":
+            raise ValueError("switch_pending")
+        if preview.inspect("image", ids["api"])["Config"]["Labels"].get("io.imageboard.switch") == "1":
+            traffic.public(root, data, "primary")
     return observed
 
 
@@ -171,12 +182,22 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             live_schema = rollback_schema(root, latest)
             if not compatible(data["schema"], live_schema):
                 raise ValueError("Схема несовместима с выбранной версией")
-            replace(root, data)
+            if root == preview.ROOT and (previous != data or (root / "switch.json").exists()):
+                import traffic
+                traffic.switch(root, data, ids, rollback_run)
+            elif root != preview.ROOT:
+                replace(root, data)
         else:
             save(attempt, data)
             install(root, data, reviewed_schema=reviewed_schema, initial=initial, ids=ids)
-        event["actual"] = confirm(root, data, ids)
-        save(state / "current.json", data)
+        journal = root / "switch.json"
+        if root == preview.ROOT and journal.exists():
+            event["actual"] = confirm(root, data, ids, finishing=event["run"])
+            save(state / "current.json", data)
+            journal.unlink()
+        else:
+            event["actual"] = confirm(root, data, ids)
+            save(state / "current.json", data)
         event["result"] = "verified"
         event["actualVersion"] = data["version"]
     finally:
@@ -226,7 +247,8 @@ def resume(root, data, ids, repository, reviewed_schema):
     observed = actual(root, data)
     running = all(observed.get(k) == dict(ref=data["images"][k], id=ids[k], status="running")
                   for k in ("api", "web"))
-    if not running or current(root, data["images"]["migrator"]) != data["schema"]:
+    if ((root / "switch.json").exists() or not running
+            or current(root, data["images"]["migrator"]) != data["schema"]):
         if success is not None:
             raise ValueError("Состояние изменилось после проверки")
         return deploy(root, data, repository, reviewed_schema=reviewed_schema)

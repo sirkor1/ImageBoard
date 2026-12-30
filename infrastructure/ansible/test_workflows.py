@@ -112,5 +112,5 @@ class Workflows(unittest.TestCase):
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
                         self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))
         self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"), ("publish-release", "apply"),
-                                 ("rollback", "apply"), ("infrastructure", "control"),
+                                 ("rollback", "apply"), ("infrastructure", "control"), ("release-status", "status"),
                                  ("check-access", "probe")})

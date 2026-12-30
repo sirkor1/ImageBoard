@@ -20,6 +20,14 @@ def env(**fields):
 
 
 class Runner(unittest.TestCase):
+    def test_status_only_queries_an_id_without_staging_credentials(self):
+        data = message(env(OPERATION="status", QUERY="45", GH_TOKEN="not-sent"))
+        self.assertEqual(set(data), {"operation", "target", "query", "run", "sha", "attempt"})
+        with self.assertRaises(ValueError):
+            message(env(OPERATION="status", QUERY="../45"))
+        with self.assertRaises(ValueError):
+            message(env(OPERATION="status", QUERY="45", SCOPE="infra-plan"))
+
     def test_denies_fork_pr_branch_and_unknown_profile_before_vpn(self):
         for change in (dict(GITHUB_REPOSITORY="fork/ImageBoard"), dict(GITHUB_REF="refs/heads/dev"),
                        dict(GITHUB_EVENT_NAME="pull_request"), dict(SCOPE="other"),

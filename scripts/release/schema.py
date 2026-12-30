@@ -115,6 +115,8 @@ def migrate(root, data, *, reviewed_schema=None):
         raise ValueError("Каталог не соответствует кандидату")
     known = current(root, image)
     pending = compare(target, known, list(known))
+    if not pending:
+        return
     plan = digest([root.name, data["sha"], target, pending])
     print("Migrate Up", plan, flush=True)
     print("Совместимость предыдущей схемы:", compatible(known, target) if known else "первая установка")

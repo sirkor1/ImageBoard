@@ -2,6 +2,7 @@
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -37,6 +38,8 @@ def message(env):
                 attempt=env["GITHUB_RUN_ATTEMPT"], target=env["SCOPE"])
     if op == "install" and env["SCOPE"] == "staging":
         data["request"] = env["INSTALL_ID"]
+    elif op == "status" and env["SCOPE"] == "staging" and re.fullmatch(r"[1-9][0-9]{0,19}", env["QUERY"]):
+        data["query"] = env["QUERY"]
     elif op == "infrastructure":
         data.update(role=env["ROLE"], action=env["ACTION"], plan=env["PLAN"], target=env["TARGET"])
     elif op in ("deploy", "publish", "rollback"):
@@ -90,10 +93,22 @@ def transmit(env, run=subprocess.run):
                    "-o", f"UserKnownHostsFile={hosts}", "-o", "HostKeyAlgorithms=ssh-ed25519",
                    "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=20",
                    "-o", "ServerAliveCountMax=3", f"{user}@{SERVER}"]
+            reporting = env["OPERATION"] == "status"
             result = run(ssh + ["imageboard-check" if check else "imageboard"],
-                         input=payload, stdout=subprocess.PIPE if check else None, timeout=2700, **options)
+                         input=payload, stdout=subprocess.PIPE if check or reporting else None,
+                         timeout=90 if reporting else 2700, **options)
             if check and result.stdout != f"imageboard {env['SCOPE']}\n".encode():
                 raise ValueError("Другой профиль SSH")
+            if reporting:
+                report = json.loads(result.stdout)
+                if (set(report) != {"run", "version", "operation", "stage", "result", "next"}
+                        or report["run"] != env["QUERY"]
+                        or not all(re.fullmatch(r"[a-z0-9_.]{0,48}", item) for item in report.values())):
+                    raise ValueError("Недопустимый отчёт")
+                with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
+                    print("### staging · " + report["run"], file=out)
+                    for key in ("operation", "version", "stage", "result", "next"):
+                        print(f"- {key} · {report[key]}", file=out)
         finally:
             run(["sudo", "-n", "ip", "link", "delete", DEVICE], **options)
 
@@ -107,6 +122,11 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
     try:
         transmit(os.environ)
+    except subprocess.CalledProcessError as exc:
+        reason = {10: "command_rejected", 11: "oidc_rejected", 12: "github_forbidden",
+                  13: "github_rate_limit", 14: "remote_timeout", 15: "environment_busy",
+                  255: "ssh_unavailable"}.get(exc.returncode, "transport_failed")
+        sys.exit(reason)
     except Exception as exc:
         print("Ошибка защищённого подключения или операции:", type(exc).__name__, file=sys.stderr)
         sys.exit(1)

@@ -64,7 +64,7 @@ register("release", [APP], "scripts/release",
          "candidate.py deploy.py identity.py images.py postgres.py publish.py remote.py revision.py rollback.py schema.py stand.py")
 register("pipeline", [], "scripts/release", "check_environments.py reports.py build_record.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
-register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml")
+register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")
 register("pipeline", [], ".github/workflows",
          "check-access.yml create-release.yml imageboard-ci.yml imageboard-java-http-label.yml "
@@ -82,6 +82,7 @@ register("controller", [], "infrastructure/ansible", "roles/application/tasks/de
 register("controller", [], "infrastructure/ansible", "signals.py node_access.py roles/base/tasks/actions.yml")
 
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/status_trial.py",
     "infrastructure/bootstrap/lab/delivery_trial.py",
     "infrastructure/bootstrap/lab/build_trial.py",
     "infrastructure/bootstrap/lab/actions_trial.py",

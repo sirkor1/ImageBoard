@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
 
 from candidate import PREFIX, VERSION
 from deploy import locked, release
@@ -22,7 +23,7 @@ REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
 INSTALLED = Path(__file__).resolve().parents[2]
-WORKFLOWS = dict(deploy="create-release", publish="publish-release",
+WORKFLOWS = dict(deploy="create-release", publish="publish-release", status="release-status",
                  rollback="rollback", infrastructure="infrastructure")
 HEX = r"[0-9a-f]{64}"
 
@@ -38,7 +39,9 @@ def parse(scope, command, stream):
     number = r"[1-9][0-9]{0,19}"
     fields = dict(operation=r"[a-z]+", run=number, attempt=number, sha=r"[a-f0-9]{40}",
                   oidc=r"[a-zA-Z0-9_.-]{1,32768}")
-    if scope in ("infra-plan", "infra-apply") and op == "infrastructure":
+    if scope == "staging" and op == "status":
+        fields.update(target="staging", query=number)
+    elif scope in ("infra-plan", "infra-apply") and op == "infrastructure":
         fields.update(role="application|database|monitoring", target="demo|load-test",
                       action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
                       plan=HEX if scope == "infra-apply" else "")
@@ -140,16 +143,77 @@ def control(msg):
                    env=env, check=True, timeout=2600)
 
 
+def status(root, query):
+    """Запрос читает только существующие записи и никогда не возвращает текст журнала."""
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", query):
+        raise ValueError("Неверный ID")
+    run = f"https://github.com/{REPO}/actions/runs/{query}"
+    state = root / "state"
+    version, op, stage, result, action = "", "release", "absent", "unknown", "inspect_run"
+    history = state / "events.jsonl"
+    if history.exists():
+        with history.open() as stream:
+            for line in stream:
+                event = json.loads(line)
+                if event.get("run") != run:
+                    continue
+                op = event["operation"]
+                version = event["target"]
+                stage, result, action = "containers", "failed", "reconcile"
+                if event["result"] == "verified":
+                    stage, result, action = "verified", "verified", "none" if op == "rollback" else "publish"
+    marker = state / "pending-release.json"
+    if marker.exists() and (entry := read(marker))["run"] == run:
+        version = entry["version"]
+        stage, result, action = "applying", "pending", "retry_same"
+    installed = state / "current.json"
+    if installed.exists() and (entry := read(installed)).get("run") == run:
+        version = entry["version"]
+    if op not in ("rollback", "release") or (version and not re.fullmatch(VERSION, version, re.ASCII)):
+        raise ValueError("Повреждён журнал выпуска")
+    if version and op == "release":
+        proof = state / "verified" / version / "verification.json"
+        published = state / "published" / (version + ".json")
+        if proof.exists() and read(proof)["result"] == "verified":
+            stage, result, action = "publication_pending", "verified", "publish"
+        if published.exists() and read(published)["run"] == run:
+            stage, result, action = "published", "verified", "none"
+    if (state / "uncertain.json").exists():
+        stage, result, action = "schema", "blocked", "review_schema"
+    return dict(run=query, operation=op, version=version, stage=stage, result=result, next=action)
+
+
+def failure_code(error):
+    if isinstance(error, HTTPError):
+        if error.code == 429 or (error.code == 403 and (
+                error.headers.get("X-RateLimit-Remaining") == "0" or error.headers.get("Retry-After"))):
+            return 13
+        if error.code == 403:
+            return 12
+    if isinstance(error, BlockingIOError):
+        return 15
+    if isinstance(error, (TimeoutError, URLError, subprocess.TimeoutExpired)):
+        return 14
+    if isinstance(error, PermissionError):
+        return 11
+    return 10
+
+
 def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
-        authenticate(scope, msg, WORKFLOWS[msg["operation"]])
+        try:
+            authenticate(scope, msg, WORKFLOWS[msg["operation"]])
+        except Exception as exc:
+            raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
         check_environment(scope)
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":
             return control(msg)
         root = ROOT / scope
+        if msg["operation"] == "status":
+            return status(root, msg["query"])
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
             return rollback(root, msg["version"], REGISTRY, run)
@@ -177,6 +241,9 @@ def main(scope):
         print("imageboard", scope)
         return
     msg = parse(scope, os.getenv("SSH_ORIGINAL_COMMAND"), sys.stdin.buffer)
+    if msg["operation"] == "status":
+        print(json.dumps(dispatch(scope, msg)))
+        return
     # На публичный runner выдаём только план контроллера и исход, диагностику оставляем у оператора.
     if scope.startswith("infra-"):
         dispatch(scope, msg)
@@ -194,4 +261,4 @@ if __name__ == "__main__":
         main(sys.argv[1])
     except Exception as exc:
         print("Операция отклонена:", type(exc).__name__, file=sys.stderr)
-        sys.exit(1)
+        sys.exit(failure_code(exc))

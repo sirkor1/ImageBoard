@@ -21,9 +21,18 @@ try {
     dotnet build src/Api/ImageBoard.Api.csproj --configuration Release
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать ImageBoard API.' }
 
+    # Системный журнал Kestrel отфильтрован. Готовность проверяем через сам HTTP API.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        $baseUrl = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+    } finally {
+        $listener.Stop()
+    }
+
     $startInfo = @{
         FilePath = 'dotnet'
-        ArgumentList = @('ImageBoard.Api.dll', '--urls', 'http://127.0.0.1:0', '--ConnectionStrings:imageboard=')
+        ArgumentList = @('ImageBoard.Api.dll', '--urls', $baseUrl, '--ConnectionStrings:imageboard=')
         WorkingDirectory = Join-Path $root 'src/Api/bin/Release/net10.0'
         RedirectStandardOutput = $apiLog
         RedirectStandardError = $apiErrors
@@ -32,16 +41,21 @@ try {
     if ($IsWindows) { $startInfo.WindowStyle = 'Hidden' }
     $api = Start-Process @startInfo
 
-    $baseUrl = $null
+    $live = $false
     $startup = [Diagnostics.Stopwatch]::StartNew()
     while (!$api.HasExited -and $startup.Elapsed.TotalSeconds -lt 30) {
-        if ((Get-Content -LiteralPath $apiLog -Raw) -match 'Now listening on: (http://127\.0\.0\.1:[0-9]+)') {
-            $baseUrl = $Matches[1]
-            break
+        try {
+            $response = Invoke-WebRequest -Uri "$baseUrl/health/live" -NoProxy -TimeoutSec 2 -MaximumRedirection 0
+            if ($response.StatusCode -eq 200 -and $response.Content -ceq 'Healthy') {
+                $live = $true
+                break
+            }
+        } catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException] {
+            # Процесс ещё не начал обслуживать HTTP.
         }
         Start-Sleep -Milliseconds 250
     }
-    if (!$baseUrl) { throw 'API не открыл HTTP-порт за время ожидания.' }
+    if (!$live -or $api.HasExited) { throw "API не подтвердил /health/live. Процесс завершён — $($api.HasExited)." }
 
     $env:IMAGEBOARD_BASE_URL = $baseUrl
     if ($Suite -eq 'Fast') {

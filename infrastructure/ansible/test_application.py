@@ -24,3 +24,4 @@ class ApplicationTests(unittest.TestCase):
             self.assertNotIn("$request_uri", site)
             self.assertIn("no-store", site)
             self.assertEqual("listen 443 ssl" in site, target == "demo")
+            self.assertEqual("location = /static/cat {" in site, target == "demo")

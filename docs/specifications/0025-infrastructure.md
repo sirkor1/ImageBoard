@@ -16,6 +16,7 @@
 | DVP-143, DVP-74 | [Копирование](../../infrastructure/backup/README.md) | Выгрузка по SSH, шифрование age, ротация, отказ при сбое потока или нехватке места, проверка ключа хоста |
 | DVP-144 | [Локальная БД](../../infrastructure/database/README.md) | Точные версии goose, ограниченная роль приложения и сохранение строки |
 | DVP-145 | Проверка Nginx из инструкции Ansible | HTTPS, заголовки, отсутствие кеша и приватного маркера при отказе |
+| [DVP-185](https://sirkor.atlassian.net/browse/DVP-185) | [Автономная страница на demo](../../infrastructure/ansible/README.md#страница-погладь-кота) | Nginx отдаёт отдельный HTML по точному пути `/static/cat` даже без Web. Соседние пути остаются у Web, в load-test правила нет |
 | DVP-146–147 | [Мониторинг](../../infrastructure/monitoring/README.md) | Отдельные журналы и доля 5xx для demo и load-test, различение сбоев и возврат к норме |
 | [DVP-163](https://sirkor.atlassian.net/browse/DVP-163) | [Журналы у источника](../../infrastructure/monitoring/README.md) | API и Nginx отвечают за данные до отправки. Локально проверены сообщения, поля и отсутствие маркеров. На DB пересылка отключена до появления проверенного источника |
 | [DVP-171](https://sirkor.atlassian.net/browse/DVP-171) | [Дашборды Grafana](../../infrastructure/monitoring/README.md#дашборды-grafana) | Роль monitoring устанавливает общий обзор и два дашборда в папке ImageBoard. Повторный запуск сохраняет UID. Фильтр окружения работает до появления метрик CLR |

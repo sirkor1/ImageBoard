@@ -224,6 +224,10 @@ def resume(root, data, ids, repository, reviewed_schema):
     return proof
 
 
+def request_path(state, run):
+    return state / "requests" / (hashlib.sha256(run.encode()).hexdigest() + ".json")
+
+
 def prepare(root, directory, data, repository, *, reviewed_schema=None):
     """Вызывающий держит environment.lock. Повтор сверяет тот же запрос и работающие сервисы."""
     state = root / "state"
@@ -237,15 +241,14 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
               for name in ("manifest.json", "notes.md")}
     plan = digest(dict(manifest=data, notes=(directory / "notes.md").read_text(encoding="utf-8")))
     request = dict(run=data["run"], version=version, inputs=inputs, plan=plan)
-    receipts = state / "requests"
-    receipt = receipts / (hashlib.sha256(data["run"].encode()).hexdigest() + ".json")
+    receipt = request_path(state, data["run"])
     if receipt.exists() and read(receipt) != request:
         raise ValueError("Параметры запуска уже зафиксированы")
     resumed = pending.exists()
     if resumed and read(pending) != request:
         raise ValueError("Другой незавершённый выпуск")
     if not resumed and not folder.exists():
-        receipts.mkdir(exist_ok=True)
+        receipt.parent.mkdir(exist_ok=True)
         if not receipt.exists():
             save(receipt, request)
         save(pending, request)

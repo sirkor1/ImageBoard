@@ -25,6 +25,16 @@ def encoded(data):
 
 
 class Remote(unittest.TestCase):
+    def test_recover_only_specific_staging_run(self):
+        msg = dict(oidc="test", operation="rollback", target="staging", sha="a"*40, run="12",
+                   attempt="1", version="v1.0.0", failed_run="11")
+        self.assertEqual(remote.parse("staging", "imageboard", encoded(msg)), msg)
+        for values in (dict(failed_run=""), dict(failed_run="../11"), dict(target="production"),
+                       dict(operation="publish", token="example")):
+            data = dict(msg, **values)
+            with self.assertRaises(ValueError):
+                remote.parse(data["target"], "imageboard", encoded(data))
+
     def test_runner_checks_only_the_selected_environment_and_fails_closed(self):
         with patch("sys.argv", ["check_environments.py", "--scope", "infra-plan"]), \
                 patch.object(check_environments, "check_environment") as check:

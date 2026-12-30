@@ -20,6 +20,13 @@ def env(**fields):
 
 
 class Runner(unittest.TestCase):
+    def test_rollback_pins_failed_run_when_explicit(self):
+        self.assertNotIn("failed_run", message(env(FAILED_RUN="")))
+        self.assertEqual(message(env(FAILED_RUN="11"))["failed_run"], "11")
+        for override in (dict(FAILED_RUN="0"), dict(FAILED_RUN="11", SCOPE="production")):
+            with self.assertRaises(ValueError):
+                message(env(**override))
+
     def test_promotion_and_proof_do_not_forward_write_token(self):
         for op in ("promote", "proof", "finalize"):
             with patch.object(Path, "read_bytes", return_value=b"{}"):

@@ -52,6 +52,10 @@ def message(env):
         data.update(version=env["VERSION"], caller=env["CALLER"], checksum=env["EXPECTED"])
     elif op == "rollback":
         data["version"] = env["VERSION"]
+        if env.get("FAILED_RUN"):
+            if env["SCOPE"] != "staging" or not re.fullmatch(r"[1-9][0-9]{0,19}", env["FAILED_RUN"]):
+                raise ValueError("Неверный ID неудачного выпуска")
+            data["failed_run"] = env["FAILED_RUN"]
     else:
         raise ValueError("Неизвестная операция")
     return data
@@ -107,7 +111,9 @@ def transmit(env, run=subprocess.run):
                 raise ValueError("Другой профиль SSH")
             if reporting:
                 report = json.loads(result.stdout)
+                rollback_run = report.pop("rollback_run", "")
                 if (set(report) != {"run", "version", "operation", "stage", "result", "next"}
+                        or not re.fullmatch(r"(?:[1-9][0-9]{0,19})?", rollback_run)
                         or report["run"] != env["QUERY"]
                         or not all(re.fullmatch(r"[a-z0-9_.]{0,48}", item) for item in report.values())):
                     raise ValueError("Недопустимый отчёт")
@@ -115,6 +121,11 @@ def transmit(env, run=subprocess.run):
                     print("### staging · " + report["run"], file=out)
                     for key in ("operation", "version", "stage", "result", "next"):
                         print(f"- {key} · {report[key]}", file=out)
+                    if report["next"] == "retry_rollback" and rollback_run:
+                        print(f"Повторите Rollback № {rollback_run} через Re-run jobs.", file=out)
+                    elif report["stage"] == "attempt_failed":
+                        print("Если повтор не поможет, укажите в Rollback подтверждённую версию "
+                              f"и failed_run = {report['run']}. APP заново проверит возможность возврата.", file=out)
         finally:
             run(["sudo", "-n", "ip", "link", "delete", DEVICE], **options)
 

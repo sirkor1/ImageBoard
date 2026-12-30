@@ -11,6 +11,10 @@ on:
         type: string
         description: Версия vX.Y.Z
         required: true
+      failed_run:
+        type: string
+        description: Только для прекращения неудачного выпуска — ID запуска Create Release
+        required: false
 
 permissions: {}
 concurrency:
@@ -45,6 +49,7 @@ jobs:
     env:
       TARGET: ${{ inputs.environment }}
       VERSION: ${{ inputs.version }}
+      FAILED_RUN: ${{ inputs.failed_run }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

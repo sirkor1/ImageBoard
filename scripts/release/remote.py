@@ -12,7 +12,7 @@ from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 
 from candidate import PREFIX, VERSION
-from deploy import locked, prepare, release
+from deploy import locked, prepare, release, request_path
 from images import validate
 from identity import authenticate
 from publish import GitHub, complete, published, verified
@@ -62,6 +62,8 @@ def parse(scope, command, stream):
             fields.update(checksum=HEX, artifact="candidate-" + re.escape(msg.get("sha", "")) + "-" + number)
         else:
             fields["version"] = VERSION
+            if op == "rollback" and scope == "staging" and "failed_run" in msg:
+                fields["failed_run"] = number
     else:
         raise ValueError("Недопустимая область")
     if set(fields) != set(msg) or any(not re.fullmatch(p, msg[k], re.ASCII) for k, p in fields.items()):
@@ -176,9 +178,11 @@ def status(root, query):
                 if event["result"] == "verified":
                     stage, result, action = "verified", "verified", "none" if op == "rollback" else "publish"
     marker = state / "pending-release.json"
-    if marker.exists() and (entry := read(marker))["run"] == run:
-        version = entry["version"]
-        stage, result, action = "applying", "pending", "retry_same"
+    active = read(marker) if marker.exists() else None
+    if active and active["run"] == run:
+        version = active["version"]
+        stage = "attempt_failed" if result == "failed" else "applying"
+        result, action = "pending", "retry_same"
     installed = state / "current.json"
     if installed.exists() and (entry := read(installed)).get("run") == run:
         version = entry["version"]
@@ -191,6 +195,21 @@ def status(root, query):
             stage, result, action = "publication_pending", "verified", "publish"
         if published.exists() and read(published)["run"] == run:
             stage, result, action = "published", "verified", "none"
+    details = {}
+    record = request_path(state, run)
+    if record.exists() and read(record).get("recovery", {}).get("finished"):
+        stage, result, action = "aborted", "failed", "new_release"
+    if active:
+        source = request_path(state, active["run"])
+        recovery = read(source).get("recovery") if source.exists() else None
+        if recovery and run in (active["run"], recovery["run"]):
+            number = recovery["run"].removeprefix(f"https://github.com/{REPO}/actions/runs/")
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", number) or not re.fullmatch(VERSION, recovery["version"]):
+                raise ValueError("Повреждена запись о возврате")
+            if recovery["run"] == run:
+                op, version = "rollback", recovery["version"]
+            stage, result, action = "recovering", "pending", "retry_rollback"
+            details["rollback_run"] = number
     pending = state / "schema-request.json"
     if pending.exists() and (job := read(pending))["manifest"]["run"] == run:
         version = job["manifest"]["version"]
@@ -198,7 +217,7 @@ def status(root, query):
         action = "retry_same" if "report" in job else "approve" if "held" in job else "hold"
     if (state / "uncertain.json").exists():
         stage, result, action = "schema", "blocked", "review_schema"
-    return dict(run=query, operation=op, version=version, stage=stage, result=result, next=action)
+    return dict(run=query, operation=op, version=version, stage=stage, result=result, next=action, **details)
 
 
 def failure_code(error):
@@ -244,6 +263,9 @@ def promote(root, msg):
     sql = checked_catalog(data["sha"])
     if sql != data["schema"]:
         raise ValueError("Недопустимый переход схемы")
+    record = request_path(root / "state", data["run"])
+    if record.exists() and "recovery" in read(record):
+        raise ValueError("Выпуск передан на возврат")
     request(root, data, msg["checksum"])
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -298,7 +320,8 @@ def dispatch(scope, msg):
             return receipt(root, msg)
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
-            return rollback(root, msg["version"], REGISTRY, run)
+            return rollback(root, msg["version"], REGISTRY, run, failed_run=msg.get("failed_run"),
+                            delivery=INSTALLED.name)
         if re.fullmatch(HEX, INSTALLED.name):
             raise ValueError("Прежний протокол отключён")
         # Совместимость с прежним каталогом Git до перехода на роль application.

@@ -32,6 +32,12 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
     $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
 }
 $module = 'lab.trial'
+if ($Actions) {
+    foreach ($directory in 'database/bootstrap','src/Modules') {
+        $source = Join-Path $root $directory
+        $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
+    }
+}
 $images = $null
 $storage = Join-Path $root 'artifacts/vm'
 if ($Matrix) {

@@ -1,0 +1,213 @@
+"""Выпуск двух сборок и возврат через реальную команду APP. Сеть только лабораторная."""
+import base64
+from contextlib import contextmanager
+import io
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tarfile
+import threading
+from unittest.mock import patch
+
+import yaml
+from lab import actions_trial, registry, signing, status_trial
+from lab.boot import LAB, PROFILE, KEYS, command
+from lab.replacement import connected
+from lab.status_trial import PREFIX, run_record
+import first_access as access
+from install import inspect
+from manifest import APP, DB, MON, ROOT
+import promote
+from schema import digest
+from test_publish import Registry
+
+GIT = "192.0.2.252"
+OCI = "192.0.2.253"
+
+
+def source(app):
+    # Отдельный одноразовый Git с одними SQL. В каталог команды APP файлы не попадают.
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+        for pattern in ("database/bootstrap/*.sql", "src/Modules/*/Persistence/Migrations/*.sql",
+                        "infrastructure/release/migrations.json"):
+            for path in ROOT.glob(pattern):
+                archive.add(path, path.relative_to(ROOT))
+    cert = base64.b64encode(registry.issue("github.com")[0].read_bytes()).decode()
+    inspect(app, f"""
+grep -q ' github.com$' /etc/hosts || echo '{GIT} github.com' >>/etc/hosts
+sed -i 's/^192.0.2.1 ghcr.io token/192.0.2.1 token/' /etc/hosts
+grep -q ' ghcr.io$' /etc/hosts || echo '{OCI} ghcr.io' >>/etc/hosts
+echo {cert} | base64 -d >/usr/local/share/ca-certificates/git.crt
+update-ca-certificates
+mkdir -p /run/lab-git
+""", "source")
+    with app.connection(True) as root:
+        access.cmd("ssh", "-T", "-F", root / "ssh", APP, "sudo -k -S -p '' tar xzf - -C /run/lab-git",
+                   data=(app.keys["password"] + "\n").encode() + raw.getvalue(), reason="sql")
+    return inspect(app, """cd /run/lab-git
+git init -q -b main
+git add .
+export GIT_AUTHOR_DATE='2026-01-01T10:00:00Z' GIT_COMMITTER_DATE='2026-01-01T10:00:00Z'
+for version in A B; do
+  if ! git rev-parse --verify "refs/heads/$version" 2>/dev/null; then
+    git -c user.email=lab@lab.invalid -c user.name=Lab commit -q --allow-empty -m "$version"
+    git branch "$version"
+    git rev-parse HEAD
+  fi
+done""", "commits").splitlines()
+
+
+@contextmanager
+def mirrors(app, commits):
+    class Git(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def serve(self, mode, payload, kind):
+            raw = base64.b64encode(payload).decode()
+            result = inspect(app, f"echo {raw} | base64 -d | git upload-pack --stateless-rpc {mode} /run/lab-git | base64 -w0",
+                             "git_http")
+            body = (b"001e# service=git-upload-pack\n0000" if mode else b"") + base64.b64decode(result)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-git-upload-pack-" + kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.serve("--advertise-refs", b"", "advertisement")
+
+        def do_POST(self):
+            self.serve("", self.rfile.read(int(self.headers["Content-Length"])), "result")
+
+    for address in (GIT, OCI):
+        command("ip", "addr", "add", address + "/32", "dev", "wan")
+    try:
+        refs, images = registry.serve({}, OCI, commits)
+        with images, ThreadingHTTPServer((GIT, 443), Git) as git:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*registry.issue("github.com"))
+            git.socket = ctx.wrap_socket(git.socket, server_side=True)
+            threading.Thread(target=git.serve_forever, daemon=True).start()
+            try:
+                yield refs
+            finally:
+                git.shutdown()
+                images.shutdown()
+    finally:
+        for address in (GIT, OCI):
+            command("ip", "addr", "del", address + "/32", "dev", "wan")
+
+
+@contextmanager
+def staging(app):
+    # Доступ к испытательному серверу Git идёт через другой интерфейс.
+    address = access.VPN[APP]
+    host = dict(address=address, host_key=app.host["host_key"], user="ib_release")
+    command("ip", "link", "add", "staging", "type", "wireguard")
+    try:
+        command("wg", "set", "staging", "private-key", KEYS / "release.wg", "peer",
+                access.public(app.keys["server"]), "endpoint", app.host["address"] + ":51820",
+                "allowed-ips", address + "/32")
+        command("ip", "addr", "add", "10.20.0.3/32", "dev", "staging")
+        command("ip", "link", "set", "staging", "up")
+        command("ip", "rule", "add", "from", "10.20.0.3", "table", "166")
+        command("ip", "route", "add", address + "/32", "dev", "staging", "table", "166")
+        with access.ssh_config(host, (KEYS / "release").read_bytes()) as root:
+            yield ["ssh", "-T", "-F", root / "ssh", "-b", "10.20.0.3", APP]
+    finally:
+        command("ip", "rule", "del", "from", "10.20.0.3", "table", "166")
+        command("ip", "link", "del", "staging")
+
+
+def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, **fields):
+    msg = dict(sha=sha, operation=op, run=str(run), target="staging", attempt="1", **fields)
+    entries[PREFIX + "actions/runs/" + str(run)] = run_record(msg, workflow)
+    msg["oidc"] = signing.token(msg, workflow=workflow)
+    result = subprocess.run(ssh + ["imageboard"], input=json.dumps(msg).encode(), timeout=1200, capture_output=True)
+    assert result.returncode == (10 if fail else 0), (op, result.returncode)
+    if result.stdout:
+        return json.loads(result.stdout)
+
+
+def snapshot(nodes):
+    return {k: inspect(node, """docker ps -q --no-trunc | sort | xargs docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}'
+docker volume ls -q | sort | xargs -r docker volume inspect -f '{{.Name}} {{.CreatedAt}}'
+if test -e /srv/imageboard/staging/state/events.jsonl; then wc -l </srv/imageboard/staging/state/events.jsonl; fi
+""", "stable") for k, node in nodes.items()}
+
+
+def release(ssh, nodes, entries, version, previous, run, sha, control, images):
+    print("Выпуск", version, sha, flush=True)
+    build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
+    data = dict(version=version, previousRelease=previous, control=control, sha=sha, images=images,
+                schema=json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),
+                build=build, reports=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run+100}/attempts/1",
+                run=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run}")
+    plan = dict(manifest=data, notes="Лабораторный выпуск\n")
+    entries[PREFIX + "releases/latest"] = dict(tag_name=previous)
+    entries[PREFIX + "git/ref/heads/release-candidates/" + version] = dict(object=dict(sha=sha))
+    entries[PREFIX + f"actions/runs/{run+100}/attempts/1"] = dict(
+        id=run+100, head_repository=dict(id=1511668061), head_sha=sha, head_branch="main", event="push",
+        path=".github/workflows/build-candidate.yml", run_attempt=1, status="completed", conclusion="success")
+    encoded = base64.b64encode(json.dumps(plan).encode()).decode()
+    before = snapshot(nodes)
+    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)
+    assert before == snapshot(nodes)
+    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
+    after = snapshot(nodes)
+    assert all(before[n] == after[n] for n in (DB, MON))
+    print("OK контейнеры, БД, внешний вход", flush=True)
+    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
+    proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", checksum=digest(plan))
+    assert proof["manifest"] == data
+    assert proof == invoke(ssh, entries, "proof", run+500, control, version=version, caller="publish-release",
+                           workflow="publish-release", checksum="")
+    api = Registry()
+    with patch.object(api, "ref", side_effect=lambda name: sha if name.startswith("heads/") else api.tag), \
+            patch.object(promote, "latest", return_value=previous):
+        try:
+            promote.publish_verified(api, proof, digest(plan))
+            raise AssertionError("Нет обрыва")
+        except OSError:
+            assert len(api.draft["assets"]) == 1
+        for _ in range(2):
+            promote.publish_verified(api, proof, digest(plan))
+    assert api.created == 1 and not api.draft["draft"]
+    entries[PREFIX + "git/ref/tags/" + version] = dict(object=dict(sha=sha))
+    entries[PREFIX + "releases/tags/" + version] = dict(api.draft, tag_name=version, prerelease=False)
+    invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", checksum=digest(plan))
+    assert invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))["stage"] == "published"
+    assert after == snapshot(nodes)
+    print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
+
+
+def exercise():
+    assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
+    path = PROFILE / "install.yml"
+    settings = yaml.safe_load(path.read_text())
+    if not settings.get("enable_releases"):
+        path.write_text(yaml.safe_dump(dict(settings, enable_releases=True)))
+        assert actions_trial.operator("register")["result"] == "verified"
+    entries = {}
+    with status_trial.github(entries), connected() as nodes:
+        app = nodes[APP]
+        a, b = source(app)
+        with mirrors(app, [a, b]) as refs, staging(app) as ssh:
+            assert command(*ssh, "imageboard-check").strip() == b"imageboard staging"
+            print("OK доступ staging", flush=True)
+            release(ssh, nodes, entries, "v1.2.4", "v1.2.3", 1581, a, b, refs[a])
+            release(ssh, nodes, entries, "v1.2.5", "v1.2.4", 1582, b, b, refs[b])
+            invoke(ssh, entries, "rollback", 1583, b, workflow="rollback", version="v1.2.4")
+            current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
+            assert current["images"] == refs[a]
+            print("OK возврат к опубликованным образам A", flush=True)
+
+
+if __name__ == "__main__":
+    exercise()

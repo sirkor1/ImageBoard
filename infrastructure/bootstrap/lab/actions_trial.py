@@ -215,6 +215,8 @@ if __name__ == "__main__":
         acceptance.main()
         build_trial.exercise()
         copied()
+        from lab import release_trial
+        release_trial.exercise()
     else:
         for name in sys.argv[1:]:
             {phase.__name__: phase for phase in (prepare, pristine, denied, drift, stale, busy, apply, retire,

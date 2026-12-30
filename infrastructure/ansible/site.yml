@@ -31,6 +31,11 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
+    - name: Обновить выбранный вход по подтверждённому плану владельца
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: rotation
+      when: operation == 'rotate_input'
     - name: Зарегистрировать доверие к заданиям GitHub с ПК владельца
       ansible.builtin.include_role:
         name: base

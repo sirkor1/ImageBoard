@@ -68,7 +68,7 @@ systemctl is-active --quiet certbot.timer""", "release_cleanup")
             f"docker exec -u postgres {database} psql -d {demo['database']} -Atc "
             "\"select to_regclass('identity.accounts') is not null and exists "
             "(select from pg_stat_ssl join pg_stat_activity using(pid) "
-            "where ssl and usename='imageboard_api')\" | grep -qx t", "postgres_tls")
+            "where ssl and usename in ('imageboard_api','imageboard_api_b'))\" | grep -qx t", "postgres_tls")
     prometheus = containers(mon, project + "-mon",
                             ["prometheus", "loki", "collector", "blackbox", "grafana"])["prometheus"]
     grafana = f"http://{mon.config['ansible_host']}:3000/api/health"

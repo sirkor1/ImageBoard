@@ -6,6 +6,31 @@
       - release_enabled is boolean
       - release_peer is match('^[a-zA-Z0-9+/]{43}=$')
       - release_ssh is match('^ssh-ed25519 [a-zA-Z0-9+/]{68}$')
+- name: Исключить неявную замену действующего доступа при регистрации
+  when: release_enabled
+  no_log: true
+  changed_when: false
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - -c
+      - |
+        import json, sys, subprocess
+        from pathlib import Path
+        peer, ssh, auth, device = json.load(sys.stdin)
+        keys = Path("/etc/ssh/imageboard/ib_release")
+        registry = Path("/etc/imageboard-release/config.json")
+        peers = subprocess.check_output(["wg", "show", device, "allowed-ips"], text=True)
+        for row in peers.splitlines():
+            old, ip = row.split(None, 1)
+            if ip == "10.20.0.3/32" and old != peer:
+                raise ValueError("use_rotate")
+        if keys.exists() and not keys.read_text().strip().endswith(" " + ssh):
+            raise ValueError("use_rotate")
+        if registry.exists() and json.loads(registry.read_text()) != auth:
+            raise ValueError("use_rotate")
+    stdin: "{{ [release_peer, release_ssh, registry_config, vpn_interface] | to_json }}"
 - name: Проверить завершение Install и наличие команды APP
   ansible.builtin.shell: |
     set -eu

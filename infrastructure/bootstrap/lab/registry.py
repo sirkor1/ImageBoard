@@ -21,6 +21,7 @@ def issue(name):
 
 
 INITIAL_REGISTRY = {}
+ACCESS = {}
 
 
 def registry():
@@ -98,6 +99,13 @@ def serve(content, address, revisions=(), *, sql=None):
             pass
 
         def do_HEAD(self):
+            if ACCESS and self.path.startswith("/v2/"):
+                if self.headers.get("Authorization") != ACCESS["credential"]:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="local"')
+                    self.end_headers()
+                    return
+                ACCESS["verified"] = True
             if self.path == "/v2/":
                 self.send_response(200)
                 self.end_headers()

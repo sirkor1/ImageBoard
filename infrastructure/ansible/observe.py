@@ -1,5 +1,6 @@
 """Только чтение. Передаётся по SSH без установки на диск и без вывода переменных Docker."""
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import pwd
@@ -39,12 +40,14 @@ def volume(containers, expected, destination):
     mounts = [(row, m) for row in containers for m in row["Mounts"]
               if m.get("Name") == expected or (m["Destination"] == destination
                                               and service(row)[0] == project + ("-app" if app else "-db"))]
-    check(len(mounts) == 1, "volume_consumers")
-    row, mount = mounts[0]
+    detached = app and retry == "api" and not mounts
+    check(detached or len(mounts) == 1, "volume_consumers")
+    row, mount = (None, None) if detached else mounts[0]
     info, = json.loads(docker("volume", "inspect", expected))
     folder = Path(info["Mountpoint"])
-    check(info["Driver"] == "local" and not info["Options"] and mount["Source"] == str(folder)
-          and mount["Type"] == "volume" and folder.resolve() == folder, "volume_source")
+    check(info["Driver"] == "local" and not info["Options"] and folder.resolve() == folder, "volume_source")
+    if mount:
+        check(mount["Source"] == str(folder) and mount["Type"] == "volume", "volume_source")
     if app:
         files = sorted(folder.glob("key-*.xml"))
         populated = bool(files) and all(p.is_file() and not p.is_symlink() and p.stat().st_size > 0 for p in files)
@@ -53,8 +56,9 @@ def volume(containers, expected, destination):
         markers = list(folder.glob("*/docker/PG_VERSION"))
         populated = len(markers) == 1 and regular(markers[0]).strip() == b"18"
         resource = str(folder.stat().st_ino)
-    return dict(name=info["Name"], destination=mount["Destination"], consumer=service(row)[1], number=len(mounts),
-                owner=(info["Labels"] or {}).get("ib.install", ""), writable=mount["RW"],
+    return dict(name=info["Name"], destination=mount["Destination"] if mount else "",
+                consumer=service(row)[1] if row else "", number=len(mounts),
+                owner=(info["Labels"] or {}).get("ib.install", ""), writable=bool(mount and mount["RW"]),
                 populated=populated, resource=resource, created=info["CreatedAt"])
 
 
@@ -74,6 +78,33 @@ def settings(unit, path, row=None):
             active = Path("/proc") / str(row["State"]["Pid"]) / "root" / mount["Destination"][1:]
             live = regular(active).replace(b"\r\n", b"\n") == content and active.samefile(path)
     return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state)
+
+
+def generations(folder):
+    # Отдельные привязки потребителей. Ключ HMAC остаётся на узле.
+    groups = {"telemetry": ["cert.pem", "ca.pem", "key.pem"]}
+    if app:
+        groups.update(api=["api.env"], migrations=["roles.env"], postgres_tls=["pg-ca.pem"],
+                      registry=["/etc/imageboard-release/config.json"],
+                      staging=["/etc/ssh/imageboard/ib_release", f"/etc/wireguard/{device}.conf"],
+                      reviewer=["/etc/imageboard-release/review.pub"],
+                      recovery=["/etc/imageboard-recovery/send", "/etc/imageboard-recovery/recipient"])
+    elif db:
+        groups.update(roles=["roles.env"], postgres_tls=["server.key", "server.crt"],
+                      admin=["postgres"], exporter=["exporter"], backup=["backup"])
+    else:
+        groups.update(dashboard=["grafana"], notifications=["telegram"])
+    key = hashlib.sha256(b"imageboard/input-version/v1" + regular(folder / "key.pem")).digest()
+    result = {}
+    for consumer, names in groups.items():
+        mac = hmac.new(key, consumer.encode(), "sha256")
+        for name in names:
+            path = folder / name
+            check(not path.is_symlink(), "linked_input")
+            mac.update(name.encode())
+            mac.update(hashlib.sha256(regular(path)).digest() if path.exists() else b"absent")
+        result[consumer] = mac.hexdigest()
+    return result
 
 
 def collect():
@@ -101,6 +132,8 @@ def collect():
             services[unit] = row
     for names in expected.values():
         for unit in names:
+            if unit == retry and (unit in services or unit == "api"):
+                continue
             check(unit in services, "missing_service")
             if unit not in ("collector", "ib-telemetry"):
                 check(services[unit]["State"]["Status"] == "running", "service_down")
@@ -118,6 +151,7 @@ def collect():
           and all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in files), "secrets")
     if not db:
         check(all(regular(mon / "tls" / name) == regular(secret_dir / name) for name in certs), "tls_source")
+    result["generations"] = generations(secret_dir)
     result["keys"] = digest(b"".join(p.name.encode() + regular(p) for p in files))
     if app or db:
         result["volume"] = volume(rows, profile["keys"] if app else profile["db_volume"],
@@ -133,6 +167,8 @@ def collect():
         check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
               and owner(history / "events.jsonl") == expected_owner, "history")
         for name in ["api", "web"]:
+            if name == retry and name not in services:
+                continue
             check(current["images"][name] == services[name]["Config"]["Image"], "release_image")
         result["version"] = current["version"]
         result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
@@ -177,7 +213,8 @@ def collect():
 
 
 if __name__ == "__main__":
-    node, address, raw = sys.argv[1:]
+    node, address, raw, device, *options = sys.argv[1:]
+    retry = options[0] if options else None
     profile = json.loads(raw)
     app, db = node == "APP-01", node == "DB-01"
     project = profile["project"]

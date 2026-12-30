@@ -108,14 +108,16 @@ def main():
     authenticate(SCOPES[user], request, request["workflow"])
     op = request["operation"]
     profile = cfg["profile"]
+    check(cfg["node"] != "APP-01" or not Path("/etc/imageboard-release/rotation").exists())
     if op == "observe":
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
-                                       cfg["address"], json.dumps(profile)], timeout=130)
+                                       cfg["address"], json.dumps(profile), cfg["device"]], timeout=130)
         print(json.dumps(dict(node=cfg["node"], facts=json.loads(raw), version=cfg["version"],
                               baseline=cfg["baseline"], inventory=cfg["inventory"])))
     elif op == "lock":
         fd = os.open(Path(profile["root"]) / "environment.lock", os.O_RDWR | os.O_NOFOLLOW)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check(not Path("/etc/imageboard-release/rotation").exists())
         wait()
     elif op == "grant":
         grant(request["key"])

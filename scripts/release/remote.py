@@ -334,6 +334,8 @@ def receipt(root, msg):
 
 def dispatch(scope, msg):
     with operation_lock(ROOT, scope):
+        if msg["operation"] != "status" and Path("/etc/imageboard-release/rotation").exists():
+            raise BlockingIOError("rotation_pending")
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
         try:
             authenticate(scope, msg, workflow(msg))

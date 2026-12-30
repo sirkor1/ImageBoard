@@ -34,8 +34,10 @@ def locked(root):
 def api_connection(root):
     # Единственный адрес БД для API и мигратора. Пароль остаётся в отдельном файле.
     secret = (root / "api.env").read_text(encoding="utf-8").splitlines()
-    if len(secret) != 1 or not re.fullmatch(r"PGPASSWORD=.+", secret[0]):
-        raise ValueError("В api.env допустим только PGPASSWORD")
+    if not secret or not re.fullmatch(r"PGPASSWORD=.+", secret[0]) or secret[1:] not in (
+            [], ["PGUSER=imageboard_api_b"]):
+        raise ValueError("Недопустимый профиль входа API")
+    username = "imageboard_api_b" if len(secret) == 2 else "imageboard_api"
     lines = (root / "roles.env").read_text(encoding="utf-8").splitlines()
     candidates = [s for s in lines if s.startswith("IMAGEBOARD_DSN_BOOTSTRAP=")]
     pattern = (r"IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:[^@/?#]+@([a-zA-Z0-9.-]+)"
@@ -45,7 +47,7 @@ def api_connection(root):
         raise ValueError("Недопустимый адрес БД или режим TLS")
     mode = "VerifyFull" if match[4] == "verify-full" else "Disable"
     return (f"Host={match[1]};Port={match[2] or 5432};Database={match[3]};"
-            f"Username=imageboard_api;SSL Mode={mode}")
+            f"Username={username};SSL Mode={mode}")
 
 
 def compose(root, data, *args, **kwargs):

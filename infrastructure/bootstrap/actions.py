@@ -49,7 +49,8 @@ def registration(machine, version):
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
     return dict(actions_users=machine.peers, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
-        version=version, baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
+        device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
+        baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
 
 
 def public_inputs(nodes):
@@ -90,7 +91,11 @@ def register(machines, state, lock, files, installed, plan_only, approve, *, ret
             node.apply_role(stage, install_id=journal["id"])
         if settings:
             staging(nodes[APP], settings)
-        reconcile.preserved(facts, reconcile.snapshot(nodes, demo, files, journal), [])
+        after = reconcile.snapshot(nodes, demo, files, journal)
+        if "enable_releases" in settings:
+            for name in ("staging", "registry", "reviewer"):
+                facts[APP]["generations"][name] = after[APP]["generations"][name]
+        reconcile.preserved(facts, after, [])
         save(state / "actions.json", lock, inputs)
     return dict(report, result="verified")
 

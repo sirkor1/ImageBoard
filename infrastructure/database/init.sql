@@ -13,6 +13,15 @@ BEGIN
         'ib_comments','ib_voting','ib_moderation','ib_reading_history',
         'imageboard_api','ib_exporter','ib_backup'
     ] LOOP
+        IF role_name = 'imageboard_api' AND EXISTS (
+            SELECT FROM unnest(credentials) line WHERE split_part(line, '=', 1) = 'imageboard_api_b'
+        ) THEN
+            IF EXISTS (SELECT FROM unnest(credentials) line WHERE split_part(line, '=', 1) = role_name) THEN
+                RAISE EXCEPTION 'ambiguous api credentials';
+            END IF;
+            CREATE ROLE imageboard_api NOLOGIN IN ROLE ib_clients;
+            role_name := 'imageboard_api_b';
+        END IF;
         IF role_name IN ('ib_exporter', 'ib_backup') THEN
             pw := rtrim(pg_read_file('/run/ib/' || substr(role_name, 4)), E'\n');
         ELSE
@@ -23,6 +32,10 @@ BEGIN
             RAISE EXCEPTION 'invalid role input';
         END IF;
         EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L IN ROLE ib_clients', role_name, pw);
+        IF role_name = 'imageboard_api_b' THEN
+            GRANT imageboard_api TO imageboard_api_b WITH INHERIT TRUE, SET FALSE;
+            COMMENT ON ROLE imageboard_api_b IS 'ImageBoard alternate API login';
+        END IF;
     END LOOP;
 END $$;
 GRANT pg_monitor TO ib_exporter;

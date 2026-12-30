@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('Install','Reconcile','Replace')][string]$Mode,
     [ValidateSet('APP-01','DB-01','MON-01')][string]$Node,
     [switch]$PlanOnly,
+    [switch]$Rotate,
     [switch]$RegisterActions,
     [switch]$RetireController,
     [switch]$Example,
@@ -13,6 +14,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($Rotate -and ($Mode -ne 'Reconcile' -or $Example -or $RegisterActions -or $RetireController)) {
+    throw 'Ротация доступна только как отдельная операция Reconcile.'
+}
 if (($RegisterActions -or $RetireController) -and
     ($Mode -ne 'Reconcile' -or $Example -or ($RegisterActions -and $RetireController))) {
     throw 'Для регистрации или отключения контроллера выберите одно действие Reconcile.'
@@ -69,7 +73,8 @@ if (-not $Example) {
               (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'continuity.yml'))) {
         $files += 'continuity.yml'
     }
-    if ($replaceHost -or (($Mode -eq 'Install' -or $RegisterActions) -and
+    if ($Rotate) { $files += 'rotation.yml' }
+    if ($Rotate -or $replaceHost -or (($Mode -eq 'Install' -or $RegisterActions) -and
                           (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml')))) {
         if (-not $accessEnabled) { throw 'Для Install нужен access.yml.' }
         $files += 'install.yml'
@@ -101,6 +106,7 @@ if ($LASTEXITCODE -or $image -notmatch '^sha256:[a-f0-9]{64}$') {
 $command = @('python','run.py',$Environment.ToLowerInvariant(),$Mode.ToLowerInvariant())
 if ($Node) { $command += @('--node',$Node.ToUpperInvariant()) }
 if ($PlanOnly) { $command += '--plan-only' }
+if ($Rotate) { $command += '--rotate' }
 if ($RegisterActions) { $command += '--register-actions' }
 if ($RetireController) { $command += '--retire-controller' }
 $options = @('--rm','--read-only','--tmpfs','/tmp:mode=1777','--env','HOME=/tmp')

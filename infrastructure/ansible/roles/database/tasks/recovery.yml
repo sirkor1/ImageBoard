@@ -71,7 +71,13 @@
           - "{{ modes[operation] }}"
       vars:
         modes:
-          db_read: ALTER ROLE imageboard_api SET default_transaction_read_only TO on
+          db_read: |
+            DO $$ BEGIN
+              ALTER ROLE imageboard_api SET default_transaction_read_only TO on;
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'imageboard_api_b') THEN
+                ALTER ROLE imageboard_api_b SET default_transaction_read_only TO on;
+              END IF;
+            END $$;
           # Логическая копия переносит xid8 как число из другого кластера. Обновление
           # ограничено восстановленным томом, ролью владельца и невидимыми строками.
           db_visibility: |
@@ -80,7 +86,13 @@
             UPDATE posts.posts SET created_xid = pg_current_xact_id()
               WHERE NOT pg_visible_in_snapshot(created_xid, pg_current_snapshot());
             COMMIT;
-          db_write: ALTER ROLE imageboard_api RESET default_transaction_read_only
+          db_write: |
+            DO $$ BEGIN
+              ALTER ROLE imageboard_api RESET default_transaction_read_only;
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'imageboard_api_b') THEN
+                ALTER ROLE imageboard_api_b RESET default_transaction_read_only;
+              END IF;
+            END $$;
 
 - name: Сменить только привязку MON к ключу новой DB
   when: operation == 'db_pin'

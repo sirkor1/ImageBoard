@@ -86,7 +86,11 @@ register("controller", [], "infrastructure/ansible", "roles/application/tasks/de
 register("controller", [], "infrastructure/ansible", "roles/application/tasks/staging.yml")
 register("controller", [], "infrastructure/ansible", "signals.py node_access.py roles/base/tasks/actions.yml")
 
+register("controller", [], "infrastructure/bootstrap", "rotation.py rotate_node.py")
+register("rotation", [APP, DB], roles + "/base", "tasks/rotation.yml")
+
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/rotation_trial.py",
     "infrastructure/bootstrap/lab/schema_trial.py",
     "infrastructure/bootstrap/lab/release_trial.py",
     "infrastructure/bootstrap/lab/status_trial.py",

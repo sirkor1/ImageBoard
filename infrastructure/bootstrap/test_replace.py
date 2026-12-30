@@ -167,7 +167,7 @@ class RecoveryTests(unittest.TestCase):
     def test_capture_uses_the_actual_current_release_after_an_upgrade(self):
         with TemporaryDirectory() as tmp, patch("recovery.export", return_value=self.snapshot), \
                 patch("recovery.save") as save:
-            capture(Path(tmp), 1, Mock(revision="current"), {"domain": "lab.invalid"})
+            capture(Path(tmp), 1, Mock(revision="current"), {"domain": "lab.invalid"}, installation="test")
             self.assertEqual(self.snapshot["sum"], save.call_args.args[2]["sum"])
 
     def test_postgres_public_ca_cache_is_recreated_with_its_own_permissions(self):
@@ -221,7 +221,8 @@ class RecoveryTests(unittest.TestCase):
                 patch("recovery.save") as save:
             path = Path(tmp)
             for attempt in range(2):
-                capture(path, 1, Mock(revision="origin"), {"domain": "lab.invalid"}, self.version)
+                capture(path, 1, Mock(revision="origin"), {"domain": "lab.invalid"}, self.version,
+                        installation="test")
                 if attempt == 0:
                     (path / "recovery.json").write_text(json.dumps(save.call_args.args[2]))
             save.assert_called_once()

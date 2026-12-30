@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$Cached)
+      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$Cached)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -10,6 +10,7 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
 if ($Schema -and ($Actions -or $Cached)) { throw 'Для испытания SQL нужен свежий Migrator и только -Schema.' }
 if ($Schema) { $Actions = $true }
 if ($Cached -and -not ($Matrix -or $Actions)) { throw 'Для кэша нужен -Matrix или -Actions.' }
@@ -70,6 +71,7 @@ try {
     if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         if ($Schema) { $module = 'lab.schema_trial' }
+        if ($ReleaseOnly) { $module = 'lab.release_trial' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'

@@ -22,6 +22,8 @@ import bundle
 from install import inspect
 from manifest import APP, DB, MON, ROOT
 import promote
+import reconcile
+import recovery
 from schema import digest
 from test_publish import Registry
 
@@ -142,6 +144,18 @@ if test -e /srv/imageboard/staging/state/events.jsonl; then wc -l </srv/imageboa
 """, "stable") for k, node in nodes.items()}
 
 
+def check_history(app, data):
+    profile = app.inventory["all"]["vars"]["profiles"]["demo"]
+    installation = json.loads((PROFILE / "state/install.json").read_text())["id"]
+    with reconcile.environment_lock(app):
+        state = recovery.bind(recovery.export(app, profile), installation, app.revision)
+    recovery.validate(state, data, installation=installation)
+    assert "remote.log" not in state["history"]
+    assert any(path.startswith("requests/") for path in state["history"])
+    print("OK проверена история", data["version"], "и поколение ключей APP", flush=True)
+    return state
+
+
 def candidate(entries, version, previous, run, sha, control, images, catalog=None):
     print("Выпуск", version, sha, flush=True)
     build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
@@ -215,6 +229,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     entries[PREFIX + "releases/tags/" + version] = dict(api.draft, tag_name=version, prerelease=False)
     invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", checksum=digest(plan))
     assert invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))["stage"] == "published"
+    check_history(nodes[APP], data)
     assert after == snapshot(nodes)
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
 
@@ -249,20 +264,27 @@ def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, 
         assert before[APP].splitlines()[:-1] == after[APP].splitlines()[:-1]
     status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
     assert status["stage"] == "aborted" and status["next"] == "new_release"
+    current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "aborted"))
+    assert current["version"] == previous
+    check_history(app, current)
     invoke(ssh, entries, "rollback", run+1, sha, **recovery)
     invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
     assert after == snapshot(nodes)
     print("OK прекращение выпуска", version, "возврат", previous, "повтор не меняет узлы", flush=True)
 
 
-def exercise(base=3):
+def exercise(base=3, *, standalone=False):
     assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
+    if standalone:
+        actions_trial.issuer()
     path = PROFILE / "install.yml"
     settings = yaml.safe_load(path.read_text())
     if not settings.get("enable_releases"):
         path.write_text(yaml.safe_dump(dict(settings, enable_releases=True)))
         assert actions_trial.operator("register")["result"] == "verified"
+    if standalone:
+        status_trial.update()
     entries = {}
     with status_trial.github(entries), connected() as nodes:
         app = nodes[APP]
@@ -278,8 +300,18 @@ def exercise(base=3):
             invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
             assert current["images"] == refs[a]
+            restored = check_history(app, current)
+            for version in (first, second):
+                assert f"published/{version}.json" in restored["history"]
+            aborted = [json.loads(v)["recovery"] for k, v in restored["history"].items()
+                       if k.startswith("requests/") and "recovery" in json.loads(v)]
+            assert len(aborted) == 2 and all(r["finished"] for r in aborted)
             print("OK возврат к опубликованным образам A", flush=True)
 
 
 if __name__ == "__main__":
-    exercise()
+    from lab import acceptance
+    assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    if not (LAB / "ready").exists():
+        acceptance.main()
+    exercise(standalone=True)

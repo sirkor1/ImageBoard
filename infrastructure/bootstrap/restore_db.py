@@ -122,7 +122,7 @@ def sql(db, container, demo, statement):
 
 
 def history(app, data, demo):
-    from schema import compare
+    from schema import compare, compatible
     root = demo["root"]
     # Тот же образ и режим history, что при выпуске. Без применения миграций.
     script = f"""
@@ -135,9 +135,9 @@ docker run --rm --pull never --network {demo['project']}-app --env-file roles.en
  {shlex.quote(data['images']['migrator'])} -phase history"""
     actual = json.loads(inspect(app, script, "goose_history", timeout=360))
     known = json.loads(inspect(app, f"cat {root}/state/schema.json", "schema"))
-    require(known == data["schema"] and known, "different_schema")
+    require(compatible(data["schema"], known), "different_schema")
     try:
-        compare(data["schema"], known, actual)
+        compare(known, known, actual)
     except ValueError:
         require(False, "goose_history")
 

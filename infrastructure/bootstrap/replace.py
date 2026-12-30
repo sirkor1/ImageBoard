@@ -303,10 +303,10 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         guard(api, gate)
         data, _ = api.bundle(proof["version"])
         if target == DB:
-            recovery.validate(bundle, data)
+            recovery.validate(bundle, data, installation=journal["id"])
             demo["db_volume"] = demo["project"] + "-restore-" + revision[:16]
         if target == APP:
-            recovery.validate(bundle, data)
+            recovery.validate(bundle, data, installation=journal["id"])
             require({v[4][0] for v in socket.getaddrinfo(demo["domain"], 443)} == {new_host["address"]},
                     "dns_target")
         for name, machine in nodes.items():
@@ -326,7 +326,8 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         stamp = None
         encrypted = None
         if target == DB:
-            require(before["release"] == data and before["schema"] == data["schema"], "different_release")
+            require(before["release"] == data and before["schema"] == json.loads(bundle["history"]["schema.json"]),
+                    "different_release")
             proof = dict(proof, archive=restore_db.select_archive(proof, job, before["latest"]))
             if not job.get("restore_started"):
                 restore_db.preflight(nodes, proof, job)
@@ -437,7 +438,7 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 from actions import public_inputs
                 save(state / "actions.json", lock, public_inputs(nodes))
                 if target == APP:
-                    save(state / "recovery.json", lock, dict(bundle, host=new.revision))
+                    save(state / "recovery.json", lock, recovery.bind(bundle, journal["id"], new.revision))
                 job["committed"] = True
                 persist()
             if api.request(GATE)["value"] == nonce:

@@ -177,7 +177,8 @@ class InstallTests(unittest.TestCase):
                 patch("install.material.generate", return_value={"files": {}}) as generate, \
                 patch("install.check_clean"), patch("install.provision"), \
                 patch("install.release", side_effect=dispatch) as release, \
-                patch("recovery.capture"), patch("health.check", return_value="awaiting_first_night") as check:
+                patch("reconcile.environment_lock"), patch("recovery.capture"), \
+                patch("health.check", return_value="awaiting_first_night") as check:
             root = Path(tmp)
             fd = os.open(root, os.O_DIRECTORY)
             args = (root, fd, nodes, {"release": "v1.0.0", "peak_bytes": 1}, {"revision": "current"},

@@ -21,6 +21,18 @@ class Report(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.summary(rows, "a", "b", 90)
 
+    def test_cursor_checks_exact_next_post(self):
+        c.check_cursor([{"id": "expected"}], "expected")
+        for rows in ([], [{"id": "new"}], [{"id": "expected"}, {"id": "new"}]):
+            with self.assertRaises(ValueError):
+                c.check_cursor(rows, "expected")
+
+    def test_last_response_can_complete_after_end_of_schedule(self):
+        rows = [(*r[:4], 2.7 if r[0] == 89 else .1) for r in self.rows]
+        report = c.summary(rows, "a", "b", 89.9)
+        self.assertEqual(report["operations"]["feed"], 90)
+        self.assertAlmostEqual(report["maxReplyGapSeconds"], 3.6)
+
     def test_exactly_once_even_if_ids_are_distinct(self):
         c.audit({"c1": "id1"}, [("c1", "id1")])
         for rows in ([], [("c1", "other")], [("c1", "id1"), ("c1", "id1")],

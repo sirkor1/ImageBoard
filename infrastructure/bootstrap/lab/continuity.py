@@ -28,6 +28,10 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+def check_cursor(items, expected):
+    require([item["id"] for item in items] == [expected], "cursor_changed")
+
+
 def audit(expected, rows):
     require(bool(expected) and len(set(expected.values())) == len(expected)
             and Counter(expected.items()) == Counter(rows), "posts_mismatch")
@@ -47,11 +51,15 @@ def summary(rows, a, b, duration):
                       (a, "temporary"), (a, "primary")], "slot_sequence")
     gap = max(right[0] - left[0] for left, right in zip(feed, feed[1:]))
     require(gap <= LIMIT and feed[0][0] <= LIMIT and duration - feed[-1][0] <= LIMIT, "gap")
+    replies = sorted(r[0] + r[4] for r in feed)
+    reply_gap = max(right - left for left, right in zip([0, *replies], replies))
+    require(reply_gap <= LIMIT, "reply_gap")
     times = sorted(r[4] for r in rows)
     p95 = times[math.ceil(.95 * len(times)) - 1]
     require(p95 <= P95, "latency")
     return dict(durationSeconds=round(duration, 2), requests=len(rows), operations=dict(counts),
                 versions=versions, routes=slots, errors=0, maxGapSeconds=round(gap, 3),
+                maxReplyGapSeconds=round(reply_gap, 3),
                 p95Ms=round(1000 * p95), p99Ms=round(1000 * times[math.ceil(.99 * len(times)) - 1]),
                 maxMs=round(1000 * times[-1]))
 
@@ -67,6 +75,9 @@ class Load:
         self.errors = Counter()
         self.stop = threading.Event()
         self.lock = threading.Lock()
+        self.cursor_path = "/api/feed/fresh?" + urlencode(dict(limit=1, cursor=probe["cursor"]))
+        original, = json.loads(self.request(self.cursor_path)[0])["items"]
+        self.cursor_post = original["id"]
         html = self.request("/login")[0]
         self.assets = {}
         for path in dict.fromkeys(re.findall(rb'(?:src|href)="(/_next/static/[^"]+\.js[^"]*)"', html)):
@@ -107,11 +118,12 @@ class Load:
                 raw, revision, slot = self.request("/api/identity/session")
                 require(json.loads(raw)["userId"] == self.probe["user"], "session_changed")
             else:
-                params = dict(limit=1)
+                path = self.cursor_path if kind == "cursor" else "/api/feed/fresh?limit=1"
+                raw, revision, slot = self.request(path)
+                items = json.loads(raw)["items"]
+                require(bool(items), "empty_feed")
                 if kind == "cursor":
-                    params["cursor"] = self.probe["cursor"]
-                raw, revision, slot = self.request("/api/feed/fresh?" + urlencode(params))
-                require(bool(json.loads(raw)["items"]), "empty_feed")
+                    check_cursor(items, self.cursor_post)
             elapsed = time.monotonic() - self.origin - started
             with self.lock:
                 self.rows.append((started, kind, revision, slot, elapsed))
@@ -164,6 +176,7 @@ class Load:
             elapsed = time.monotonic() - start
             time.sleep(WATCH)
         finally:
+            duration = time.monotonic() - self.origin
             self.stop.set()
             client.join()
             for kind in PERIOD:
@@ -171,7 +184,6 @@ class Load:
                 print(kind, len(calls), "slowest", sorted(calls, key=lambda x:x[2])[-4:], flush=True)
             if self.errors:
                 print("Ошибки", sorted(self.errors.items()), flush=True)
-        duration = time.monotonic() - self.origin
         require(not self.errors, "request_failures")
         report = summary(self.rows, a, b, duration)
         self.verify_posts()

@@ -91,7 +91,7 @@
       when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)
   post_tasks:
     - name: Установить ограниченную передачу ключей и журнала вне APP
-      ansible.builtin.include_role:
+      ansible.builtin.import_role:
         name: backup
         tasks_from: vault
       when:

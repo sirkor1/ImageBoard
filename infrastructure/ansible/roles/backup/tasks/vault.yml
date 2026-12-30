@@ -41,5 +41,9 @@
     group: root
     mode: '0644'
   loop: [vault.py, snapshot_files.py]
-- name: Установить только компонент выбранного узла
-  ansible.builtin.include_tasks: "{{ 'send.yml' if inventory_hostname == 'APP-01' else 'receive.yml' }}"
+- name: Установить отправитель только на APP
+  ansible.builtin.import_tasks: send.yml
+  when: inventory_hostname == 'APP-01'
+- name: Установить приёмник только на MON
+  ansible.builtin.import_tasks: receive.yml
+  when: inventory_hostname == 'MON-01'

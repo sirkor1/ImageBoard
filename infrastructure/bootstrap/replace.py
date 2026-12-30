@@ -301,7 +301,8 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         require(gate == OPEN or (job and gate == nonce and not done), "foreign_gate")
         require(not job or not job.get("closed") or job.get("committed") or gate == nonce, "gate_lost")
         guard(api, gate)
-        data, _ = api.bundle(proof["version"])
+        restored_schema = json.loads(bundle["history"]["schema.json"]) if bundle else None
+        data, _ = api.bundle(proof["version"], restored_schema=restored_schema)
         if target == DB:
             recovery.validate(bundle, data, installation=journal["id"])
             demo["db_volume"] = demo["project"] + "-restore-" + revision[:16]
@@ -326,8 +327,7 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         stamp = None
         encrypted = None
         if target == DB:
-            require(before["release"] == data and before["schema"] == json.loads(bundle["history"]["schema.json"]),
-                    "different_release")
+            require(before["release"] == data and before["schema"] == restored_schema, "different_release")
             proof = dict(proof, archive=restore_db.select_archive(proof, job, before["latest"]))
             if not job.get("restore_started"):
                 restore_db.preflight(nodes, proof, job)

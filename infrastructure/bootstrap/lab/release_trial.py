@@ -15,7 +15,7 @@ from unittest.mock import patch
 import yaml
 from lab import actions_trial, registry, signing, status_trial
 from lab.boot import LAB, PROFILE, KEYS, command
-from lab.replacement import connected
+from lab.replacement import connected, seed
 from lab.status_trial import PREFIX, run_record
 import first_access as access
 import bundle
@@ -285,6 +285,8 @@ def exercise(base=3, *, standalone=False):
         assert actions_trial.operator("register")["result"] == "verified"
     if standalone:
         status_trial.update()
+    seed()
+    probe = recovery.login_probe("lab.invalid", yaml.safe_load((PROFILE / "continuity.yml").read_text()))
     entries = {}
     with status_trial.github(entries), connected() as nodes:
         app = nodes[APP]
@@ -306,6 +308,8 @@ def exercise(base=3, *, standalone=False):
             aborted = [json.loads(v)["recovery"] for k, v in restored["history"].items()
                        if k.startswith("requests/") and "recovery" in json.loads(v)]
             assert len(aborted) == 2 and all(r["finished"] for r in aborted)
+            recovery.check_probe("lab.invalid", probe)
+            print("OK прежняя сессия и курсор после двух публикаций и возврата", flush=True)
             print("OK возврат к опубликованным образам A", flush=True)
 
 

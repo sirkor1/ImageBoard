@@ -76,7 +76,16 @@ def validate_records(history, events):
     """Связать журнал, запросы и опубликованные версии, включая ранее отменённые запуски."""
     requests = {}
     returned = {}
+    releases = {}
+    installation = json.loads(history["installation.json"]) if "installation.json" in history else None
+    if installation is not None:
+        require(installation in events and installation["operation"] == "release"
+                and installation["result"] == "verified" and installation["source"] is None,
+                "installation_history")
     for entry in events:
+        if entry.get("operation") == "release" and entry["result"] == "verified" and entry != installation:
+            require(entry["run"] not in releases, "duplicate_release")
+            releases[entry["run"]] = entry
         if "failedRun" in entry:
             require(entry["operation"] == "rollback" and entry["result"] == "verified"
                     and entry["failedRun"] not in returned, "rollback_history")
@@ -108,6 +117,9 @@ def validate_records(history, events):
                         and proof["source"] == record["version"], "rollback_history")
             requests[run] = record
     require(not returned, "rollback_history")
+    require(set(releases) == {run for run, request in requests.items() if "recovery" not in request},
+            "release_request")
+    published = {}
     for name, content in history.items():
         if not name.startswith("published/"):
             continue
@@ -116,16 +128,20 @@ def validate_records(history, events):
         folder = "verified/" + version + "/"
         request = requests[manifest["run"]]
         verified = json.loads(history[folder + "verification.json"])
-        require(name == "published/" + version + ".json" and request["version"] == version
+        require(verified == releases.pop(manifest["run"])
+                and name == "published/" + version + ".json" and request["version"] == version
                 and "recovery" not in request and verified["result"] == "verified"
                 and verified["run"] == manifest["run"] and verified["actualVersion"] == version
                 and json.loads(history[folder + "manifest.json"]) == manifest
                 and request["plan"] == fingerprint(dict(manifest=manifest, notes=history[folder + "notes.md"]))
                 and all(checksum(history[folder + k]) == v for k, v in request["inputs"].items()),
                 "published_history")
+        published[version] = manifest
+    require(not releases, "published_history")
     for name in history:
         if name.startswith("verified/"):
             require("published/" + name.split("/")[1] + ".json" in history, "publication_pending")
+    return published, requests, installation
 
 
 def bind(bundle, installation, host):
@@ -154,15 +170,24 @@ def validate(bundle, release, *, installation=None):
             require(not ({"installation", "binding", "generation"} & bundle.keys()) and
                     not any(k.startswith(("requests/", "approvals/", "reconciled/")) for k in history),
                     "recovery_format")
+        require(history["events.jsonl"].endswith("\n"), "truncated_history")
         events = [json.loads(line) for line in history["events.jsonl"].splitlines()]
         event = events[-1]
         require(json.loads(history["current.json"]) == release and
                 event["result"] == "verified" and event["actualVersion"] == release["version"],
                 "release_history")
-        validate_records(history, events)
-        published = {k: json.loads(v) for k, v in history.items() if k.startswith("published/")}
-        if published or release.get("build"):
-            require(published["published/" + release["version"] + ".json"] == release, "published_history")
+        published, requests, first = validate_records(history, events)
+        if first is not None and not published:
+            require(first["run"] == release["run"] and first["actualVersion"] == release["version"]
+                    and first["target"] == release["version"], "installation_history")
+        elif published or release.get("build"):
+            require(published[release["version"]] == release, "published_history")
+        if bundle.get("format") == 2:
+            attempt = json.loads(history["attempt.json"])
+            if attempt != release and attempt != published.get(attempt["version"]):
+                request = requests[attempt["run"]]
+                require("recovery" in request and request["version"] == attempt["version"] and
+                        request["inputs"]["manifest.json"] == checksum(history["attempt.json"]), "release_attempt")
         schema = json.loads(history["schema.json"])
         if schema != release["schema"]:
             require(bundle.get("format") == 2 and event["operation"] == "rollback"

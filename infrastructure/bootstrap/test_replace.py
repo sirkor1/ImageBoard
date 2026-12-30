@@ -134,7 +134,8 @@ class RecoveryTests(unittest.TestCase):
         self.version = {"version": "v1.2.3", "schema": {"bootstrap/1": {}}}
         self.snapshot = dict(history={"current.json": json.dumps(self.version),
                                       "schema.json": json.dumps(self.version["schema"]),
-                                      "events.jsonl": json.dumps({"result": "verified", "actualVersion": "v1.2.3"})},
+                                      "attempt.json": json.dumps(self.version),
+                                      "events.jsonl": json.dumps({"result": "verified", "actualVersion": "v1.2.3"}) + "\n"},
                              keys={"key-11111111-1111-1111-1111-111111111111.xml": "<key/>"})
         self.snapshot["sum"] = fingerprint([self.snapshot["keys"], self.snapshot["history"]])
 

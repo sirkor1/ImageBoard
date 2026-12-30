@@ -130,6 +130,60 @@ class PublishedHistory(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "approval_history"):
             recovery.validate(self.snapshot(), self.data)
 
+    def test_tagged_first_install_uses_its_own_receipt_before_any_local_publication(self):
+        release = dict(self.data, build={"id": 175})
+        bundle = self.snapshot()
+        history = bundle["history"]
+        event = json.loads(history["events.jsonl"])
+        bundle["history"] = {
+            "schema.json": history["schema.json"], "events.jsonl": history["events.jsonl"],
+            "installation.json": json.dumps(event), "current.json": json.dumps(release),
+            "attempt.json": json.dumps(release)}
+        bundle["sum"] = fingerprint([bundle["keys"], bundle["history"]])
+        recovery.validate(bundle, release)
+        bundle["history"]["installation.json"] = json.dumps(dict(event, run="other"))
+        bundle["sum"] = fingerprint([bundle["keys"], bundle["history"]])
+        with self.assertRaises(Blocked):
+            recovery.validate(bundle, release)
+
+    def test_last_event_without_newline_and_missing_attempt_are_not_restorable(self):
+        for path in ("events.jsonl", "attempt.json"):
+            with self.subTest(path=path):
+                bundle = self.snapshot()
+                history = bundle["history"]
+                if path == "events.jsonl":
+                    history[path] = history[path].rstrip()
+                else:
+                    del history[path]
+                bundle["sum"] = fingerprint([bundle["keys"], history])
+                with self.assertRaises(Blocked):
+                    recovery.validate(bundle, self.data)
+
+    def test_lost_publication_or_unresolved_request_after_rollback(self):
+        newer = dict(self.data, version="v1.2.5", run=self.data["run"] + "1")
+        save(self.input / "manifest.json", newer)
+        with patch.object(deploy, "preflight"), patch.object(deploy, "actual", return_value={}), \
+                patch.object(deploy, "install"), patch.object(deploy, "confirm", return_value={}), \
+                redirect_stdout(StringIO()):
+            deploy.prepare(self.root, self.input, newer, "registry")
+            published(self.root, newer)
+            save(self.state / "current.json", self.data)
+            deploy.record_event(self.state, dict(operation="rollback", run="rollback", result="verified",
+                                                actualVersion=self.data["version"], target=self.data["version"]))
+        recovery.validate(self.snapshot(), self.data)
+        for lose_receipt in (False, True):
+            with self.subTest(lose_receipt=lose_receipt):
+                bundle = self.snapshot()
+                history = bundle["history"]
+                for name in list(history):
+                    if "v1.2.5" in name:
+                        del history[name]
+                if lose_receipt:
+                    del history[str(deploy.request_path(self.state, newer["run"]).relative_to(self.state))]
+                bundle["sum"] = fingerprint([bundle["keys"], history])
+                with self.assertRaises(Blocked):
+                    recovery.validate(bundle, self.data)
+
     def test_expanded_schema_requires_a_matching_published_manifest(self):
         expanded = self.data["schema"] | {"posts/2": {"risk": "expand"}}
         save(self.state / "schema.json", expanded)

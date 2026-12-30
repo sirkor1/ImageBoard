@@ -32,6 +32,7 @@ from remote import check_environment
 def baseline(files):
     local = {"infrastructure/ansible/" + name for name in (
         "node_access.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
+    local.update({"scripts/release/bundle.py", "scripts/release/identity.py"})
     return fingerprint({path: row for path, row in files.items()
                         if path in local or not reconcile.managed(path, row)})
 

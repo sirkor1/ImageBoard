@@ -115,6 +115,16 @@ def ssh_config(host, raw):
 
 
 def playbook(name, inventory, root, variables, phase, options):
+    if name == "APP-01" and ((phase == "install" and options.get("install_id")) or
+                             (phase == "reconcile" and options.get("change_unit") == "delivery")):
+        import bundle
+        import manifest
+        files = bundle.payload(manifest.ROOT)
+        variables["delivery_revision"] = bundle.revision(files)
+        if phase == "reconcile":
+            require(options["proposal"] == bundle.descriptor(files), "delivery_changed")
+        if options.get("change_phase", "install") in ("install", "apply"):
+            variables["delivery_payload"] = base64.b64encode(json.dumps(files).encode()).decode()
     (root / "inventory.yml").write_text(json.dumps(inventory))
     (root / "vars.json").write_text(json.dumps(variables))
     # При замене MON включаем таймер только после проверки архивов и нового ключа.

@@ -77,9 +77,12 @@ register("controller", [], "infrastructure/ansible",
 register("database", [DB], "infrastructure/ansible", "disk.py")
 register("controller", [], "infrastructure/bootstrap", "actions.py")
 register("controller", [], "infrastructure/ansible", "roles/base/tasks/retire.yml")
+register("release", [APP], "scripts/release", "bundle.py")
+register("controller", [], "infrastructure/ansible", "roles/application/tasks/delivery.yml")
 register("controller", [], "infrastructure/ansible", "signals.py node_access.py roles/base/tasks/actions.yml")
 
 EXCLUDED = {
+    "infrastructure/bootstrap/lab/delivery_trial.py",
     "infrastructure/bootstrap/lab/actions_trial.py",
     "infrastructure/bootstrap/lab/matrix.py", "infrastructure/bootstrap/lab/matrix_host.py",
     "infrastructure/bootstrap/lab/matrix_client.py", "infrastructure/bootstrap/lab/Matrix.ps1",

@@ -12,7 +12,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 RUNTIME = Path("/run/imageboard-ansible")
-UNITS = {"APP-01": {"agent", "nginx"}, "MON-01": {"collector"}, "DB-01": {"forward"}}
+UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector"}, "DB-01": {"forward"}}
 SCOPES = {"ib_plan": "infra-plan", "ib_apply": "infra-apply"}
 
 

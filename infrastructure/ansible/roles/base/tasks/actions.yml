@@ -22,6 +22,14 @@
     group: root
     mode: '0644'
   loop: [node_access.py, observe.py, signals.py, ../../scripts/release/identity.py]
+- name: Установить проверку файлов выпуска только на APP
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/release/bundle.py"
+    dest: /usr/local/lib/imageboard-actions/bundle.py
+    owner: root
+    group: root
+    mode: '0644'
+  when: inventory_hostname == 'APP-01'
 - name: Зафиксировать профиль своего узла и версию секретов
   ansible.builtin.copy:
     dest: /usr/local/lib/imageboard-actions/node.json

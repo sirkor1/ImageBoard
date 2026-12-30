@@ -1,0 +1,19 @@
+---
+- name: Проверить назначение комплекта
+  ansible.builtin.assert:
+    that:
+      - target == 'demo' and inventory_hostname == 'APP-01'
+      - operation in ['install','reconcile']
+      - delivery_revision is match('^[a-f0-9]{64}$')
+- name: Проверить состав, импорт и Compose перед сменой текущего каталога APP
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - /usr/local/lib/imageboard-actions/bundle.py
+      - "{{ change_phase | default('install') }}"
+      - "{{ delivery_revision }}"
+      - "{{ expected_digest | default('' | hash('sha256')) }}"
+    stdin: "{{ delivery_payload | default('') }}"
+  no_log: true
+  diff: false

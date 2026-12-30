@@ -113,7 +113,13 @@ def operation_lock(base, scope):
 
 
 def check_revision(required_sha=None):
-    """Версию обработчика закрепляет имя каталога root. Ansible исполняет точный SHA задания."""
+    """На новой установке сверяем фактический комплект. Старый Git-каталог проверяем до перехода."""
+    if re.fullmatch("[0-9a-f]{64}", INSTALLED.name):
+        import bundle
+        if (required_sha is not None or INSTALLED.parent != bundle.BASE or
+                bundle.current(bundle.BASE) != INSTALLED.name or (bundle.BASE / ".pending").exists()):
+            raise ValueError("Неактивная ревизия команды выпуска")
+        return
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=15).strip()
     if (not re.fullmatch("[a-f0-9]{40}", head) or INSTALLED != Path("/opt/imageboard") / head
             or (required_sha is not None and head != required_sha)

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
+import bundle
 from build_record import REPO, WORKFLOW, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
 from publish import GitHub, publish
@@ -122,7 +123,8 @@ def plan(api, env):
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
     run = f"https://github.com/{REPO}/actions/runs/{number(env['GITHUB_RUN_ID'])}"
     notes = env["NOTE"].strip() + "\n\n" + changes(subjects, REPO) + "\n\n[Проверки](" + record["url"] + ")"
-    data = dict(version=version, previousRelease=previous, sha=app, images=record["images"], run=run,
+    delivery = bundle.revision(bundle.payload(Path(__file__).resolve().parents[2]))
+    data = dict(version=version, previousRelease=previous, sha=app, images=record["images"], run=run, delivery=delivery,
                 schema=schema, reports=record["url"], control=sha,
                 build=dict(id=record["run"], attempt=record["attempt"], artifact=artifact["id"],
                            digest=artifact["digest"], infrastructure=record["infrastructure"]["sha256"]))
@@ -134,6 +136,7 @@ def plan(api, env):
         print("version=" + version, file=out)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
         print(f"### {previous} → {version}\n\nПриложение {app} · управление {sha}\n", file=out)
+        print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
         print(f"[Проверки]({record['url']}) · хранение до {expiry} · SQL expand {len(schema)-len(old)}", file=out)
         print("\n" + notes.replace("<", "&lt;").replace(">", "&gt;") + "\n", file=out)
         for ref in record["images"].values():
@@ -146,7 +149,8 @@ def approved(api, env):
     require(not meta["expired"] and meta["workflow_run"]["id"] == number(env["GITHUB_RUN_ID"]))
     value = archive(download(meta["id"]), "plan.json", meta["digest"])
     data = value["manifest"]
-    require(digest(value) == env["EXPECTED"] and data["control"] == env["GITHUB_SHA"])
+    require(digest(value) == env["EXPECTED"] and data["control"] == env["GITHUB_SHA"]
+            and data["delivery"] == bundle.revision(bundle.payload(Path(__file__).resolve().parents[2])))
     build = data["build"]
     record, original, _ = select(api, build["id"], build["attempt"])
     require(original["id"] == build["artifact"] and original["digest"] == build["digest"]

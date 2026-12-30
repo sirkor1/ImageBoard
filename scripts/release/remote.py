@@ -215,7 +215,8 @@ def promote(root, msg):
     validate(data, REGISTRY)
     build = data["build"]
     if (set(plan) != {"manifest", "notes"} or digest(plan) != msg["checksum"]
-            or data["control"] != msg["sha"] or not re.fullmatch(VERSION, data["version"], re.ASCII)
+            or data["control"] != msg["sha"] or data["delivery"] != INSTALLED.name
+            or not re.fullmatch(VERSION, data["version"], re.ASCII)
             or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"
             or not all(type(build[k]) is int and build[k] > 0 for k in ("id", "attempt", "artifact"))):
         raise ValueError("Другой план выпуска")

@@ -18,6 +18,7 @@ from lab.boot import LAB, PROFILE, KEYS, command
 from lab.replacement import connected
 from lab.status_trial import PREFIX, run_record
 import first_access as access
+import bundle
 from install import inspect
 from manifest import APP, DB, MON, ROOT
 import promote
@@ -145,6 +146,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images):
     print("Выпуск", version, sha, flush=True)
     build = dict(id=run+100, attempt=1, artifact=run+200, digest="sha256:" + "d"*64, infrastructure="e"*64)
     data = dict(version=version, previousRelease=previous, control=control, sha=sha, images=images,
+                delivery=bundle.revision(bundle.payload(ROOT)),
                 schema=json.loads((ROOT / "infrastructure/release/migrations.json").read_text()),
                 build=build, reports=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run+100}/attempts/1",
                 run=f"https://github.com/sirkor1/ImageBoard/actions/runs/{run}")
@@ -157,6 +159,9 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images):
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
     before = snapshot(nodes)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)
+    other = dict(plan, manifest=dict(data, delivery="0"*64))
+    invoke(ssh, entries, "promote", run, control, plan=base64.b64encode(json.dumps(other).encode()).decode(),
+           checksum=digest(other), fail=True)
     assert before == snapshot(nodes)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
     after = snapshot(nodes)
@@ -186,7 +191,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images):
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
 
 
-def exercise():
+def exercise(base=3):
     assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
     path = PROFILE / "install.yml"
@@ -201,9 +206,10 @@ def exercise():
         with mirrors(app, [a, b]) as refs, staging(app) as ssh:
             assert command(*ssh, "imageboard-check").strip() == b"imageboard staging"
             print("OK доступ staging", flush=True)
-            release(ssh, nodes, entries, "v1.2.4", "v1.2.3", 1581, a, b, refs[a])
-            release(ssh, nodes, entries, "v1.2.5", "v1.2.4", 1582, b, b, refs[b])
-            invoke(ssh, entries, "rollback", 1583, b, workflow="rollback", version="v1.2.4")
+            first, second = f"v1.2.{base+1}", f"v1.2.{base+2}"
+            release(ssh, nodes, entries, first, f"v1.2.{base}", 1590+base, a, b, refs[a])
+            release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b])
+            invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
             assert current["images"] == refs[a]
             print("OK возврат к опубликованным образам A", flush=True)

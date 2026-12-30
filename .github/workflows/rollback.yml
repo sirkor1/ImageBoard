@@ -5,7 +5,7 @@ on:
       environment:
         type: choice
         description: Окружение
-        options: [staging, production]
+        options: [staging]
         required: true
       version:
         type: string
@@ -23,14 +23,19 @@ jobs:
     steps:
       - env:
           ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
+          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
           CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$ENABLED" = true
+          test "$DIRECT" = true
           test "$CHANGE" = DVP-138
   apply:
     needs: guard
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     runs-on: ubuntu-24.04
     environment: ${{ inputs.environment }}
     timeout-minutes: 30

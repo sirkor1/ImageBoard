@@ -54,7 +54,7 @@ class PromotionTests(unittest.TestCase):
 
     def test_breaking_or_deleted_migration_cannot_be_promoted(self):
         base = {"a": {"risk": "initial"}}
-        promote.compatibility(base, {**base, "b": {"risk": "expand"}})
+        promote.compatibility(base, {**base, "b": {"risk": "expand", "online": promote.ONLINE}})
         for new in ({}, {"a": {"risk": "expand"}}, {**base, "b": {"risk": "breaking"}}):
             with self.assertRaises(ValueError):
                 promote.compatibility(base, new)

@@ -26,10 +26,45 @@ def save(path, data):
     tmp.replace(path)
 
 
+ONLINE = {"read": "both", "write": "both", "retry": "reconcile"}
+PG_LIMITS = "PGOPTIONS=-c lock_timeout=1s -c statement_timeout=240s"
+
+
+def sql_policy(sql, owner=None):
+    """По умолчанию ничего не разрешаем. Распознаём ограниченную грамматику одного Up."""
+    if re.search(r"(?im)^\s*--\s*\+goose\s+NO\s+TRANSACTION\b", sql):
+        return "concurrent_index" if re.search(r"(?i)\bINDEX\s+CONCURRENTLY\b", sql) else "non_transactional"
+    parts = re.split(r"(?m)^-- \+goose Down[ \t]*$", sql)
+    if len(parts) > 2 or (len(parts) == 2 and "-- +goose" in parts[1]):
+        return "unknown"
+    up = parts[0].strip()
+    if up.startswith("-- +goose Up\n"):
+        up = up.split("\n", 1)[1].strip()
+    elif owner is not None:
+        return "unknown"
+    if not up.isascii():
+        return "unknown"
+    statement = " ".join(up.lower().split())
+    identifier = r"[a-z_][a-z0-9_]{0,62}"
+    prefix = re.escape(owner) + r"\." if owner else rf"(?:{identifier}\.)?"
+    column = rf"{identifier} (?:int|integer|bigint|boolean|text|uuid|timestamptz)"
+    if re.fullmatch(rf"create table {prefix}{identifier} *\( *{column}(?: *, *{column})* *\) *;", statement):
+        return "create_table"
+    if re.fullmatch(rf"alter table {prefix}{identifier} add column {column} *;", statement):
+        return "add_nullable"
+    if re.search(r"\bindex concurrently\b", statement):
+        return "concurrent_index"
+    if re.search(r"\bcreate (?:unique )?index\b", statement):
+        return "blocking_index"
+    if re.search(r"\b(update|insert|merge)\b", statement):
+        return "backfill"
+    if re.search(r"\b(rename|not null|drop|truncate|delete|alter column)\b", statement):
+        return "contract"
+    return "unknown"
+
+
 def dangerous(sql):
-    up = sql.split("-- +goose Down", 1)[0]
-    return bool(re.search(r"\b(drop|truncate|delete|update|alter\s+column|merge|execute)\b|NO\s+TRANSACTION",
-                          up, re.I))
+    return sql_policy(sql) not in ("create_table", "add_nullable")
 
 
 def migration(path, sql):
@@ -50,16 +85,20 @@ def catalog():
     return validate_catalog(read(Path("infrastructure/release/migrations.json")), sources())
 
 
-def validate_catalog(reviews, entries):
+def validate_catalog(reviews, entries, policies=None):
     if not isinstance(reviews, dict):
         raise ValueError("Нет реестра миграций SQL")
     result = {}
     for key, sql, checksum, filename in entries:
         record = reviews.get(key, {})
         risk = record.get("risk")
+        kind = sql_policy(sql, key.split("/")[0])
+        if policies is not None:
+            policies[key] = kind
         if (key in result or record.get("hash") != checksum or record.get("file") != filename
                 or risk not in ("initial", "expand", "breaking")
-                or (risk == "expand" and dangerous(sql))
+                or (risk == "expand" and (kind not in ("create_table", "add_nullable")
+                                          or record.get("online") != ONLINE))
                 or (risk == "initial" and key.split("/")[1] > "20261228033700")):
             raise ValueError(f"Неизвестный риск или изменённый SQL {key}")
         result[key] = record
@@ -96,7 +135,8 @@ def migrator(root, image, mode):
     trust = ["--mount", f"type=bind,src={ca},dst={CA_PATH},readonly",
              "--env", f"PGSSLROOTCERT={CA_PATH}"] if ca else []
     result = subprocess.run(["docker", "run", "--rm", "--network", network,
-                             "--env-file", str(root / "roles.env"), *trust, image, "-phase", mode],
+                             "--env-file", str(root / "roles.env"), "--env", PG_LIMITS,
+                             *trust, image, "-phase", mode],
                             check=True, stdout=subprocess.PIPE, timeout=330)
     if mode in ("history", "inspect"):
         return json.loads(result.stdout)
@@ -113,6 +153,10 @@ def current(root, image):
 
 class WaitingForReview(ValueError):
     pass
+
+
+class MaintenanceRequired(WaitingForReview):
+    """Штатный выпуск запрещён, допуск на остановку не запрашивали."""
 
 
 class InvalidEvidence(ValueError):
@@ -202,10 +246,10 @@ def request(root, data, checksum):
             raise WaitingForReview()
         verified_report(job, job["report"])
         return
-    if any(data["schema"][k]["risk"] == "breaking" for k in pending):
-        ensure(not (state / "pending-release.json").exists())
-        save(path, dict(manifest=data, plan=checksum, source=known))
-        raise WaitingForReview()
+    # Существующий допуск предыдущей версии выше доступен для отмены и сверки.
+    if any(data["schema"][k]["risk"] != "expand" or data["schema"][k].get("online") != ONLINE
+           for k in pending):
+        raise MaintenanceRequired("Нужно отдельное обслуживание при работающей прежней версии")
 
 
 def review(root, msg):

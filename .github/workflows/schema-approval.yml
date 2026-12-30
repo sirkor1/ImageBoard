@@ -5,7 +5,7 @@ on:
       action:
         type: choice
         options: [approve, hold, cancel, reconcile]
-        description: hold останавливает API, cancel отменяет ожидание до DDL
+        description: Только открытое обслуживание DVP-159. hold останавливает API, cancel отменяет ожидание до DDL
         required: true
       version:
         type: string

@@ -44,9 +44,12 @@ class Recovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse("staging", dict(msg, **fields))
 
-    def test_request_pins_plan_and_version_without_starting_migrations(self):
-        with self.assertRaises(schema.WaitingForReview):
+    def test_request_defers_maintenance_without_creating_a_hold_or_pending_release(self):
+        with self.assertRaises(schema.WaitingForReview) as why:
             schema.request(self.root, self.data, "a"*64)
+        self.assertEqual(remote.failure_code(why.exception), 18)
+        self.assertEqual([p.name for p in self.state.iterdir()], ["schema.json"])
+        schema.save(self.state / "schema-request.json", self.job)
         for data, plan in ((self.data, "b"*64), (dict(self.data, version="v1.1.0"), "a"*64)):
             with self.assertRaises(schema.InvalidEvidence):
                 schema.request(self.root, data, plan)

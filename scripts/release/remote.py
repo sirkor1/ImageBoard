@@ -18,7 +18,7 @@ from identity import authenticate
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
-from schema import InvalidEvidence, WaitingForReview, digest, read, request, review, save
+from schema import InvalidEvidence, MaintenanceRequired, WaitingForReview, digest, read, request, review, save
 
 REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
@@ -221,6 +221,8 @@ def status(root, query):
 
 
 def failure_code(error):
+    if isinstance(error, MaintenanceRequired):
+        return 18
     if isinstance(error, WaitingForReview):
         return 16
     if isinstance(error, InvalidEvidence):

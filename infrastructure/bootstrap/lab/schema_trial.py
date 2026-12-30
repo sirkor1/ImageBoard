@@ -20,6 +20,7 @@ from lab.restore import ARCHIVES, OWNER
 from install import inspect
 from manifest import ROOT, APP, DB, MON
 import recovery_proof
+import recovery
 import restore_db
 from schema import digest, read
 
@@ -92,6 +93,44 @@ docker pull {image} >/dev/null""", "trial_image", timeout=240)
         return recovery_proof.issue(plan, base, LAB / name, OWNER, KEYS / "review")
 
 
+def lock_trial(app, db, sql):
+    # Только в лаборатории. Блокируем чтение истории goose, не таблицу приложения.
+    command = """cd /opt/imageboard/current
+runuser -u ib_release -- /usr/bin/python3 -IB -c '
+import sys, subprocess
+from pathlib import Path
+sys.path.insert(0,"scripts/release")
+import schema
+root = Path("/srv/imageboard/staging")
+image = schema.read(root / "state/current.json")["images"]["migrator"]
+try:
+    schema.current(root, image)
+except subprocess.CalledProcessError:
+    print("blocked")
+else:
+    print("ready")
+'"""
+    assert inspect(app, command, "before_lock") == "ready"
+    inspect(db, """docker exec -d -e PGAPPNAME=ib_lab_181 -u postgres ib-demo-db-database-1 \
+psql -XAtq -v ON_ERROR_STOP=1 -d imageboard_demo -c \
+'BEGIN; LOCK TABLE users.goose_db_version IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(120); COMMIT;'""", "lock")
+    session = "FROM pg_stat_activity WHERE application_name='ib_lab_181'"
+    try:
+        for _ in range(30):
+            if sql("SELECT count(*) " + session + " AND wait_event='PgSleep'") == "1":
+                break
+            time.sleep(1)
+        else:
+            raise AssertionError("Нет ожидаемой блокировки")
+        assert inspect(app, command, "bounded_lock", timeout=60) == "blocked"
+        assert sql("SELECT count(*) " + session + " AND wait_event='PgSleep'") == "1"
+        recovery.request("lab.invalid", "feed/fresh?limit=1")
+    finally:
+        sql("SELECT pg_terminate_backend(pid) " + session)
+    assert inspect(app, command, "after_lock") == "ready"
+    print("OK Migrator ограничивает ожидание блокировки при работающем API", flush=True)
+
+
 def exercise(start="request"):
     entries = {}
     with status_trial.github(entries), connected() as nodes:
@@ -117,11 +156,27 @@ def exercise(start="request"):
                                "-XAtq -d imageboard_demo -c " + shlex.quote(query), "sql")
 
             if start == "request":
-                promote(16)
+                before = trial.snapshot(nodes)
+                promote(18)
+                assert status()["next"] != "hold"
+                inspect(app, f"test ! -e {STATE}/schema-request.json && test ! -e {STATE}/pending-release.json",
+                        "no_hold")
+                inspect(db, "test ! -e /var/lib/imageboard-last-dump", "no_release_dump")
+                lock_trial(app, db, sql)
+                assert before == trial.snapshot(nodes)
+                print("OK несовместимый выпуск отклонён без остановки, дампа и создания допуска", flush=True)
+
+                # Отдельная репетиция старого допуска, открытого до перехода на DVP-181.
+                base = json.loads(inspect(app, f"cat {STATE}/current.json", "old_schema"))
+                job = dict(manifest=plan["manifest"], plan=checksum, source=base["schema"])
+                raw = base64.b64encode(json.dumps(job).encode()).decode()
+                old_request = (f"echo {raw} | base64 -d | runuser -u ib_release -- "
+                               f"sh -c 'umask 077; set -C; cat > {STATE}/schema-request.json'")
+                inspect(app, old_request, "existing_maintenance")
                 assert status()["next"] == "hold"
                 review("hold", RUN+1)
                 review("cancel", RUN+2)
-                promote(16)
+                inspect(app, old_request, "existing_maintenance")
                 review("hold", RUN+3)
                 assert status()["next"] == "approve"
                 print("OK ожидание, отмена и повторная остановка API до DDL", flush=True)

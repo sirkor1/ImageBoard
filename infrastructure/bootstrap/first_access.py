@@ -67,22 +67,70 @@ def public(key):
     return cmd("wg", "pubkey", data=(key + "\n").encode()).decode()
 
 
-@contextmanager
 def tunnel(name, host, keys):
     """Интерфейс существует только в сетевом пространстве одноразового контейнера."""
+    return network(name, host["address"], public(keys["server"]), keys["client"], "10.20.0.2")
+
+
+@contextmanager
+def network(name, endpoint, server, private, source):
     address = VPN[name]
     link = "ib" + name.split("-")[0].lower()
     cmd("ip", "link", "add", link, "type", "wireguard", reason="wireguard_missing")
     try:
-        cmd("wg", "set", link, "private-key", "/dev/stdin", "peer", public(keys["server"]),
-            "endpoint", host["address"] + ":51820", "allowed-ips", address + "/32",
-            data=(keys["client"] + "\n").encode(), reason="wireguard_peer")
-        cmd("ip", "address", "add", "10.20.0.2/32", "dev", link)
+        cmd("wg", "set", link, "private-key", "/dev/stdin", "peer", server,
+            "endpoint", endpoint + ":51820", "allowed-ips", address + "/32",
+            data=(private.strip() + "\n").encode(), reason="wireguard_peer")
+        cmd("ip", "address", "add", source + "/32", "dev", link)
         cmd("ip", "link", "set", link, "up")
-        cmd("ip", "route", "add", address + "/32", "dev", link, "src", "10.20.0.2")
+        cmd("ip", "route", "add", address + "/32", "dev", link, "src", source)
         yield
     finally:
         cmd("ip", "link", "del", link)
+
+
+@contextmanager
+def ssh_config(host, raw):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        key = root / "identity"
+        key.touch(mode=0o600)
+        key.write_bytes(raw)
+        (root / "known").write_text(f"{host['address']} {host['host_key']}\n")
+        (root / "ssh").write_text(f"""Host *
+    HostName {host['address']}
+    HostKeyAlias {host['address']}
+    User {host['user']}
+    UserKnownHostsFile {root}/known
+    GlobalKnownHostsFile /dev/null
+    IdentityFile {key}
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    HostKeyAlgorithms ssh-ed25519
+    BatchMode yes
+    ConnectTimeout 8
+    UpdateHostKeys no
+""")
+        yield root
+
+
+def playbook(name, inventory, root, variables, phase, options):
+    (root / "inventory.yml").write_text(json.dumps(inventory))
+    (root / "vars.json").write_text(json.dumps(variables))
+    # При замене MON включаем таймер только после проверки архивов и нового ключа.
+    defer_timer = phase == "install" and name == "MON-01" and options.get("replacing")
+    transport = (f"-F {root}/ssh -o ControlMaster=no" if variables.get("ansible_user") == "ib_job" else
+                 f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s -o ControlPath={root}/socket")
+    result = subprocess.run(
+        ["ansible-playbook", "-i", str(root / "inventory.yml"), "site.yml",
+         *(["--skip-tags", "systemd"] if defer_timer else []),
+         "--limit", name, "-e", "@" + str(root / "vars.json")], cwd=ANSIBLE,
+        env={**{k: v for k, v in os.environ.items() if not k.startswith(("ACTIONS_", "IB_"))},
+             "ANSIBLE_HOST_KEY_CHECKING": "True", "ANSIBLE_PIPELINING": "True",
+             "ANSIBLE_SSH_ARGS": transport},
+        capture_output=True, timeout=1800)
+    if result.returncode:
+        raise Blocked(f"{name}:{phase}:" + failure(result))
 
 
 class Machine:
@@ -106,26 +154,7 @@ class Machine:
     def connection(self, secure):
         host = self.vpn if secure else self.host
         raw = self.keys["ssh"].encode() if secure else identity(self.initial)[0]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            key = root / "identity"
-            key.touch(mode=0o600)
-            key.write_bytes(raw)
-            (root / "known").write_text(f"{host['address']} {host['host_key']}\n")
-            (root / "ssh").write_text(f"""Host *
-    HostName {host['address']}
-    HostKeyAlias {host['address']}
-    User {host['user']}
-    UserKnownHostsFile {root}/known
-    GlobalKnownHostsFile /dev/null
-    IdentityFile {key}
-    IdentitiesOnly yes
-    StrictHostKeyChecking yes
-    HostKeyAlgorithms ssh-ed25519
-    BatchMode yes
-    ConnectTimeout 8
-    UpdateHostKeys no
-""")
+        with ssh_config(host, raw) as root:
             yield root
 
     def ssh(self, secure, command):
@@ -198,20 +227,10 @@ class Machine:
                                                             "wireguard": public(self.keys["client"])}})
             if options:
                 variables.update(operation=phase, **options)
-            (root / "inventory.yml").write_text(json.dumps(self.inventory))
-            (root / "vars.json").write_text(json.dumps(variables))
-            # При замене MON включаем таймер только после проверки архивов и нового ключа.
-            defer_timer = phase == "install" and self.name == "MON-01" and options.get("replacing")
-            result = subprocess.run(
-                ["ansible-playbook", "-i", str(root / "inventory.yml"), "site.yml",
-                 *(["--skip-tags", "systemd"] if defer_timer else []),
-                 "--limit", self.name, "-e", "@" + str(root / "vars.json")], cwd=ANSIBLE,
-                env={**os.environ, "ANSIBLE_HOST_KEY_CHECKING": "True", "ANSIBLE_PIPELINING": "True",
-                     "ANSIBLE_SSH_ARGS": f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s "
-                                         f"-o ControlPath={root}/socket"},
-                capture_output=True, timeout=1800)
-            if result.returncode:
-                raise Blocked(f"{self.name}:{phase}:" + failure(result))
+            if phase in ("bootstrap", "register_actions") and options.get("install_id"):
+                from actions import registration
+                variables.update(registration(self, options["install_id"]))
+            playbook(self.name, self.inventory, root, variables, phase, options)
 
     def change(self, status, lock, stack):
         if status == "initial":

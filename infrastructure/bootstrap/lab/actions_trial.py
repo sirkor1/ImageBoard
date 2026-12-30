@@ -1,0 +1,213 @@
+"""DVP-157. Реальные OpenSSH, Ansible и WireGuard, синтетический издатель GitHub OIDC."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+import run
+import actions
+from install import inspect
+from lab import acceptance, maintenance, signing, trial
+from lab.boot import LAB, PROFILE, KEYS
+from lab.replacement import connected, profile
+from manifest import APP, DB, MON, ROOT
+import reconcile
+
+CONTEXT = dict(target="demo", workflow="create-release", run="157", attempt="1",
+               sha="1" * 40, candidate="b" * 64)
+STATE = PROFILE / "state"
+
+
+def operator(trust, plan=False):
+    with patch.object(run, "INPUT", PROFILE), patch.object(run, "STATE", STATE), \
+            patch.object(run, "confirm_reconcile", return_value=True):
+        return run.run(profile(), "Reconcile", None, plan, trust=trust)
+
+
+def prepare():
+    certificate = base64.b64encode((LAB / "ghcr.io.crt").read_bytes()).decode()
+    with connected() as machines:
+        for name in (MON, DB):
+            inspect(machines[name], f"""
+grep -q token.actions.githubusercontent.com /etc/hosts || echo '192.0.2.1 token.actions.githubusercontent.com' >>/etc/hosts
+echo {certificate} | base64 -d >/usr/local/share/ca-certificates/issuer.crt
+update-ca-certificates""", "issuer")
+    pristine(context=dict(CONTEXT, workflow="infrastructure", candidate=""))
+    print("OK прямой доступ для Infrastructure подготовлен самим Install", flush=True)
+    before = acceptance.snapshot(profile())
+    assert operator("register", True)["result"] == "planned"
+    assert operator("register")["result"] == "verified"
+    assert before == acceptance.snapshot(profile())
+    print("OK регистрация на трёх узлах без рестартов", flush=True)
+
+
+def invoke(plan="", *, context=CONTEXT, issue=None):
+    scope, user = ("infra-apply", "ib_apply") if plan else ("infra-plan", "ib_plan")
+    cfg = json.loads((STATE / "actions.json").read_text())
+
+    def signer(env, message):
+        return signing.token(message, scope=issue or scope, workflow=context["workflow"])
+
+    with patch.object(actions, "proof", side_effect=signer):
+        return actions.execute(cfg, context, scope, plan, (KEYS / (user + ".wg")).read_text(),
+                               (KEYS / user).read_text())
+
+
+def pristine(*, context=CONTEXT):
+    before = acceptance.snapshot(profile())
+    result = invoke(context=context)
+    assert result["result"] == "planned" and not result["changes"]
+    assert before == acceptance.snapshot(profile())
+    print("OK 3/3, пустой план без изменений, выдачи прав и перезапусков", flush=True)
+
+
+def denied():
+    trial.denied(lambda: invoke(context=dict(CONTEXT, target="load-test")), "release_context")
+    trial.denied(lambda: invoke(issue="infra-apply"), "observe")
+    trial.denied(lambda: invoke("0" * 64), "stale_plan")
+    print("OK подмена цели, профиля OIDC и плана отклонена", flush=True)
+
+
+def isolation():
+    trial.check_peers(profile(), registered=True)
+    assert_revoked()
+    print("OK раздельные профили и запрет пересылки на трёх узлах", flush=True)
+
+
+def assert_revoked():
+    with connected() as nodes:
+        for m in nodes.values():
+            inspect(m, """test ! -e /run/imageboard-ansible/ib_job
+test ! -e /etc/sudoers.d/imageboard-job
+for account in ib_job ib_plan ib_apply; do
+    if runuser -u "$account" -- sudo -n true 2>/dev/null; then exit 1; fi
+done""", "revoked")
+    print("OK на всех узлах нет ключа задания и права sudo", flush=True)
+
+
+def drift():
+    with connected() as nodes:
+        inspect(nodes[APP], "echo '# drift' >>/srv/imageboard/staging/monitoring/agent.yml", "drift")
+        inspect(nodes[MON], "echo '# drift' >>/srv/imageboard/staging/monitoring/collector.yml", "drift")
+        inspect(nodes[DB], """docker run -d --network none --read-only --name obsolete-telemetry \
+--label com.docker.compose.project=ib-demo-host --label com.docker.compose.service=ib-telemetry \
+--entrypoint sleep postgres:18 infinity""", "forward")
+    print("OK внесены три отклонения только на ВМ", flush=True)
+
+
+def planned():
+    before = acceptance.snapshot(profile())
+    report = invoke()
+    expected = [(DB, "ib-telemetry", "stop"), (MON, "collector", "recreate"), (APP, "ib-telemetry", "recreate")]
+    assert maintenance.targets(report) == expected
+    assert maintenance.targets(maintenance.execute(profile(), plan=True)) == expected
+    assert before == acceptance.snapshot(profile())
+    print("OK одинаковый порядок ПК и Actions", expected, flush=True)
+    return report
+
+
+def stale():
+    reviewed = planned()
+    trial.denied(lambda: invoke(reviewed["fingerprint"], context=dict(CONTEXT, candidate="a" * 64)), "stale_plan")
+    with connected() as nodes:
+        inspect(nodes[MON], "echo '# changed again' >>/srv/imageboard/staging/monitoring/collector.yml", "stale")
+    trial.denied(lambda: invoke(reviewed["fingerprint"]), "stale_plan")
+    print("OK другой кандидат и устаревший снимок не получили доступ", flush=True)
+
+
+def busy():
+    with connected() as nodes:
+        inspect(nodes[APP], "systemd-run -u test-lock /usr/bin/flock /srv/imageboard/staging/environment.lock sleep 90",
+                "busy")
+    try:
+        plan = invoke()
+        trial.denied(lambda: invoke(plan["fingerprint"]), "lock_denied")
+    finally:
+        with connected() as nodes:
+            inspect(nodes[APP], "systemctl stop test-lock", "unlock")
+    assert_revoked()
+    print("OK изменение при занятой блокировке выпуска отклонено", flush=True)
+
+
+def apply():
+    before = maintenance.state(profile())
+    plan = invoke()
+    assert plan["changes"]
+    result = invoke(plan["fingerprint"])
+    assert result["result"] == "verified" and result["changes"] == plan["changes"]
+    reconcile.preserved(before, maintenance.state(profile()), result["changes"])
+    print("OK применены и проверены", maintenance.targets(result), flush=True)
+    assert_revoked()
+    pristine()
+
+
+def rollback():
+    assert ROOT.is_relative_to(Path("/tmp"))
+    path = ROOT / "infrastructure/monitoring/agent.yml"
+    good = path.read_text()
+    before = maintenance.state(profile())
+    try:
+        path.write_text(good.replace("}:4318", "}:4319"))
+        plan = invoke()
+        assert maintenance.targets(plan) == [(APP, "ib-telemetry", "recreate")]
+        trial.denied(lambda: invoke(plan["fingerprint"]), "previous_verified")
+    finally:
+        path.write_text(good)
+    after = maintenance.state(profile())
+    assert before[APP]["units"] == after[APP]["units"]
+    reconcile.preserved(before, after, [dict(node=APP, service="ib-telemetry")])
+    print("OK возврат после ошибки доставки в Loki", flush=True)
+    assert_revoked()
+    pristine()
+
+
+def retire():
+    with connected() as nodes:
+        inspect(nodes[APP], """install -d -o ib_control -g ib_control -m 0700 /home/ib_control/.ssh
+runuser -u ib_control -- touch /home/ib_control/.ssh/ib_infra""", "old_key")
+    assert operator("retire")["result"] == "verified"
+    with connected() as nodes:
+        inspect(nodes[APP], """test ! -f /home/ib_control/.ssh/ib_infra
+sshd -T | grep -q '^denyusers ib_control$'""", "controller_disabled")
+    print("OK прежний контроллер отключён, ключ отозван", flush=True)
+
+
+def reboot():
+    trial.reboot(profile())
+    time.sleep(30)
+    assert_revoked()
+    pristine()
+
+
+def exercise():
+    assert ROOT.is_relative_to(Path("/tmp"))
+    for phase in (prepare, pristine, denied, drift, stale, busy, apply, rollback, retire, reboot, isolation):
+        print("Проверка", phase.__name__, flush=True)
+        phase()
+
+
+def copied():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for path in ("infrastructure", "scripts/release", ".github/workflows", ".github/actions"):
+            shutil.copytree(ROOT / path, folder / path)
+        subprocess.run([sys.executable, "-u", "-m", "lab.actions_trial", "exercise"],
+                       cwd=folder / "infrastructure/bootstrap", check=True)
+
+
+if __name__ == "__main__":
+    assert __debug__ and Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
+    if len(sys.argv) == 1:
+        acceptance.main()
+        copied()
+    else:
+        for name in sys.argv[1:]:
+            {phase.__name__: phase for phase in (prepare, pristine, denied, drift, stale, busy, apply, retire,
+                                                  reboot, isolation, exercise, copied)}[name]()

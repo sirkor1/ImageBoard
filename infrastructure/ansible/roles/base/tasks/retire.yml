@@ -1,0 +1,38 @@
+---
+- name: Проверить узел, оператора и отсутствие незавершённой операции старого контроллера
+  ansible.builtin.assert:
+    that:
+      - target == 'demo' and inventory_hostname == 'APP-01'
+      - ansible_user == 'ib_infra' and access_node == inventory_hostname
+- name: Проверить регистрацию прямого доступа
+  ansible.builtin.command: test -s /usr/local/lib/imageboard-actions/node.json
+  changed_when: false
+- name: Проверить отсутствие сеансов старого контроллера
+  ansible.builtin.command: pgrep -u ib_control
+  register: active_controller
+  changed_when: false
+  failed_when: active_controller.rc != 1
+- name: Запретить SSH контроллера независимо от его старых ключей
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-imageboard-retired.conf
+    content: "DenyUsers ib_control\n"
+    mode: '0644'
+    validate: /usr/sbin/sshd -t -f %s
+  register: deny_old
+- name: Проверить всю конфигурацию SSH
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+- name: Отозвать старый вход без остановки доступа оператора
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: deny_old.changed
+- name: Заблокировать старую учётную запись
+  ansible.builtin.user:
+    name: ib_control
+    password_lock: true
+    shell: /usr/sbin/nologin
+- name: Удалить только штатный закрытый ключ старого контроллера
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, ib_control, --, /usr/bin/unlink, /home/ib_control/.ssh/ib_infra]
+    removes: /home/ib_control/.ssh/ib_infra

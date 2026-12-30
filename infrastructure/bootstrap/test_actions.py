@@ -1,0 +1,127 @@
+import base64
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+from copy import deepcopy
+from unittest.mock import patch
+
+import run
+import actions
+import reconcile
+from manifest import APP, DB, MON, build
+from operations import Blocked
+
+
+class ActionsTests(unittest.TestCase):
+    def test_environment_gate_precedes_network_and_errors_do_not_print_inputs(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {"IB_SCOPE": "infra-plan"}, clear=True), \
+                patch.object(actions, "check_environment", side_effect=ValueError("private-input")) as policy, \
+                patch.object(actions, "execute") as execute, redirect_stdout(output):
+            self.assertEqual(actions.main(), 2)
+        policy.assert_called_once_with("infra-plan")
+        execute.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": "input_or_io"})
+
+    def test_apply_receives_the_reviewed_fingerprint_and_no_reusable_keys_in_child_environment(self):
+        env = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
+                   GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
+                   IB_CONNECTIONS="{}", IB_APPROVED="b" * 64, IB_CANDIDATE="c" * 64,
+                   WIREGUARD_PRIVATE_KEY="test-wg", DEPLOY_SSH_PRIVATE_KEY="test-ssh")
+        output = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), patch.object(actions, "check_environment"), \
+                patch.object(actions, "execute", return_value={"result": "verified"}) as execute, \
+                redirect_stdout(output):
+            self.assertEqual(actions.main(), 0)
+            self.assertFalse({"WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"} & os.environ.keys())
+        execute.assert_called_once_with({}, dict(workflow="create-release", run="19", attempt="2", sha="a" * 40,
+                                                 target="demo", candidate="c" * 64),
+                                        "infra-apply", "b" * 64, "test-wg", "test-ssh")
+        self.assertEqual(json.loads(output.getvalue()), {"result": "verified"})
+
+    def test_scope_and_release_bound_to_calculation(self):
+        context = dict(workflow="create-release", run="123", attempt="1", sha="a" * 40,
+                       target="demo", candidate="b" * 64)
+        actions.validate_context(context)
+        for field, value in (("target", "production"), ("sha", "HEAD"), ("attempt", "0"),
+                             ("candidate", ""), ("workflow", "run-tests"), ("extra", "x")):
+            with self.subTest(field=field), self.assertRaises(Blocked):
+                actions.validate_context({**context, field: value})
+
+    def test_partial_snapshot_and_wrong_machine_stop_apply(self):
+        for facts in ({}, {APP: {}}, {APP: {}, DB: {}, MON: {}}):
+            with self.assertRaises(Blocked):
+                reconcile.require_snapshot(facts)
+        with self.assertRaises(Blocked):
+            actions.check_receipt(APP, {"node": MON, "facts": {}, "version": "r"})
+
+    def test_baseline_rejects_unsupported_changes(self):
+        files = build()
+        before = deepcopy(files)
+        before["infrastructure/monitoring/agent.yml"]["sha256"] = "1" * 64
+        self.assertEqual(reconcile.review_files(before, files), [])
+        path = "infrastructure/monitoring/rules.yml"
+        before[path]["sha256"] = "2" * 64
+        self.assertEqual(reconcile.review_files(before, files), [path])
+        before[path]["nodes"] = [APP]
+        with self.assertRaises(Blocked):
+            reconcile.review_files(before, files)
+
+    def test_stale_plan_does_not_enter_role(self):
+        with patch.object(reconcile, "converge") as apply, patch.object(
+                reconcile, "build_plan", return_value=dict(fingerprint="new", changes=[{}])):
+            with self.assertRaisesRegex(Blocked, "stale_plan"):
+                reconcile.apply_verified({}, {}, {}, {}, {}, dict(fingerprint="old", changes=[{}]),
+                                         lambda: {}, None)
+            apply.assert_not_called()
+
+    def test_only_apply_can_request_an_exact_target_and_key(self):
+        from node_access import validate
+        request = dict(workflow="infrastructure", run="1", attempt="1", sha="a" * 40, target="demo",
+                       candidate="", node=APP, operation="grant", plan="d" * 64, units=["agent"],
+                       key="invalid", oidc="")
+        key = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"a" * 32).decode()
+        request["key"] = "ssh-ed25519 " + key
+        validate("ib_apply", APP, request)
+        for user, change in (("ib_plan", {}), ("ib_apply", {"target": "other"}),
+                             ("ib_apply", {"node": DB}), ("ib_apply", {"units": ["database"]}),
+                             ("ib_apply", {"plan": ""}), ("ib_apply", {"key": "invalid"}),
+                             ("ib_apply", {"command": "other"}), ("ib_release", {})):
+            with self.subTest(user=user, change=change), self.assertRaises(ValueError):
+                validate(user, APP, dict(request, **change))
+
+    def test_plan_is_read_only_even_with_correct_identity(self):
+        from node_access import validate
+        request = dict(workflow="infrastructure", run="1", attempt="1", sha="a" * 40, target="demo",
+                       candidate="", node=MON, operation="observe", plan="", oidc="test")
+        validate("ib_plan", MON, request)
+        for action in ("grant", "lock", "agent", "targets", "nginx", "loki"):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                validate("ib_plan", MON, dict(request, operation=action))
+
+    def test_approval_cannot_be_reused_for_another_job_or_role_revision(self):
+        desired = {APP: {"agent": "a", "nginx": "b"}, MON: {"collector": "c"}, DB: {}}
+        facts = {node: dict(units={unit: dict(digest="", label="", pending=False, live=False)
+                                  for unit in files}, forwarding=False) for node, files in desired.items()}
+        versions = {name: "1" for name in desired}
+        meta = dict(target="demo", revision="roles", inventory="first", candidate="A")
+        first = reconcile.build_plan(desired, facts, meta, versions)["fingerprint"]
+        for name in meta:
+            with self.subTest(name=name):
+                self.assertNotEqual(first, reconcile.build_plan(
+                    desired, facts, {**meta, name: "changed"}, versions)["fingerprint"])
+        for node in versions:
+            self.assertNotEqual(first, reconcile.build_plan(
+                desired, facts, meta, {**versions, node: "2"})["fingerprint"])
+
+    def test_trust_baseline_tracks_local_code_and_unsupported_config(self):
+        files = build()
+        expected = actions.baseline(files)
+        for path in ("infrastructure/ansible/node_access.py", "infrastructure/monitoring/rules.yml"):
+            candidate = deepcopy(files)
+            candidate[path]["sha256"] = "0" * 64
+            self.assertNotEqual(actions.baseline(candidate), expected)
+        files["infrastructure/monitoring/collector.yml"]["sha256"] = "0" * 64
+        self.assertEqual(actions.baseline(files), expected)

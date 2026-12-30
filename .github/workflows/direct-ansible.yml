@@ -1,0 +1,90 @@
+name: Direct Ansible
+on:
+  workflow_call:
+    inputs:
+      caller:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      candidate:
+        type: string
+        default: ''
+      apply:
+        type: boolean
+        required: true
+    outputs:
+      verified:
+        value: >-
+          ${{ jobs.plan.outputs.fingerprint != '' && (jobs.plan.outputs.changed == 'false' ||
+          (jobs.plan.outputs.changed == 'true' && jobs.apply.outputs.fingerprint == jobs.plan.outputs.fingerprint)) }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
+      inputs.target == 'demo'
+    runs-on: ubuntu-24.04
+    environment: infra-plan
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      fingerprint: ${{ steps.report.outputs.fingerprint }}
+      changed: ${{ steps.report.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
+      - id: report
+        env:
+          IB_SCOPE: infra-plan
+          IB_APPROVED: ''
+          IB_TARGET: ${{ inputs.target }}
+          IB_WORKFLOW: ${{ inputs.caller }}
+          IB_CANDIDATE: ${{ inputs.candidate }}
+          IB_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+          WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        run: bash infrastructure/ansible/actions.sh
+
+  apply:
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
+      inputs.target == 'demo' && inputs.apply && needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    environment: infra-apply
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      fingerprint: ${{ steps.report.outputs.fingerprint }}
+      changed: ${{ steps.report.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
+      - id: report
+        env:
+          IB_SCOPE: infra-apply
+          IB_APPROVED: ${{ needs.plan.outputs.fingerprint }}
+          IB_TARGET: ${{ inputs.target }}
+          IB_WORKFLOW: ${{ inputs.caller }}
+          IB_CANDIDATE: ${{ inputs.candidate }}
+          IB_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+          WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        run: bash infrastructure/ansible/actions.sh

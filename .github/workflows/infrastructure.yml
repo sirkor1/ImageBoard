@@ -12,13 +12,17 @@ on:
         type: choice
         options: [demo, load-test]
         required: true
+      apply:
+        description: Применить согласованный план трёх узлов после допуска infra-apply
+        type: boolean
+        default: false
       role:
         type: choice
-        options: [application, database, monitoring]
+        options: [all, application, database, monitoring]
         required: true
       operation:
         type: choice
-        options: [address, bootstrap, restrict, maintain, database, application, monitoring, backup]
+        options: [reconcile, address, bootstrap, restrict, maintain, database, application, monitoring, backup]
         required: true
       plan:
         type: string
@@ -36,6 +40,21 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Не принимать несовместимые режимы или подмену цели
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
+          TARGET: ${{ inputs.target }}
+          OPERATION: ${{ inputs.operation }}
+          ROLE: ${{ inputs.role }}
+          APPROVE: ${{ inputs.apply }}
+          LEGACY_PLAN: ${{ inputs.plan }}
+        run: |
+          if [[ "$DIRECT" == true ]]; then
+            [[ "$TARGET" == demo && "$OPERATION" == reconcile && "$ROLE" == all && -z "$LEGACY_PLAN" ]]
+          else
+            [[ "$OPERATION" != reconcile && "$ROLE" != all && "$APPROVE" != true ]]
+          fi
       - name: Инвентарь, роли, шаблоны и локальный HTTPS
         run: |
           docker build -t ib-ansible:139 infrastructure/ansible
@@ -69,9 +88,30 @@ jobs:
           docker build -t ib-migrator:trial -f infrastructure/release/migrator.Dockerfile .
           python3 -B infrastructure/database/trial.py ib-migrator:trial
 
+  configure:
+    needs: validate
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
+      inputs.target == 'demo' && inputs.operation == 'reconcile' && inputs.role == 'all' && inputs.plan == ''
+    concurrency:
+      group: imageboard-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/direct-ansible.yml
+    with:
+      caller: infrastructure
+      target: ${{ inputs.target }}
+      apply: ${{ inputs.apply }}
+
   control:
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' &&
+      inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply
     concurrency:
       group: imageboard-staging
       cancel-in-progress: false

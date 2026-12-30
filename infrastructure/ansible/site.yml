@@ -31,6 +31,16 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
+    - name: Зарегистрировать доверие к заданиям GitHub с ПК владельца
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: actions
+      when: operation == 'register_actions'
+    - name: Выключить прежний контроллер только по отдельному решению владельца
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: retire
+      when: operation == 'retire_controller'
     - name: Подготовить учётные записи и зависимости первого входа
       ansible.builtin.import_role:
         name: base
@@ -74,3 +84,9 @@
       when: operation in ['monitoring', 'install']
     - role: backup
       when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)
+  post_tasks:
+    - name: Подготовить прямой доступ заданий при первой установке или замене
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: actions
+      when: operation == 'bootstrap' and actions_node is defined

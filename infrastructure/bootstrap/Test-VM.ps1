@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Cached)
+      [switch]$Matrix, [switch]$Actions, [switch]$Cached)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
@@ -10,7 +10,10 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
-if ($Cached -and -not $Matrix) { throw 'Кэш образов поддерживается только в -Matrix.' }
+if ($Cached -and -not ($Matrix -or $Actions)) { throw 'Для кэша нужен -Matrix или -Actions.' }
+if ($Actions -and ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB)) {
+    throw 'Для приёмки заданий укажите только -Actions.'
+}
 if ($Matrix -and ($Install -or $Reconcile -or $Replace -or $RestoreDB)) {
     throw 'Для всей матрицы укажите только -Matrix.'
 }
@@ -56,8 +59,8 @@ try {
         }
     }
     $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
-    if ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
-        $module = if ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+    if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
+        $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         $images = New-Item -ItemType Directory -Path (Join-Path $run 'images')
         $common = @('prom/node-exporter:v1.9.1','gcr.io/cadvisor/cadvisor:v0.52.1')
         $collector = 'otel/opentelemetry-collector-contrib:0.132.0'

@@ -1,6 +1,7 @@
 """Два изолированных задания GitHub. Вычисление плана и применение общие с Reconcile."""
 from contextlib import contextmanager, ExitStack
 import ipaddress
+import hashlib
 from copy import deepcopy
 import json
 import os
@@ -237,7 +238,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
             return reconcile.snapshot(nodes, demo, files, None, lambda m, _: m.observe(files))
 
         before = snapshot()
-        if context["workflow"] == "create-release":
+        configuration = hashlib.sha256(("infra:" + context["sha"]).encode()).hexdigest()
+        if context["workflow"] == "create-release" and context["candidate"] != configuration:
             reason = before[APP].get("capacity")
             require(reason in ("ok", "memory", "cpu", "disk", "connections", "runtime", "unavailable"),
                     "capacity_unknown")

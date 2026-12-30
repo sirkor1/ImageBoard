@@ -25,6 +25,20 @@ class ReleaseFilesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle.revision({**self.data, "../file": ""})
 
+    def test_previous_contract_can_be_upgraded_and_restored_but_not_installed(self):
+        added = {"scripts/release/preview.py", "infrastructure/release/preview.yml"}
+        legacy = {key:value for key,value in self.data.items() if key not in added}
+        with patch.object(bundle, "smoke"), patch.object(bundle, "FILES", tuple(legacy)):
+            previous = bundle.revision(legacy)
+            bundle.change(self.base, "install", legacy, previous)
+        self.assertEqual(bundle.current(self.base), previous)
+        with self.assertRaises(ValueError):
+            bundle.revision(legacy)
+        with patch.object(bundle, "smoke"):
+            bundle.change(self.base, "apply", self.data, self.revision, previous)
+            bundle.change(self.base, "rollback", None, self.revision)
+            self.assertEqual(bundle.current(self.base), previous)
+
     def test_repeat_and_revert_without_touching_data(self):
         with patch.object(bundle, "smoke"):
             bundle.change(self.base, "install", self.data, self.revision)

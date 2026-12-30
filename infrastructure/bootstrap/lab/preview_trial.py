@@ -5,9 +5,9 @@ from pathlib import Path
 import shlex
 
 import yaml
+from lab import acceptance, actions_trial, status_trial, release_trial as trial
 import first_access as access
 from install import inspect
-from lab import acceptance, actions_trial, status_trial, release_trial as trial
 from lab.boot import LAB, PROFILE
 from lab.replacement import connected, seed
 from lab.restore import OWNER
@@ -64,17 +64,20 @@ preview.verify(root, data)
         assert during["services"] == before["services"] and during["volume"]["number"] == 2
         assert during["preview"]["sha"] == candidate["sha"]
         assert during["history"] == before["history"]
-        assert "preview" not in json.dumps(trial.external(nodes)["history"])
+        restored = trial.external(nodes)
+        assert json.loads(restored["history"]["current.json"])["version"] == before["version"]
         denied(lambda: execute(app, 'preview.match(root, dict(data, sha="0"*40))', candidate), "preview_check")
         # Доверенный доступ к одному тому проверяется и по типу клиента, и по владельцу.
         inspect(app, "docker create --name stranger -v ib-demo-keys:/unknown "
                      "$(docker inspect -f '{{.Image}}' ib-demo-app-web-1) true >/dev/null", "unknown")
         try:
+            denied(lambda: execute(app, 'preview.consumers(root, data, paired=True)', candidate), "preview_check")
             denied(lambda: reconcile.observe(app, demo), "volume_consumers")
         finally:
             inspect(app, "docker rm stranger", "remove_stranger")
         # Ключи меняются при работающих парах. Восстановление остаётся привязано к активному выпуску.
-        trial.rotate_keys(nodes)
+    trial.rotate_keys(nodes)
+    with reconcile.environment_lock(app):
         recovery.check_probe(demo["domain"], probe)
         execute(app, """
 from urllib.parse import urlencode
@@ -95,6 +98,23 @@ for path in set(old):
     with urlopen("https://" + domain + path.decode("ascii"), timeout=15) as res:
         assert res.read() == content
 """, dict(probe=probe, sha=candidate["sha"]))
+        # На пробной ВМ имитируем чанк, оставшийся только в версии A.
+        execute(app, """
+from urllib.request import urlopen
+import re
+with urlopen("https://lab.invalid/login", timeout=12) as res:
+    path = re.search(rb'src="(/_next/static/[^"?]+[.]js)', res.read())[1].decode("ascii")
+with urlopen("https://lab.invalid" + path, timeout=15) as res:
+    original = res.read()
+file = "/app/.next/" + path.removeprefix("/_next/")
+container = preview.PROJECT + "-web-1"
+preview.docker("exec", container, "mv", file, file + ".old")
+try:
+    assert not preview.direct_asset(path)
+    assert preview.request("lab.invalid", path)[1] == original
+finally:
+    preview.docker("exec", container, "mv", file + ".old", file)
+""")
         print("OK общие ключи, прежняя сессия, курсор и ресурсы старой вкладки", flush=True)
         execute(app, """
 ids = {k:preview.inspect("image", v)["Id"] for k,v in data["images"].items()}

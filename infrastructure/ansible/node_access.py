@@ -2,6 +2,7 @@
 import base64
 from datetime import datetime, timedelta, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,7 +114,9 @@ def main():
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
                                        cfg["address"], json.dumps(profile), cfg["device"]], timeout=130)
         facts = json.loads(raw)
-        if cfg["node"] == "APP-01" and request["workflow"] == "create-release" and "blocked" not in facts:
+        configuration = hashlib.sha256(("infra:" + request["sha"]).encode()).hexdigest()
+        if (cfg["node"] == "APP-01" and request["workflow"] == "create-release"
+                and request["candidate"] != configuration and "blocked" not in facts):
             facts["capacity"] = subprocess.check_output([
                 "runuser", "-u", "ib_release", "--", "/usr/bin/python3", "-IB",
                 "/opt/imageboard/current/scripts/release/preview.py"], timeout=90, text=True).strip()

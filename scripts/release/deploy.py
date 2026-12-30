@@ -119,8 +119,11 @@ def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     if (state / "current.json").exists():
         save(state / "previous.json", read(state / "current.json"))
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
-    if not initial and root == preview.ROOT and (state / "current.json").exists():
+    if (not initial and root == preview.ROOT and (state / "current.json").exists()
+            and not (state / "schema-request.json").exists() and not preview.accepted(root, data)):
         preview.rehearse(root, data, ids)
+    if root == preview.ROOT and not initial and (state / "current.json").exists():
+        preview.consumers(root, data, paired=False, allow_missing=preview.accepted(root, data))
     replace(root, data)
 
 

@@ -69,6 +69,60 @@ def ensure():
     check(reason == "ok", "capacity_" + reason)
 
 
+def consumers(root, data, *, paired, allow_missing=False):
+    config = json.loads((root / "config.json").read_text())
+    name = config["keys"]
+    info = inspect("volume", name)
+    check(info["Driver"] == "local" and not info["Options"], "preview_volume")
+    raw = docker("ps", "-aq", "--no-trunc", "--filter", "volume=" + name)
+    rows = json.loads(docker("inspect", *raw.split())) if raw else []
+    expected = {"ib-demo-app-api-1"}
+    if paired:
+        expected.add(PROJECT + "-api-1")
+    if allow_missing and not rows and not paired:
+        return
+    check({r["Name"].removeprefix("/") for r in rows} == expected, "volume_consumers")
+    for row in rows:
+        mount, = [m for m in row["Mounts"] if m.get("Name") == name]
+        labels = row["Config"]["Labels"]
+        check(mount["Destination"] == "/home/app/.aspnet/DataProtection-Keys"
+              and mount["RW"] and mount["Type"] == "volume" and mount["Source"] == info["Mountpoint"]
+              and labels.get("com.docker.compose.service") == "api", "preview_volume")
+        if row["Name"] == "/" + PROJECT + "-api-1":
+            check(labels.get(LABEL) == data["sha"] and row["Config"]["Image"] == data["images"]["api"]
+                  and labels.get("com.docker.compose.project") == PROJECT, "preview_volume")
+        else:
+            check(labels.get("com.docker.compose.project") == config["project"], "preview_volume")
+
+
+def accepted(root, data):
+    from schema import digest
+    proof = root / "preview-accepted.json"
+    return proof.is_file() and not proof.is_symlink() and json.loads(proof.read_text()) == digest(data)
+
+
+def remember(root, data):
+    from schema import digest, save
+    save(root / "preview-accepted.json", digest(data))
+
+
+def admit(root, data, checksum):
+    state = root / "state"
+    pending = state / "pending-release.json"
+    if pending.exists():
+        request = json.loads(pending.read_text())
+        check((request["plan"], request["version"], request["run"]) ==
+              (checksum, data["version"], data["run"]), "preview_conflict")
+        # Прерванную репетицию можно снять только по тому же запросу и меткам её объектов.
+        if (root / "preview.json").exists():
+            stop(root, data)
+        if accepted(root, data):
+            return
+    elif (root / "preview.json").exists():
+        raise ValueError("preview_conflict")
+    ensure()
+
+
 def record(data):
     return dict(sha=data["sha"], version=data["version"],
                 images={k: data["images"][k] for k in ("api", "web")})
@@ -103,8 +157,10 @@ def network(data):
 
 def start(root, data, ids):
     from deploy import compose, read, save
-    ensure()
     match(root, data)
+    if not (root / "preview.json").exists():
+        ensure()
+        consumers(root, data, paired=False)
     config = read(root / "config.json")
     check(config["project"] == "ib-demo-app" and config["network"] != PROJECT and config["telemetry"],
           "preview_profile")
@@ -127,6 +183,7 @@ def start(root, data, ids):
         row = rows[name]
         check(row["Image"] == ids[name] and row["State"]["Running"]
               and set(row["NetworkSettings"]["Networks"]) == {PROJECT}, "preview_image")
+    consumers(root, data, paired=True)
     net = network(data)
     check(set(net["Containers"]) == {collector["Id"], rows["api"]["Id"], rows["web"]["Id"]}, "preview_members")
     check("ib-telemetry" in inspect("container", COLLECTOR)["NetworkSettings"]["Networks"][PROJECT]["Aliases"],
@@ -167,6 +224,25 @@ def request(domain, path, cookie=None):
             return response.getheader("X-ImageBoard-Preview"), body
 
 
+def direct_asset(path):
+    connection = http.client.HTTPConnection("127.0.0.1", 14000, timeout=12)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        return response.read(4 * 1024**2) if response.status == 200 else b""
+    finally:
+        connection.close()
+
+
+def assets(domain, html):
+    paths = re.findall(rb'(?:src|href)="(/_next/static/[^"]+)"', html)
+    check(paths and any(b".js" in path for path in paths), "preview_assets")
+    for raw in dict.fromkeys(paths):
+        path = raw.decode("ascii")
+        content = direct_asset(path)
+        check(content and content == request(domain, path)[1], "preview_assets")
+
+
 def verify(root, data):
     config = json.loads((root / "config.json").read_text())
     domain = urlsplit(config["login"]).hostname
@@ -176,9 +252,7 @@ def verify(root, data):
             revision, body = request(domain, "/api/feed/fresh?limit=1")
             check(revision == data["sha"] and isinstance(json.loads(body)["items"], list), "preview_revision")
             _, html = request(domain, "/login")
-            assets = re.findall(rb'(?:src|href)="(/_next/static/[^"]+)"', html)
-            check(assets, "preview_assets")
-            request(domain, assets[0].decode("ascii"))
+            assets(domain, html)
             return
         except (ValueError, KeyError, OSError, http.client.HTTPException):
             if time.monotonic() >= deadline:
@@ -190,6 +264,8 @@ def rehearse(root, data, ids):
     try:
         start(root, data, ids)
         verify(root, data)
+        consumers(root, data, paired=True)
+        remember(root, data)
     finally:
         stop(root, data)
 

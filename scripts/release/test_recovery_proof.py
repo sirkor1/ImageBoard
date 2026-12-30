@@ -53,6 +53,27 @@ class Recovery(unittest.TestCase):
         self.assertFalse((self.state / "pending-release.json").exists())
         self.assertFalse((self.state / "uncertain.json").exists())
 
+    def test_initial_path_refuses_existing_history(self):
+        with patch("schema.migrator", return_value=list(self.old)) as run, self.assertRaises(ValueError):
+            schema.migrate(self.root, self.data, reviewed_schema=self.target, first_install=True)
+        self.assertEqual([x.args[2] for x in run.call_args_list], ["history"])
+
+    def test_cancel_recovers_if_connection_dies_during_stop(self):
+        path = self.state / "schema-request.json"
+        live = dict(self.data, schema=self.old)
+        schema.save(self.state / "current.json", live)
+        schema.save(path, dict(manifest=self.data, source=self.old, plan=self.job["plan"]))
+        msg = dict(action="hold", run="11", version=self.data["version"], checksum=self.job["plan"])
+        with patch("schema.REVIEWER", path), patch("images.verify"), patch("images.inspect", return_value={"Id": "id"}), \
+                patch("schema.current", return_value=self.old), patch("deploy.confirm") as confirm, \
+                patch("deploy.compose", side_effect=[OSError(), None]) as compose:
+            with self.assertRaises(OSError):
+                schema.review(self.root, msg)
+            schema.review(self.root, dict(msg, action="cancel", run="12"))
+            compose.assert_called_with(self.root, live, "start", "api")
+            confirm.assert_called_once()
+            self.assertFalse(path.exists())
+
     def test_crash_after_ddl_needs_separate_confirmation_and_exact_archive(self):
         path = self.state / "schema-request.json"
         marker = self.state / "uncertain.json"

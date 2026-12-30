@@ -1,12 +1,12 @@
 """План, проверка и применение SQL. Файл состояния изменяется под блокировкой окружения."""
 import base64
 import hashlib
-import secrets
-import time
 import json
 from pathlib import Path
 import re
+import secrets
 import subprocess
+import time
 from datetime import datetime, timezone
 
 from postgres import CA_PATH, check_migration_tls, postgres_ca
@@ -241,7 +241,7 @@ def review(root, msg):
     image = data["images"]["migrator"]
     if action == "cancel":
         ensure("consumed" not in job)
-        if "held" in job:
+        if "hold" in job:
             ensure(current(root, image) == job["source"])
             compose(root, live, "start", "api")
             from images import inspect
@@ -254,6 +254,11 @@ def review(root, msg):
         ensure(REVIEWER.is_file())
         verify(image, data["sha"])
         ensure(current(root, image) == job["source"])
+        if "held" in job:
+            stopped(root)
+            return
+        # После потери ответа от Compose отмена должна проверить и запустить прежний API.
+        save(path, dict(job, hold=msg["run"]))
         compose(root, live, "stop", "api")
         stopped(root)
         save(path, dict(job, held=int(time.time()) + 1, hold=msg["run"]))

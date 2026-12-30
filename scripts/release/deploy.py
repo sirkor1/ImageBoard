@@ -125,6 +125,12 @@ def confirm(root, data, ids):
     return observed
 
 
+def record_event(state, event):
+    with (state / "events.jsonl").open("a", encoding="utf-8") as log:
+        print(json.dumps(event), file=log)
+    print(json.dumps(event))
+
+
 def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
@@ -159,9 +165,7 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             except Exception:
                 event["actual"] = None
         event["finished"] = int(time.time())
-        with (state / "events.jsonl").open("a", encoding="utf-8") as log:
-            print(json.dumps(event), file=log)
-        print(json.dumps(event))
+        record_event(state, event)
     return event
 
 
@@ -169,6 +173,55 @@ def assert_idle(root):
     state = root / "state"
     if any((state / name).exists() for name in ("uncertain.json", "pending-release.json", "schema-request.json")):
         raise ValueError("Требуется завершить прежний выпуск или сверить схему")
+
+
+def verified_attempt(state, identity):
+    """До повторной установки исключаем уже зафиксированный успех и разрыв истории."""
+    history = state / "events.jsonl"
+    if not history.exists():
+        return None
+    success = None
+    with history.open(encoding="utf-8") as log:
+        for line in log:
+            event = json.loads(line)
+            if not isinstance(event, dict) or not line.endswith("\n") or success is not None:
+                raise ValueError("Повреждён журнал выпуска")
+            if event.get("run") != identity["run"]:
+                continue
+            if any(event.get(k) != v for k, v in identity.items()):
+                raise ValueError("Журнал не соответствует выпуску")
+            if event.get("result") == "verified":
+                success = event
+            elif event.get("result") != "failed":
+                raise ValueError("Неизвестный результат выпуска")
+    return success
+
+
+def resume(root, data, ids, repository, reviewed_schema):
+    state = root / "state"
+    started = int(time.time())
+    identity = dict(environment=root.name, operation="release", run=data["run"], target=data["version"])
+    success = verified_attempt(state, identity)
+    observed = actual(root, data)
+    running = all(observed.get(k) == dict(ref=data["images"][k], id=ids[k], status="running")
+                  for k in ("api", "web"))
+    if not running or current(root, data["images"]["migrator"]) != data["schema"]:
+        if success is not None:
+            raise ValueError("Состояние изменилось после проверки")
+        return deploy(root, data, repository, reviewed_schema=reviewed_schema)
+
+    confirmed = confirm(root, data, ids)
+    if success is not None:
+        if (success.get("actualVersion") != data["version"] or success.get("actual") != confirmed
+                or read(state / "current.json") != data):
+            raise ValueError("Состояние изменилось после проверки")
+        return success
+    previous = state / "previous.json"
+    proof = dict(identity, result="verified", source=read(previous)["version"] if previous.exists() else None,
+                 actualVersion=data["version"], actual=confirmed, started=started, finished=int(time.time()))
+    save(state / "current.json", data)
+    record_event(state, proof)
+    return proof
 
 
 def prepare(root, directory, data, repository, *, reviewed_schema=None):
@@ -206,14 +259,7 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
             confirm(root, data, ids)
             return read(folder / "verification.json")
         # Потеря ответа после Compose, но до сохранения квитанции.
-        actual_state = actual(root, data)
-        if (all(actual_state.get(k) == dict(ref=data["images"][k], id=ids[k], status="running")
-                for k in ("api", "web")) and current(root, data["images"]["migrator"]) == data["schema"]):
-            proof = dict(result="verified", operation="release", run=data["run"], target=version,
-                         environment=root.name, actual=confirm(root, data, ids), finished=int(time.time()))
-            save(state / "current.json", data)
-        else:
-            proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
+        proof = resume(root, data, ids, repository, reviewed_schema)
     else:
         proof = deploy(root, data, repository, reviewed_schema=reviewed_schema)
     folder.parent.mkdir(exist_ok=True)

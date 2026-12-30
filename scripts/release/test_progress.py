@@ -68,6 +68,60 @@ class ReleaseProgress(unittest.TestCase):
         self.assertEqual(remote.failure_code(TimeoutError()), 14)
         self.assertEqual(remote.failure_code(BlockingIOError()), 15)
 
+    def test_failed_health_check_then_retry_records_one_verified_event(self):
+        ids = {"api": "first", "web": "second"}
+        observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        save(self.state / "current.json", dict(self.data, version="v0.9.0"))
+        journal = self.state / "events.jsonl"
+        with patch.object(deploy, "preflight", return_value=ids), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "migrate") as migrate, patch.object(deploy, "replace") as replace, \
+                patch.object(deploy, "confirm", side_effect=[TimeoutError, TimeoutError, observed, observed]):
+            for _ in range(2):
+                with self.assertRaises(TimeoutError):
+                    deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(json.loads(journal.read_text())["result"], "failed")
+            self.assertEqual(remote.status(self.root, "157")["next"], "retry_same")
+            proof = deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(deploy.prepare(self.root, self.folder, self.data, "registry"), proof)
+            migrate.assert_called_once()
+            replace.assert_called_once()
+        events = [json.loads(line) for line in journal.read_text().splitlines()]
+        self.assertEqual([e["result"] for e in events], ["failed", "verified"])
+        self.assertEqual(events[-1], proof)
+        self.assertEqual(proof["source"], "v0.9.0")
+        self.assertEqual(proof["actualVersion"], "v1.0.0")
+        self.assertEqual(proof["actual"], observed)
+        self.assertEqual(proof["run"], self.data["run"])
+        self.assertEqual(remote.status(self.root, "157")["next"], "publish")
+
+    def test_retry_after_success_before_receipt_reuses_the_event(self):
+        ids = {"api": "first", "web": "second"}
+        observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        save(self.state / "current.json", dict(self.data, version="v0.9.0"))
+        journal = self.state / "events.jsonl"
+        with patch.object(deploy, "preflight", return_value=ids), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "install") as install, patch.object(deploy, "confirm", return_value=observed):
+            with patch.object(deploy.shutil, "copyfile", side_effect=OSError("interrupted")):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    deploy.prepare(self.root, self.folder, self.data, "registry")
+            success = json.loads(journal.read_text())
+            exited = dict(observed, web=dict(observed["web"], status="exited"))
+            with patch.object(deploy, "actual", return_value=exited):
+                with self.assertRaisesRegex(ValueError, "Состояние изменилось"):
+                    deploy.prepare(self.root, self.folder, self.data, "registry")
+            with patch.object(deploy, "current", return_value={"newer": {}}):
+                with self.assertRaisesRegex(ValueError, "Состояние изменилось"):
+                    deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(json.loads(journal.read_text()), success)
+            proof = deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(proof, success)
+            self.assertEqual(json.loads(journal.read_text()), success)
+            install.assert_called_once()
+
     def test_disconnect_after_container_switch_recovers_from_live_state(self):
         ids = {"api": "first", "web": "second"}
         observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
@@ -81,6 +135,8 @@ class ReleaseProgress(unittest.TestCase):
             self.assertEqual(remote.status(self.root, "157")["next"], "retry_same")
             proof = deploy.prepare(self.root, self.folder, self.data, "registry")
             self.assertEqual(proof["actual"], observed)
+            self.assertTrue((self.state / "events.jsonl").is_file())
+            self.assertEqual(json.loads((self.state / "events.jsonl").read_text()), proof)
             apply.assert_called_once()
             confirm.assert_called_once()
             (self.state / "pending-release.json").unlink()
@@ -88,3 +144,25 @@ class ReleaseProgress(unittest.TestCase):
             save(self.folder / "manifest.json", other)
             with self.assertRaises(ValueError):
                 deploy.prepare(self.root, self.folder, other, "registry")
+
+    def test_torn_event_stops_recovery_before_publishing(self):
+        ids = {"api": "first", "web": "second"}
+        observed = {k: dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        with patch.object(deploy, "deploy", side_effect=TimeoutError) as apply, \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "confirm", return_value=observed), \
+                patch.object(deploy, "preflight", return_value=ids):
+            with self.assertRaises(TimeoutError):
+                deploy.prepare(self.root, self.folder, self.data, "registry")
+            journal = self.state / "events.jsonl"
+            journal.write_text('{"operation":')
+            with patch.object(deploy, "actual", return_value={}):
+                with self.assertRaises(ValueError):
+                    deploy.prepare(self.root, self.folder, self.data, "registry")
+            apply.assert_called_once()
+            with self.assertRaises(ValueError):
+                deploy.prepare(self.root, self.folder, self.data, "registry")
+            self.assertEqual(journal.read_text(), '{"operation":')
+            self.assertFalse((self.state / "verified").exists())
+            self.assertTrue((self.state / "pending-release.json").exists())

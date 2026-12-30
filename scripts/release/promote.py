@@ -15,7 +15,7 @@ from build_record import REPO, WORKFLOW, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
 from publish import GitHub, publish
 from revision import read_catalog
-from schema import digest, read, save
+from schema import ONLINE, digest, read, save
 
 
 def require(ok, reason="Несовпадение происхождения кандидата"):
@@ -33,11 +33,13 @@ def history(chain, sha, previous):
             "Кандидат вне main или устарел. Для возврата используйте Rollback")
 
 
-def compatibility(base, target, *, allow_breaking=False):
+def compatibility(base, target, policies=None):
     require(all(target.get(k) == v for k, v in base.items()), "Изменена принятая миграция")
-    risks = {"expand", "breaking"} if allow_breaking else {"expand"}
-    require(all(v["risk"] in risks for k, v in target.items() if k not in base),
-            "Нужен отдельный допуск схемы")
+    for key in sorted(target.keys() - base.keys()):
+        record = target[key]
+        reason = (policies or {}).get(key, "unknown")
+        require(record["risk"] == "expand" and record.get("online") == ONLINE,
+                f"SQL {key} ({reason}) требует отдельного обслуживания. API остаётся в работе")
 
 
 def archive(raw, name, sha256):
@@ -115,10 +117,11 @@ def plan(api, env):
     previous = latest(api)
     base = git("rev-parse", "--verify", "refs/tags/" + previous + "^{commit}")
     history(git("rev-list", "--first-parent", sha).splitlines(), app, base)
-    schema = read_catalog(".", app)
+    policies = {}
+    schema = read_catalog(".", app, policies=policies)
     require(record["schema"] == schema, "Неверный каталог SQL")
     old = read_catalog(".", base)
-    compatibility(old, schema, allow_breaking=True)
+    compatibility(old, schema, policies)
     reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX)
     version = next_version(previous, env["LEVEL"], reserved.splitlines() + git("tag", "--list").splitlines())
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
@@ -140,9 +143,8 @@ def plan(api, env):
         print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
         print(f"[Проверки]({record['url']}) · хранение до {expiry} · новых SQL {len(schema)-len(old)}", file=out)
         for key in sorted(set(schema) - set(old)):
-            print(f"- {key} · {schema[key]['risk']}", file=out)
-        if any(schema[k]["risk"] == "breaking" for k in set(schema) - set(old)):
-            print("Нужен Schema Approval. Перед плановым копированием остановите запись через hold.", file=out)
+            print(f"- {key} · {policies[key]} · обе версии читают и пишут · ожидание блокировки до 1 с "
+                  "· при обрыве сверка без автоматического Down", file=out)
         print("\n" + notes.replace("<", "&lt;").replace(">", "&gt;") + "\n", file=out)
         for ref in record["images"].values():
             print("- " + ref, file=out)
@@ -161,6 +163,10 @@ def approved(api, env):
     require(original["id"] == build["artifact"] and original["digest"] == build["digest"]
             and all(record[k] == data[k] for k in ("sha", "schema", "images"))
             and latest(api) == data["previousRelease"])
+    base = git("rev-parse", "--verify", "refs/tags/" + data["previousRelease"] + "^{commit}")
+    candidate = read_catalog(".", data["sha"])
+    require(candidate == data["schema"], "Каталог SQL не совпадает с утверждённым")
+    compatibility(read_catalog(".", base), candidate)
     return value
 
 

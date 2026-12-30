@@ -79,7 +79,7 @@ def serve(content, address, revisions=(), *, sql=None):
                 cfg["config"]["Labels"]["org.opencontainers.image.revision"] = sha
                 layers = manifest["layers"].copy()
                 if sql and name == "migrator":
-                    layers.append(layer(content, path, sql))
+                    layers.append(layer(content, path, sql[sha] if isinstance(sql, dict) else sql))
                     cfg["rootfs"]["diff_ids"].append(layers[-1]["digest"])
                     cfg.setdefault("history", []).append({"created_by": "lab"})
                 updated = dict(manifest, layers=layers, config=store(content, path + "/blobs/", manifest["config"], cfg))

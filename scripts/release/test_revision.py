@@ -45,10 +45,11 @@ class Revision(unittest.TestCase):
 
     def add_sql(self, version):
         path = self.sql / f"{version}_new.sql"
-        sql = f"CREATE TABLE test_{version}(id int);\n"
+        sql = f"-- +goose Up\nCREATE TABLE users.test_{version}(id int);\n"
         path.write_bytes(sql.encode())
         records = read(self.index) if self.index.exists() else {}
         records["users/" + version] = dict(file=path.name, risk="expand",
+                                           online=dict(read="both", write="both", retry="reconcile"),
                                            hash=hashlib.sha256(sql.encode()).hexdigest())
         save(self.index, records)
 
@@ -96,6 +97,13 @@ class Revision(unittest.TestCase):
                    NOTE="", BUILD_RUN="11", BUILD_ATTEMPT="1", LEVEL="patch")
         with patch.object(api, "request", side_effect=routes.__getitem__), \
                 patch.object(promote, "download", side_effect=blobs.__getitem__):
+            blocked = dict(record["schema"])
+            blocked["users/2"] = dict(blocked["users/2"], risk="breaking")
+            with patch.object(promote, "select", return_value=(dict(record, schema=blocked), items[0], "later")), \
+                    patch.object(promote, "read_catalog", side_effect=[blocked, {"users/1": blocked["users/1"]}]):
+                with self.assertRaisesRegex(ValueError, "обслуживан"):
+                    promote.plan(api, env)
+                self.assertFalse(Path("plan.json").exists())
             promote.plan(api, env)
             plan = read(Path("plan.json"))
             self.assertEqual((plan["manifest"]["sha"], plan["manifest"]["control"]), (self.second, control))
@@ -103,6 +111,8 @@ class Revision(unittest.TestCase):
             routes["actions/artifacts/42"] = artifact(42, "plan-1", "plan.json", plan)
             env.update(EXPECTED=digest(plan), PLAN_ID="42")
             self.assertEqual(promote.approved(api, env), plan)
+            with patch.object(promote, "read_catalog", return_value=blocked), self.assertRaises(ValueError):
+                promote.approved(api, env)
             items[2]["expired"] = True
             with self.assertRaises(ValueError):
                 promote.approved(api, env)

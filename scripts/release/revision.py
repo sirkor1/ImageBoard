@@ -22,7 +22,7 @@ def git(folder, *args):
     return subprocess.check_output(["git", "-C", folder, *args], env=env, timeout=90)
 
 
-def read_catalog(folder, sha):
+def read_catalog(folder, sha, *, policies=None):
     listing = git(folder, "ls-tree", "-rlz", sha, "--", INDEX, "database/bootstrap", "src/Modules")
     reviews = None
     entries = []
@@ -43,7 +43,7 @@ def read_catalog(folder, sha):
             # Те же переводы строк, что у Path.read_text при сборке кандидата.
             sql = raw.replace("\r\n", "\n").replace("\r", "\n")
             entries.append(migration(PurePosixPath(path), sql))
-    return validate_catalog(reviews, entries)
+    return validate_catalog(reviews, entries, policies)
 
 
 def checked_catalog(sha):

@@ -44,9 +44,12 @@ class Recovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse("staging", dict(msg, **fields))
 
-    def test_request_pins_plan_and_version_without_starting_migrations(self):
-        with self.assertRaises(schema.WaitingForReview):
+    def test_request_defers_maintenance_without_creating_a_hold_or_pending_release(self):
+        with self.assertRaises(schema.WaitingForReview) as why:
             schema.request(self.root, self.data, "a"*64)
+        self.assertEqual(remote.failure_code(why.exception), 18)
+        self.assertEqual([p.name for p in self.state.iterdir()], ["schema.json"])
+        schema.save(self.state / "schema-request.json", self.job)
         for data, plan in ((self.data, "b"*64), (dict(self.data, version="v1.1.0"), "a"*64)):
             with self.assertRaises(schema.InvalidEvidence):
                 schema.request(self.root, data, plan)
@@ -103,6 +106,46 @@ class Recovery(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(schema.read(self.state / "schema.json"), self.target)
         self.assertEqual(len(list((self.state / "reconciled").iterdir())), 1)
+
+    def test_rolled_back_online_ddl_requires_confirmed_before_and_separate_retry(self):
+        target = {**self.old, "users/2": dict(risk="expand", online=schema.ONLINE, file="add.sql")}
+        data = dict(self.data, schema=target)
+        job = dict(manifest=data, source=self.old, plan=self.job["plan"], incident="c"*32, pending=["users/2"])
+        proof = dict(self.proof, target=schema.digest(target), after=dict(self.fp, objects="d"*64))
+        marker = self.state / "uncertain.json"
+        schema.save(marker, job)
+        schema.save(self.state / "pending-release.json", dict(plan=job["plan"]))
+        schema.save(self.state / "attempt.json", data)
+        msg = dict(action="reconcile", report="signed", version=data["version"], checksum=job["plan"], run="3")
+        with patch("schema.time.time", return_value=1700000150), \
+                patch("schema.verified_report", return_value=proof), patch("schema.migrator") as run:
+            for field in ("objects", "history", "data"):
+                run.side_effect = [list(self.old), dict(self.fp, **{field: "f"*64})]
+                with self.assertRaises(ValueError):
+                    schema.review(self.root, msg)
+                self.assertTrue(marker.exists())
+            run.side_effect = [list(self.old), self.fp]
+            schema.review(self.root, msg)
+            self.assertFalse(marker.exists())
+            self.assertEqual(schema.read(self.state / "schema.json"), self.old)
+            self.assertEqual(schema.read(self.state / "reconciled" / ("c"*32 + ".json"))["observed"], "before")
+            self.assertNotIn("release", [x.args[2] for x in run.call_args_list])
+            run.side_effect = [list(self.old), None, list(target)]
+            schema.migrate(self.root, data, reviewed_schema=target)
+            self.assertEqual(schema.read(self.state / "schema.json"), target)
+            self.assertEqual([x.args[2] for x in run.call_args_list].count("release"), 1)
+
+    def test_old_delivery_is_rejected_before_public_or_database_operations(self):
+        import base64
+        data = dict(self.data, control="1"*40, delivery="2"*64, build=dict(id=1, attempt=1, artifact=1),
+                    run=f"https://github.com/{remote.REPO}/actions/runs/1")
+        plan = dict(manifest=data, notes="")
+        msg = dict(plan=base64.b64encode(json.dumps(plan).encode()), checksum=schema.digest(plan),
+                   sha=data["control"], run="1")
+        with patch("remote.INSTALLED", Path("3"*64)), patch("remote.validate"), patch("remote.public") as public:
+            with self.assertRaisesRegex(ValueError, "Другой план"):
+                remote.promote(self.root, msg)
+            public.assert_not_called()
 
     def test_non_transactional_blocked_as_expand(self):
         self.assertTrue(schema.dangerous("-- +goose NO  TRANSACTION\nCREATE INDEX CONCURRENTLY i ON t(id)"))

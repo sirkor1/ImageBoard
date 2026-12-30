@@ -143,6 +143,7 @@ if __name__ == "__main__":
         reason = {10: "command_rejected", 11: "oidc_rejected", 12: "github_forbidden",
                   13: "github_rate_limit", 14: "remote_timeout", 15: "environment_busy",
                   16: "schema_approval_required", 17: "schema_evidence_rejected",
+                  18: "schema_maintenance_required",
                   255: "ssh_unavailable"}.get(exc.returncode, "transport_failed")
         sys.exit(reason)
     except Exception as exc:

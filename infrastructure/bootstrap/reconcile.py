@@ -88,9 +88,12 @@ def desired_files(demo, nodes, files):
     return desired
 
 
-def observe(machine, demo):
+def observe(machine, demo, retry=None):
     script = (ANSIBLE / "observe.py").read_text()
-    args = ["python3", "-I", "-c", script, machine.name, machine.config["ansible_host"], json.dumps(demo)]
+    args = ["python3", "-I", "-c", script, machine.name, machine.config["ansible_host"], json.dumps(demo),
+            machine.inventory["all"]["vars"]["vpn_interface"]]
+    if retry:
+        args.append(retry)
     raw = inspect(machine, shlex.join(args), "inventory", timeout=130)
     result = json.loads(raw)
     if "blocked" in result:
@@ -99,9 +102,11 @@ def observe(machine, demo):
     return result
 
 
-def require_snapshot(facts):
+def require_snapshot(facts, detached=False):
     expected = {APP: {"api", "web", "ib-telemetry"}, DB: {"database", "exporter"},
                 MON: {"collector", "loki", "prometheus", "grafana", "blackbox"}}
+    if detached:
+        expected[APP].remove("api")
     require(set(facts) == set(expected), "incomplete_snapshot")
     for node, required in expected.items():
         row = facts[node]
@@ -126,10 +131,11 @@ def require_snapshot(facts):
             require(row["volume"].get("resource"), node + ":incomplete_volume")
 
 
-def snapshot(nodes, demo, files, journal, reader=observe):
+def snapshot(nodes, demo, files, journal, reader=observe, *, retry_api=False):
     with ThreadPoolExecutor(max_workers=3) as pool:
         facts = dict(zip(nodes, pool.map(lambda m: reader(m, demo), nodes.values()), strict=True))
-    require_snapshot(facts)
+    detached = retry_api and "api" not in facts[APP]["services"]
+    require_snapshot(facts, detached)
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", facts[APP]["version"]), "release_version")
     for node, name, service, dest in ((APP, "keys", "api", "/home/app/.aspnet/DataProtection-Keys"),
                                       (DB, "db_volume", "database", "/var/lib/postgresql")):
@@ -140,7 +146,12 @@ def snapshot(nodes, demo, files, journal, reader=observe):
             require(re.fullmatch("[0-9a-f]{32}", token) and token == facts[DB]["volume"]["owner"],
                     "volume_ownership")
             expected = token + "@" + facts[node]["volume"]["created"]
-        verify_volume(facts[node]["volume"], demo[name], service, dest, expected)
+        if detached and node == APP:
+            volume = facts[node]["volume"]
+            require(volume["number"] == 0 and volume["name"] == demo[name] and volume["populated"]
+                    and volume["owner"] + "@" + volume["created"] == expected, "volume_ownership")
+        else:
+            verify_volume(facts[node]["volume"], demo[name], service, dest, expected)
     for node, file in ((APP, "host.yml"), (MON, "compose.yml")):
         entry = files["infrastructure/monitoring/" + file]
         require(node in entry["nodes"] and facts[node]["compose"] == entry["sha256"],
@@ -153,7 +164,7 @@ def snapshot(nodes, demo, files, journal, reader=observe):
 
 
 @contextmanager
-def environment_lock(app, *, directory=False):
+def environment_lock(app, *, directory=False, rotation=None):
     """Тот же flock, что у deploy.locked и DVP-151. Завершение SSH снимает захват."""
     with app.connection(True) as root:
         resource = ("'/etc/imageboard-backup',os.O_RDONLY|os.O_DIRECTORY" if directory else
@@ -169,6 +180,10 @@ def environment_lock(app, *, directory=False):
                 proc.stdin.flush()
                 require(select.select([proc.stdout], [], [], 30)[0] and proc.stdout.readline() == b"locked\n",
                         app.name + ":environment_busy")
+                if not directory:
+                    marker = inspect(app, "file=/etc/imageboard-release/rotation; test ! -L $file; "
+                                     "if test -e $file; then cat $file; fi", "rotation_guard")
+                    require(not marker or marker == rotation, "rotation_pending")
                 yield proc
                 require(proc.poll() is None, app.name + ":lock_lost")
             finally:

@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 
 
 RELEASE = Path("/etc/imageboard-release")
@@ -72,6 +73,20 @@ def sql(config, statement):
 def install(config, data, *names):
     for name in names:
         put(Path(config["root"]) / "secrets" / name, data[name])
+    container = config["project"] + "-db-database-1"
+    if config["kind"] == "postgres-tls":
+        for attempt in range(24):
+            status = json.loads(call("docker", "inspect", container))[0]["State"]["Status"]
+            if status == "exited" and attempt == 0:
+                call("docker", "start", container)
+            if status == "running" and subprocess.run(
+                    ["docker", "exec", container, "pg_isready", "-h", "127.0.0.1"],
+                    capture_output=True, timeout=8).returncode == 0:
+                break
+            time.sleep(2)
+        else:
+            raise ValueError("db_restart")
+    for name in names:
         call("docker", "exec", config["project"] + "-db-database-1", "install", "-o", "postgres",
              "-g", "postgres", "-m", "0600", "/input/" + name, "/run/ib/" + name)
 
@@ -102,8 +117,12 @@ DO $$ BEGIN
     RAISE EXCEPTION 'api_role';
  END IF;
 END $$;
-ALTER ROLE {new} LOGIN PASSWORD '{matches[0]}';
 COMMIT""")
+        # psql вычисляет verifier на клиенте. Пароль не попадает в текст запроса pg_stat_activity.
+        call("docker", "exec", "-i", "-u", "postgres", config["project"] + "-db-database-1",
+             "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-d", config["db"], "-c",
+             "\\password " + new, raw=(matches[0] + "\n") * 2)
+        sql(config, f"ALTER ROLE {new} LOGIN")
         check(call("docker", "exec", "-i", "-u", "postgres", config["project"] + "-db-database-1",
                    "sh", "-ec", 'read -r PGPASSWORD; export PGPASSWORD PGSSLMODE=require; '
                    'exec psql -XAtq -h 127.0.0.1 -U "$1" -d "$2" -c "select 1"',
@@ -117,6 +136,7 @@ COMMIT""")
                     f"SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename='{old}'")
         install(config, data, "roles.env")
     if step == "confirm":
+        check((Path(config["root"]) / "secrets/roles.env").read_text() == data["roles.env"])
         check(sql(config, f"select not rolcanlogin and rolpassword is null and not exists "
                           f"(select from pg_stat_activity where usename='{old}') "
                           f"from pg_authid where rolname='{old}'") == "t")
@@ -158,7 +178,7 @@ def registry(root, step, data):
     config = RELEASE / "config.json"
     auth = data["auth"]
     check(set(auth["auths"]) == {"ghcr.io"} and set(auth["auths"]["ghcr.io"]) == {"auth"})
-    if step == "activate":
+    if step == "probe":
         images = json.loads((root / "state/current.json").read_text())["images"]
         with tempfile.TemporaryDirectory(dir="/run") as tmp:
             os.chown(tmp, pwd.getpwnam("ib_release").pw_uid, -1)
@@ -167,6 +187,7 @@ def registry(root, step, data):
                 ref = images[name]
                 check(re.fullmatch(r"ghcr\.io/sirkor1/imageboard/" + name + "@sha256:[0-9a-f]{64}", ref))
                 call("runuser", "-u", "ib_release", "--", "docker", "--config", tmp, "pull", ref)
+    elif step == "activate":
         put(config, json.dumps(auth), mode=0o640, group="ib_release")
     else:
         check(step == "confirm" and json.loads(config.read_text()) == auth)
@@ -220,16 +241,24 @@ def main(config):
     check((root / "secrets").resolve() == root / "secrets")
     for name in ({"postgres-api": ("api.env",) if config["node"] == "APP-01" else ("roles.env",),
                   "postgres-tls": ("server.key", "server.crt")}.get(kind, ())):
-        if step in ("prepare", "activate", "retire"):
+        if step in ("preflight", "prepare", "activate", "retire"):
             expect(root / "secrets" / name, data["before"][name], data[name])
+    if step == "preflight":
+        check(kind in ("postgres-api", "postgres-tls"))
+        return
     if kind == "postgres-tls":
         tls(config, root, step, data)
     elif config["node"] == "DB-01":
         check(kind == "postgres-api")
         postgres(config, step, data)
     elif kind == "postgres-api":
-        check(step == "activate")
-        activate_api(root, data)
+        if step == "activate":
+            activate_api(root, data)
+        else:
+            check(step == "verify" and (root / "secrets/api.env").read_text() == data["api.env"])
+            live = json.loads(call("docker", "inspect", config["project"] + "-app-api-1"))[0]
+            check(live["State"]["Running"] and all(row in live["Config"]["Env"]
+                                                   for row in data["api.env"].splitlines()))
     elif kind == "registry":
         registry(root, step, data)
     elif kind == "staging":

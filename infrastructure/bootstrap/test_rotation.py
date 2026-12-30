@@ -110,6 +110,36 @@ class Rotate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rotate_node.expect(path, previous, role["api.env"])
 
+    def test_preflight_invalid_registry_does_not_replace_auth(self):
+        import rotate_node
+        auth = {"auths":{"ghcr.io":{"auth":"private"}}}
+        with TemporaryDirectory() as tmp, patch.object(rotate_node, "call", side_effect=ValueError("401")), \
+                patch.object(rotate_node, "put") as put:
+            folder = Path(tmp)
+            (folder/"state").mkdir()
+            (folder/"state/current.json").write_text(json.dumps({"images":{
+                name:"ghcr.io/sirkor1/imageboard/"+name+"@sha256:"+"a"*64 for name in ("api","web","migrator")}}))
+            with patch.object(rotate_node, "RELEASE", folder), patch.object(rotate_node.os, "chown"), \
+                    patch.object(rotate_node.pwd, "getpwnam"):
+                with self.assertRaisesRegex(ValueError, "401"):
+                    rotate_node.registry(folder, "probe", {"auth":auth})
+            self.assertFalse((folder/"config.json").exists())
+
+    def test_recover_only_intended_service_between_steps(self):
+        self.assertEqual(rotation.retry_target({"kind":"postgres-api", "done":["prepare"]}), "APP-01")
+        self.assertEqual(rotation.retry_target({"kind":"postgres-tls", "done":[]}), "DB-01")
+        self.assertIsNone(rotation.retry_target({"kind":"postgres-api", "done":["prepare","activate","verify"]}))
+        self.assertIsNone(rotation.retry_target(None))
+
+    def test_staging_rebuilds_volatile_route_on_retry(self):
+        from unittest.mock import Mock
+        app = Mock()
+        job = dict(kind="staging", data={"peer":"new"}, done=["prepare"])
+        with patch.object(rotation, "probe"):
+            rotation.delivery({"APP-01":app, "DB-01":Mock()}, {}, {}, None, {}, job, "probe")
+        app.apply_role.assert_called_once_with("rotate_input", rotation_kind="staging",
+                                              rotation_step="prepare", rotation_data=job["data"])
+
     def test_guard_does_not_expose_credentials(self):
         versions = rotation.intent(dict(target="registry", id="c"*32),
                                    dict(ghcr_user="owner", ghcr_token="secret"))

@@ -49,7 +49,8 @@ def registration(machine, version):
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
     return dict(actions_users=machine.peers, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
-        version=version, baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
+        device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
+        baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
 
 
 def public_inputs(nodes):

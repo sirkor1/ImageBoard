@@ -13,6 +13,7 @@ import manifest
 from manifest import APP, DB
 import material
 from operations import save
+from install import inspect
 from promotion import docker_config, settings_valid
 import bundle
 import reconcile
@@ -128,16 +129,21 @@ def delivery(nodes, demo, settings, directory, request, job, step):
         node.apply_role("rotate_input", rotation_kind=kind, rotation_step=action, rotation_data=payload)
 
     if kind == "postgres-api":
-        if step in ("prepare", "retire"):
-            apply(db, step, dict({k: values[k] for k in ("old", "new", "roles.env")}, before=values["db_before"]))
+        api = {"api.env": values["api.env"], "before": values["api_before"]}
+        roles = {k: values[k] for k in ("old", "new", "roles.env")}
+        roles["before"] = values["db_before"]
+        if step in ("preflight", "prepare"):
+            apply(app, "preflight", api)
         if step == "activate":
-            apply(app, step, {"api.env": values["api.env"], "before": values["api_before"]})
-        if step in ("verify", "confirm"):
+            apply(app, step, api)
+            return
+        if step in ("verify", "retire", "confirm"):
             from health import api_probe
+            apply(app, "verify", api)
             api_probe(app, demo["api_port"], "ready")
-            apply(db, step, {k: values[k] for k in ("old", "new")})
+        apply(db, step, roles)
     elif kind == "postgres-tls":
-        if step == "activate":
+        if step in ("activate", "preflight"):
             apply(db, step, values)
         else:
             expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert(values["server.crt"])).hexdigest()
@@ -145,9 +151,19 @@ def delivery(nodes, demo, settings, directory, request, job, step):
     elif kind == "registry":
         apply(app, step, values)
     elif step in ("probe", "confirm"):
+        if step == "probe" and job.get("done", [])[-1:] == ["prepare"]:
+            apply(app, "prepare", values)
         probe(app, directory, request, settings, step == "probe")
     else:
         apply(app, step, values)
+
+
+def retry_target(job):
+    if job and job["kind"] == "postgres-api" and job["done"] == ["prepare"]:
+        return APP
+    if job and job["kind"] == "postgres-tls" and not job["done"]:
+        return DB
+    return None
 
 
 def rotate(machines, directory, state, lock, files, plan_only, approve):
@@ -175,7 +191,18 @@ def rotate(machines, directory, state, lock, files, plan_only, approve):
         require(completed[key] == identity, "rotation_replay")
         if not job:
             return dict(mode="Reconcile", stage="rotation", result="verified", changes=[], target=kind)
-    facts = reconcile.snapshot(nodes, demo, files, journal)
+    retry = retry_target(job)
+
+    def snapshot():
+        def reader(machine, profile):
+            target = ("api" if retry == APP else "database") if machine.name == retry else None
+            return reconcile.observe(machine, profile, target)
+        return reconcile.snapshot(nodes, demo, files, journal, reader, retry_api=retry == APP)
+
+    if retry and job["done"]:
+        require(inspect(app, "cat /etc/imageboard-release/rotation", "rotation_guard") == job["session"],
+                "rotation_session")
+    facts = snapshot()
     command = facts[APP]["units"]["delivery"]
     require(command["live"] and not command["pending"] and
             command["digest"] == bundle.revision(bundle.payload(manifest.ROOT)),
@@ -187,33 +214,44 @@ def rotate(machines, directory, state, lock, files, plan_only, approve):
     if plan_only:
         return dict(report, result="planned")
     require(approve(report), "rotation_denied")
-    with reconcile.environment_lock(app) as guard:
+    with reconcile.environment_lock(app, rotation=job and job["session"]) as guard:
         require(manifest.build() == files and profile == reconcile.profile_revision(state, nodes)
                 and read_yaml(directory / "rotation.yml") == request
                 and read_yaml(directory / "install.yml") == settings
-                and reconcile.snapshot(nodes, demo, files, journal) == facts, "stale_plan")
+                and snapshot() == facts, "stale_plan")
         if not job:
             job = dict(id=key, identity=identity, kind=kind, compromised=request.get("compromised", False),
-                       data=prepare(kind, journal, nodes[DB], settings), done=[])
+                       data=prepare(kind, journal, nodes[DB], settings), done=[], session=secrets.token_hex(16),
+                       history=facts[APP]["history"], volume=facts[APP]["volume"]["resource"])
+            if kind != "staging":
+                delivery(nodes, demo, settings, directory, request, job, "probe" if kind == "registry" else "preflight")
             save(pending, lock, job)
+        require(facts[APP]["history"] == job["history"] and facts[APP]["volume"]["resource"] == job["volume"],
+                "rotation_release")
 
         def fence(step):
-            app.apply_role("rotate_input", rotation_kind="fence", rotation_step=step, rotation_data={"id": key})
+            app.apply_role("rotate_input", rotation_kind="fence", rotation_step=step, rotation_data={"id": job["session"]})
 
         def perform(step):
             require(guard.poll() is None, "APP-01:lock_lost")
             delivery(nodes, demo, settings, directory, request, job, step)
 
         fence("begin")
-        advance(job, perform, lambda: save(pending, lock, job))
+        if job["done"][-1:] == ["confirm"]:
+            perform("confirm")
+        else:
+            advance(job, perform, lambda: save(pending, lock, job))
         require(guard.poll() is None, "APP-01:lock_lost")
         after = reconcile.snapshot(nodes, demo, files, journal)
         for node in nodes:
             require(facts[node]["owner"] == after[node]["owner"], "rotation_owner")
             for service, value in facts[node]["services"].items():
-                if not (node == APP and kind == "postgres-api" and service == "api"):
+                if node == DB and retry == DB and service == "database":
+                    require(value[0] == after[node]["services"][service][0], "db_changed")
+                elif not (node == APP and kind == "postgres-api" and service == "api"):
                     require(value == after[node]["services"][service], "unplanned_restart")
-        require(all(facts[APP][k] == after[APP][k] for k in ("events", "history", "volume")), "rotation_release")
+        require(all(facts[APP][k] == after[APP][k] for k in ("events", "history"))
+                and job["volume"] == after[APP]["volume"]["resource"], "rotation_release")
         recovery.capture(state, lock, app, demo, db=nodes[DB], installation=journal["id"])
         for group, names in {"application": ("api.env",), "database": ("roles.env", "server.crt", "server.key")}.items():
             for name in names:

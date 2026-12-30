@@ -18,6 +18,7 @@ from lab.trial import denied
 from manifest import APP, DB
 from install import inspect
 import recovery
+import reconcile
 import rotation
 
 
@@ -59,10 +60,17 @@ def rotate(target, *, interrupt=None, incident=False):
         denied(lambda: operator("register"), "rotation_pending")
         if target == "staging":
             old_access(False)
+        with connected() as nodes:
+            def independent():
+                with reconcile.environment_lock(nodes[APP]):
+                    raise AssertionError("Второй профиль обошёл запрет")
+            denied(independent, "rotation_pending")
         if target == "postgres-api":
             login_states(2)
             # Во время обрыва закрыт и прямой удалённый вход Infrastructure.
             denied(lambda: actions_trial.invoke(), "APP-01:observe")
+            with connected() as nodes:
+                inspect(nodes[APP], "docker stop ib-demo-app-api-1", "interrupt_api")
         assert operator("rotate", plan=True)["resume"]
         print("Проверен обрыв", target, interrupt, flush=True)
     result = operator("rotate")
@@ -135,6 +143,12 @@ def exercise():
     raw = ("owner:" + settings["ghcr_token"]).encode()
     ACCESS.update(credential="Basic " + base64.b64encode(raw).decode())
     try:
+        key = ACCESS["credential"]
+        ACCESS["credential"] = "Basic invalid"
+        denied(lambda: rotate("registry"), "APP-01:rotate_input")
+        assert not (PROFILE / "state/rotation.json").exists()
+        assert not actions_trial.invoke()["changes"]
+        ACCESS["credential"] = key
         rotate("registry")
         assert ACCESS["verified"]
     finally:

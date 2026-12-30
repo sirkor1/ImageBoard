@@ -40,12 +40,14 @@ def volume(containers, expected, destination):
     mounts = [(row, m) for row in containers for m in row["Mounts"]
               if m.get("Name") == expected or (m["Destination"] == destination
                                               and service(row)[0] == project + ("-app" if app else "-db"))]
-    check(len(mounts) == 1, "volume_consumers")
-    row, mount = mounts[0]
+    detached = app and retry == "api" and not mounts
+    check(detached or len(mounts) == 1, "volume_consumers")
+    row, mount = (None, None) if detached else mounts[0]
     info, = json.loads(docker("volume", "inspect", expected))
     folder = Path(info["Mountpoint"])
-    check(info["Driver"] == "local" and not info["Options"] and mount["Source"] == str(folder)
-          and mount["Type"] == "volume" and folder.resolve() == folder, "volume_source")
+    check(info["Driver"] == "local" and not info["Options"] and folder.resolve() == folder, "volume_source")
+    if mount:
+        check(mount["Source"] == str(folder) and mount["Type"] == "volume", "volume_source")
     if app:
         files = sorted(folder.glob("key-*.xml"))
         populated = bool(files) and all(p.is_file() and not p.is_symlink() and p.stat().st_size > 0 for p in files)
@@ -54,8 +56,9 @@ def volume(containers, expected, destination):
         markers = list(folder.glob("*/docker/PG_VERSION"))
         populated = len(markers) == 1 and regular(markers[0]).strip() == b"18"
         resource = str(folder.stat().st_ino)
-    return dict(name=info["Name"], destination=mount["Destination"], consumer=service(row)[1], number=len(mounts),
-                owner=(info["Labels"] or {}).get("ib.install", ""), writable=mount["RW"],
+    return dict(name=info["Name"], destination=mount["Destination"] if mount else "",
+                consumer=service(row)[1] if row else "", number=len(mounts),
+                owner=(info["Labels"] or {}).get("ib.install", ""), writable=bool(mount and mount["RW"]),
                 populated=populated, resource=resource, created=info["CreatedAt"])
 
 
@@ -83,7 +86,7 @@ def generations(folder):
     if app:
         groups.update(api=["api.env"], migrations=["roles.env"], postgres_tls=["pg-ca.pem"],
                       registry=["/etc/imageboard-release/config.json"],
-                      staging=["/etc/ssh/imageboard/ib_release", "/etc/wireguard/wg0.conf"],
+                      staging=["/etc/ssh/imageboard/ib_release", f"/etc/wireguard/{device}.conf"],
                       reviewer=["/etc/imageboard-release/review.pub"],
                       recovery=["/etc/imageboard-recovery/send", "/etc/imageboard-recovery/recipient"])
     elif db:
@@ -129,6 +132,8 @@ def collect():
             services[unit] = row
     for names in expected.values():
         for unit in names:
+            if unit == retry and (unit in services or unit == "api"):
+                continue
             check(unit in services, "missing_service")
             if unit not in ("collector", "ib-telemetry"):
                 check(services[unit]["State"]["Status"] == "running", "service_down")
@@ -162,6 +167,8 @@ def collect():
         check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
               and owner(history / "events.jsonl") == expected_owner, "history")
         for name in ["api", "web"]:
+            if name == retry and name not in services:
+                continue
             check(current["images"][name] == services[name]["Config"]["Image"], "release_image")
         result["version"] = current["version"]
         result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
@@ -206,7 +213,8 @@ def collect():
 
 
 if __name__ == "__main__":
-    node, address, raw = sys.argv[1:]
+    node, address, raw, device, *options = sys.argv[1:]
+    retry = options[0] if options else None
     profile = json.loads(raw)
     app, db = node == "APP-01", node == "DB-01"
     project = profile["project"]

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$Cached,
+      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
@@ -11,6 +11,9 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($ContinuityOnly -and (-not $Actions -or $RotateOnly -or $ReleaseOnly -or $Schema -or $PreviewOnly)) {
+    throw 'Для непрерывной нагрузки укажите только -Actions -ContinuityOnly.'
+}
 if ($PreviewOnly -and (-not $Actions -or $RotateOnly -or $ReleaseOnly -or $Schema)) { throw 'Для двух пар укажите только -Actions -PreviewOnly.' }
 if ($RotateOnly -and (-not $Actions -or $ReleaseOnly -or $Schema)) { throw 'Для ротации укажите только -Actions -RotateOnly.' }
 if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
@@ -32,7 +35,7 @@ if ($Cached) {
     if ($LASTEXITCODE) { throw 'Не удалось собрать загрузочный диск Ubuntu.' }
 }
 
-if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly -or $RotateOnly -or $PreviewOnly) {
+if ($Schema -or $Matrix -or $RestoreDB -or $ReleaseOnly -or $RotateOnly -or $PreviewOnly -or $ContinuityOnly) {
     docker run --rm --pull never --network none $image sh -ec 'age --version && age-keygen --version' | Out-Null
     if ($LASTEXITCODE) { throw 'В лабораторном образе нужны age и age-keygen. Пересоберите его или укажите -CachedLab.' }
 }
@@ -79,6 +82,7 @@ try {
     if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
         if ($PreviewOnly) { $module = 'lab.preview_trial' }
+        if ($ContinuityOnly) { $module = 'lab.continuity' }
         if ($RotateOnly) { $module = 'lab.rotation_trial' }
         if ($Schema) { $module = 'lab.schema_trial' }
         if ($ReleaseOnly) { $module = 'lab.release_trial' }

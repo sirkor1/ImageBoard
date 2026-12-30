@@ -35,6 +35,10 @@ def inspect(kind, name):
     return item
 
 
+def api_cpus(serving, cpus):
+    return "2.0" if serving and cpus >= 4 else "0.75"
+
+
 def budget(memory, cpu, disk, pool, slots):
     # Две квоты по 512 МиБ и резерв ОС. Соединения учитывают и старый пул.
     if memory < 1280:

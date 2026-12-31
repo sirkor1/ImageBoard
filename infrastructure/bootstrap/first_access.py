@@ -317,10 +317,12 @@ def configure(directory, state, hosts, configs, inventory, mode, node, profile, 
             report["commit"] = selection["sha"]
             if "build" in selection:
                 report["build"] = selection["build"]
+            if "retry" in selection:
+                report["retry"] = selection["retry"]
             report["stage"] = "install"
         if plan_only:
             return {**report, "result": "partial"}
-        if changes or (complete and not (state / "install.json").exists()):
+        if changes or (complete and ("retry" in report or not (state / "install.json").exists())):
             require(mode in ("Install", "Replace"), "access_not_installed")
             require(approve(report), "access_not_approved")
             for machine in machines:

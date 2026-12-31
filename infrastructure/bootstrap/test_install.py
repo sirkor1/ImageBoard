@@ -117,6 +117,65 @@ class InstallTests(unittest.TestCase):
                   for name in ("api", "web", "migrator")}
         return Source(images, "a"*40, previous=previous)
 
+    def test_conflict_cannot_become_own_reservation_on_retry(self):
+        from install import reserve
+        source = self.source()
+        api = source.api()
+        data, _ = api.bundle("19/2")
+        branch = "heads/release-candidates/" + data["version"]
+        state = dict(manifest=data)
+        source.refs[branch] = data["sha"]
+        for _ in range(2):
+            with self.assertRaisesRegex(Blocked, "reserved_version"):
+                reserve(api, state, lambda: None)
+        self.assertFalse(source.writes)
+        del source.refs[branch]
+        reserve(api, state, lambda: None)
+        reserve(api, state, lambda: None)
+        self.assertEqual(len(source.writes), 1)
+        del source.refs[branch]
+        with self.assertRaisesRegex(Blocked, "reserved_version"):
+            reserve(api, state, lambda: None)
+
+    def test_install_publish_requires_unchanged_base_or_own_tag(self):
+        source = self.source("v1.2.2")
+        api = source.api()
+        data, _ = api.bundle("19")
+        api.reserve_install(data)
+        api.check_publish(data)
+        source.releases.append(dict(tag_name="v1.2.4", draft=False, prerelease=False, published_at="2026"))
+        with self.assertRaisesRegex(Blocked, "release_base_changed"):
+            api.check_publish(data)
+        source.releases[-1]["tag_name"] = data["version"]
+        with self.assertRaisesRegex(Blocked, "release_base_changed"):
+            api.check_publish(data)
+        source.refs["tags/" + data["version"]] = data["sha"]
+        api.check_publish(data)
+
+    def test_failed_install_requires_approved_retry_of_same_run(self):
+        from unittest.mock import patch, Mock
+        api = self.source().api()
+        state = dict(manifest={"version": "v1.0.0"}, main="a" * 40, request="id", dispatch=19)
+        failed = dict(id=19, display_title="Install v1.0.0 id", head_sha=state["main"],
+                      head_branch="main", event="workflow_dispatch", status="completed", conclusion="failure",
+                      run_attempt=1, path=".github/workflows/create-release.yml")
+        with patch.object(api, "request", return_value=failed) as request:
+            with self.assertRaisesRegex(Blocked, "release_failed"):
+                api.dispatch(None, state, Mock())
+            self.assertEqual(state["failed_attempt"], 1)
+            self.assertEqual(request.call_count, 1)
+        with patch.object(api, "request", side_effect=[
+                failed, {"jobs": [{"name": "install", "conclusion": "failure"}]}, {}, failed,
+                dict(failed, run_attempt=2, conclusion="success"),
+                {"jobs": [{"name": "install", "conclusion": "success"}]}]) as request, patch("promotion.time.sleep"):
+            self.assertTrue(api.dispatch(None, state, Mock(), retry=1))
+            self.assertEqual([c.args for c in request.call_args_list if "POST" in c.args],
+                             [("actions/runs/19/rerun-failed-jobs", "POST")])
+        with patch.object(api, "request", return_value=dict(failed, run_attempt=3)) as request:
+            with self.assertRaisesRegex(Blocked, "release_failed"):
+                api.dispatch(None, state, Mock(), retry=1)
+            self.assertEqual(request.call_count, 1)
+
     def test_first_build_without_release_and_explicit_attempt(self):
         source = self.source()
         api = source.api()

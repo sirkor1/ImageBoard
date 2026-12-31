@@ -141,7 +141,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             require(not journal.is_symlink(), "install_state")
             try:
                 package = None if journal.exists() else api.bundle(str(profile["release"]))
-                data = json.loads(journal.read_text())["manifest"] if package is None else package[0]
+                saved = json.loads(journal.read_text()) if package is None else None
+                data = saved["manifest"] if saved is not None else package[0]
                 if package is not None and package[1] is not None:
                     require(data["control"] == main, "approved_main_changed")
                 selection = dict(version=data["version"], sha=data["sha"], main=main,
@@ -150,6 +151,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
                                  staging=settings.get("enable_releases", False))
                 if not str(profile["release"]).startswith("v") and "build" in data:
                     selection["build"] = data["build"]
+                if saved and not saved.get("released") and saved.get("failed_attempt") and (
+                        saved["failed_attempt"] != saved.get("rerun_requested")):
+                    selection["retry"] = dict(run=saved["dispatch"], attempt=saved["failed_attempt"])
             except (OSError, KeyError, ValueError):
                 raise Blocked("release_manifest") from None
 

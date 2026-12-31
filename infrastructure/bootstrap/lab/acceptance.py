@@ -36,7 +36,7 @@ def setup(owner_key=None):
     return settings
 
 
-def deliver(app, journal, persist):
+def deliver(app, journal, persist, *, attempt="1"):
     # Отдельный клиент staging, без закрытого ключа оператора.
     address = access.VPN[app.name]
     command("ip", "link", "add", "staging", "type", "wireguard")
@@ -53,7 +53,7 @@ def deliver(app, journal, persist):
         ssh = ["ssh", "-T", "-F", "/dev/null", "-b", "10.20.0.3", "-i", KEYS / "release",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={hosts}",
                "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "ib_release@" + address, "imageboard"]
-        message = dict(operation="install", target="staging", run="166", sha=SHA, attempt="1",
+        message = dict(operation="install", target="staging", run="166", sha=SHA, attempt=attempt,
                        request=journal["request"])
         message["oidc"] = token(message)
         bad = {**message, "oidc": "invalid"}
@@ -83,6 +83,45 @@ fi
 """, "repeat")
             denied(lambda: node.ssh(False, "true"), "session")
         return result
+
+
+def retry_failed(profile):
+    """Ответ потерян после успешной проверки APP. Повторяем только упавший install."""
+    from install import release
+    from operations import Blocked
+    journal = json.loads((PROFILE / "state/install.json").read_text())
+    settings = yaml.safe_load((PROFILE / "install.yml").read_text())
+    api = Promotion("synthetic")
+    path = "actions/runs/166"
+    failed = dict(id=166, run_attempt=1, head_sha=journal["main"], head_branch="main", event="workflow_dispatch",
+                  path=".github/workflows/create-release.yml", status="completed", conclusion="failure",
+                  display_title=f"Install {journal['manifest']['version']} {journal['request']}")
+    posts = []
+
+    def respond(url, method="GET"):
+        if method == "POST":
+            assert not posts and url == path + "/rerun-failed-jobs"
+            posts.append(url)
+            assert deliver(app, journal, lambda: None, attempt="2")
+            return {}
+        if url == path:
+            return dict(failed, run_attempt=2, conclusion="success") if posts else failed
+        assert url == path + ("/jobs" if posts else "/attempts/1/jobs")
+        return {"jobs": [dict(name="install", conclusion="success" if posts else "failure")]}
+
+    before = snapshot(profile), keys()
+    with connected(profile) as machines:
+        app = next(m for m in machines if m.name == "APP-01")
+        api.request = respond
+        try:
+            api.dispatch(app, journal, lambda: None)
+        except Blocked as exc:
+            assert str(exc) == "release_failed" and not posts
+        else:
+            raise AssertionError("Не обнаружен отказ задания")
+        assert release(app, settings, journal, api, lambda: None, retry=1)
+    assert len(posts) == 1 and before == (snapshot(profile), keys())
+    print("OK повтор только install того же запуска после потери ответа, без второй записи в истории")
 
 
 def main(owner_key=None, *, app_cpus=2, first_build=False):
@@ -139,6 +178,9 @@ def main(owner_key=None, *, app_cpus=2, first_build=False):
         assert before == (snapshot(profile), keys())
         assert calls == (download.call_count, source.writes) and dispatch.call_count == 1
         print("OK повтор без перевыпуска, перезапуска, смены томов, ключей и выгрузки")
+
+    if first_build:
+        retry_failed(profile)
 
 
 if __name__ == "__main__":

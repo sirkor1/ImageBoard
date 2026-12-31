@@ -145,11 +145,19 @@ class Promotion(GitHub):
         current = self.ref(branch)
         require(not self.ref("tags/" + data["version"]) and
                 promote.latest(self, initial=True) == data["previousRelease"], "reserved_version")
-        if current is None:
-            self.request("git/refs", "POST", {"ref": "refs/" + branch, "sha": data["sha"]})
+        if retry:
+            require(current == data["sha"], "reserved_version")
         else:
-            require(retry and current == data["sha"], "reserved_version")
+            require(current is None, "reserved_version")
+            self.request("git/refs", "POST", {"ref": "refs/" + branch, "sha": data["sha"]})
         require(self.ref(branch) == data["sha"], "reserved_version")
+
+    def check_publish(self, data):
+        import promote
+        latest = promote.latest(self, initial=True)
+        require(latest == data["previousRelease"] or
+                (latest == data["version"] and self.ref("tags/" + latest) == data["sha"]),
+                "release_base_changed")
 
     def preflight(self, domain, address):
         require({r[4][0] for r in socket.getaddrinfo(domain, 443)} == {address}, "dns_target")
@@ -167,7 +175,7 @@ class Promotion(GitHub):
                 "workflow_revision")
         return main
 
-    def dispatch(self, app, journal, persist, timeout=1800):
+    def dispatch(self, app, journal, persist, timeout=1800, *, retry=None):
         request = journal["request"]
         version = journal["manifest"]["version"]
         title = f"Install {version} {request}"
@@ -202,6 +210,27 @@ class Promotion(GitHub):
                     and run["path"] == ".github/workflows/create-release.yml", "release_run")
             status = run["status"]
             if status == "completed":
+                if run["conclusion"] == "failure":
+                    attempt = run["run_attempt"]
+                    require(type(attempt) is int and attempt > 0, "release_run")
+                    if journal.get("rerun_requested") == attempt:
+                        time.sleep(5)
+                        continue
+                    if retry != attempt or journal.get("failed_attempt") != attempt:
+                        journal["failed_attempt"] = attempt
+                        persist()
+                        raise Blocked("release_failed")
+                    jobs = self.request(path + f"/attempts/{attempt}/jobs")["jobs"]
+                    require([j["name"] for j in jobs if j["conclusion"] not in ("skipped", "success")]
+                            == ["install"] and any(j["name"] == "install" and j["conclusion"] == "failure"
+                                                  for j in jobs), "release_skipped")
+                    try:
+                        self.request(path + "/rerun-failed-jobs", "POST")
+                    except json.JSONDecodeError:  # Created с пустым телом.
+                        pass
+                    journal["rerun_requested"] = attempt
+                    persist()
+                    continue
                 require(run["conclusion"] == "success", "release_failed")
                 jobs = self.request(path + "/jobs")["jobs"]
                 require(any(j["name"] == "install" and j["conclusion"] == "success" for j in jobs),

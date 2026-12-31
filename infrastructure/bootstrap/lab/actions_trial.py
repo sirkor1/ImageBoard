@@ -56,13 +56,15 @@ def prepare():
 def invoke(plan="", *, context=CONTEXT, issue=None, approved=True, **options):
     scope, user = ("infra-apply", "ib_apply") if plan else ("infra-plan", "ib_plan")
     cfg = json.loads((STATE / "actions.json").read_text())
+    original_permit = os.getenv("IB_PERMIT")
 
     def signer(env, message):
+        assert env.get("IB_PERMIT") == original_permit
         return signing.token(message, scope=issue or scope, workflow=context["workflow"])
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(actions, "proof", side_effect=signer))
-        if plan and not os.getenv("IB_PERMIT"):
+        if plan and not original_permit:
             from lab import status_trial
             entries = {}
             if context["workflow"] == "infrastructure":
@@ -75,8 +77,8 @@ def invoke(plan="", *, context=CONTEXT, issue=None, approved=True, **options):
                 original = actions.Remote.message
 
                 def message(remote, *args, **kwargs):
-                    with patch.dict(os.environ, IB_PERMIT=permit):
-                        return original(remote, *args, **kwargs)
+                    # Снимки трёх узлов запрашиваются параллельно. Окружение процесса общее.
+                    return original(remote, *args, permit=permit, **kwargs)
 
                 stack.enter_context(patch.object(actions.Remote, "message", message))
             stack.enter_context(status_trial.github(entries))

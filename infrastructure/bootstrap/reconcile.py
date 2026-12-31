@@ -216,8 +216,8 @@ def resources(facts):
 
 
 def profile_revision(state, nodes):
-    paths = [state.parent / name for name in ("inventory.yml", "access.yml", "profile.yml", "install.yml")]
-    paths.extend([state / "install.json", state / "installed.json"])
+    paths = [state.parent / name for name in ("inventory.yml", "access.yml", "profile.yml", "install.yml", "adoption.yml")]
+    paths.extend(state / name for name in ("install.json", "installed.json", "adoption.json", "actions.json"))
     for node in nodes.values():
         paths.extend([node.path, node.initial, node.initial.with_name(node.initial.name + ".sudo")])
     require(not any(p.is_symlink() for p in paths), "profile_link")
@@ -407,4 +407,8 @@ def legacy(directory, state, hosts, configs, inventory, profile, files, plan_onl
         machine.keys = {"ssh": raw.decode(), "password": password, "source": ""}
         machine.revision = fingerprint([machine.revision, public])
         machines.append(machine)
+    if (directory / "adoption.yml").exists():
+        import adoption
+        return adoption.execute(state, machines, files, plan_only, approve)
+    require(not (state / "adoption.json").exists(), "adoption_profile")
     return reconcile(machines, state, files, plan_only, approve, installed)

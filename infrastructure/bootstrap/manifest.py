@@ -75,7 +75,7 @@ register("pipeline", [], ".github/workflows",
          "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
-         "inputs.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")
+         "inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
          "observe.py control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")

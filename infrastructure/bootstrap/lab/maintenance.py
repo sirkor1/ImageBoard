@@ -47,37 +47,143 @@ def unchanged(profile):
 
 def old_stand(profile):
     """Существующий VPN вне процесса, ключи ib_infra и версии источника DVP-151."""
-    with connected(profile) as machines, tempfile.TemporaryDirectory() as tmp:
+    import yaml
+    with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         (folder / "keys").mkdir()
         (folder / "state").mkdir()
         shutil.copyfile(PROFILE / "inventory.yml", folder / "inventory.yml")
         old = deepcopy(profile)
+        pins = dict(peers=run.read_yaml(PROFILE / "access.yml")["peers"], nodes={})
+        with connected(profile) as machines:
+            for m in machines:
+                host = old["nodes"][m.name]
+                pins["nodes"][m.name] = dict(address=host["address"], server=access.public(m.keys["server"]),
+                                              operator=access.public(m.keys["client"]))
+                host.update(user="ib_infra", address=access.VPN[m.name])
+                private = folder / "keys" / host["key"]
+                private.write_text(m.keys["ssh"])
+                private.with_suffix(".sudo").write_text(m.keys["password"])
+            app = next(m for m in machines if m.name == APP)
+            revision = json.loads((PROFILE / "state/install.json").read_text())["id"]
+            for role in ("monitoring", "application"):
+                path = "/srv/ib-control/secrets/demo/" + role
+                inspect(app, f"mkdir -p {path}; echo {revision} > {path}/revision", "old_revision")
+            mon = next(m for m in machines if m.name == MON)
+            # Синтетическая запись в хранилище. Не запускать дамп и не менять суточную отметку.
+            checksum = hashlib.sha256(b"archive-fixture").hexdigest()
+            file = f"/var/lib/imageboard-backup/1700000000000000000-{checksum}.dump.age"
+            inspect(mon, f"test ! -e {file}; printf archive-fixture > {file}; chown ib_archive {file}", "fixture")
+            try:
+                result = execute(old, folder)
+                assert not result["changes"] and result["result"] == "verified"
+                assert result["resources"]["archives"] == 1
+                assert not list((folder / "state").iterdir())
+                inspect(mon, f"echo '{checksum}  {file}' | sha256sum -c -", "archive_changed")
+            finally:
+                inspect(mon, f"rm {file}", "fixture_cleanup")
+            print("OK путь DVP-151 без access.yml и журнала Install, сохранена запись архива", flush=True)
+        (folder / "adoption.yml").write_text(yaml.safe_dump(pins))
+        (folder / "profile.yml").write_text(yaml.safe_dump(old))
+        with connected(profile):
+            with patch.dict(old["nodes"][APP], host_key=ssh_key(f"unknown-{os.getpid()}")):
+                denied(lambda: execute(old, folder), "host_key")
+            wrong = deepcopy(pins)
+            wrong["nodes"][DB]["operator"] = pins["nodes"][APP]["server"]
+            (folder / "adoption.yml").write_text(yaml.safe_dump(wrong))
+            denied(lambda: execute(old, folder), "adoption_trust")
+            (folder / "adoption.yml").write_text(yaml.safe_dump(pins))
+
+            def stale(report):
+                (folder / "adoption.yml").write_text(yaml.safe_dump(pins) + "\n")
+                return True
+
+            denied(lambda: execute(old, folder, consent=stale), "stale_plan")
+            (folder / "adoption.yml").write_text(yaml.safe_dump(pins))
+        with extra_consumer(profile), connected(profile):
+            denied(lambda: execute(old, folder), "volume_consumers")
+        interrupt(profile, folder, old)
+        resume_adoption(profile, folder, old)
+
+
+def interrupt(original, folder, old):
+    from operations import Blocked
+    from lab import actions_trial as jobs
+
+    assert ROOT.is_relative_to(Path("/tmp")) and Path("/.dockerenv").exists()
+    jobs.issuer()
+    before = snapshot(original), keys()
+    with connected(original) as machines:
+        db = next(m for m in machines if m.name == DB)
+        # Отдельная машина без активного участника плана, его постоянной записи и маршрута.
+        inspect(db, r"""python3 -I - <<'PY'
+from pathlib import Path
+import re, subprocess
+file = Path('/etc/wireguard/wg0.conf')
+parts = re.split(r'(?m)^\s*\[Peer]\s*$', file.read_text())
+removed, = [v for v in parts if 'AllowedIPs = 10.20.0.5/32' in v]
+key = re.search(r'PublicKey = (\S+)', removed)[1]
+file.write_text('\n[Peer]\n'.join(v for v in parts if v != removed))
+subprocess.run(['wg','set','wg0','peer',key,'remove'], check=True)
+subprocess.run(['ip','route','del','10.20.0.5/32','dev','wg0'], check=True)
+PY""", "old_vpn")
         for m in machines:
-            host = old["nodes"][m.name]
-            host.update(user="ib_infra", address=access.VPN[m.name])
-            private = folder / "keys" / host["key"]
-            private.write_text(m.keys["ssh"])
-            private.with_suffix(".sudo").write_text(m.keys["password"])
-        app = next(m for m in machines if m.name == APP)
-        revision = json.loads((PROFILE / "state/install.json").read_text())["id"]
-        for role in ("monitoring", "application"):
-            path = "/srv/ib-control/secrets/demo/" + role
-            inspect(app, f"mkdir -p {path}; echo {revision} > {path}/revision", "old_revision")
-        mon = next(m for m in machines if m.name == MON)
-        # Синтетическая запись в хранилище. Не запускать дамп и не менять суточную отметку.
-        checksum = hashlib.sha256(b"archive-fixture").hexdigest()
-        file = f"/var/lib/imageboard-backup/1700000000000000000-{checksum}.dump.age"
-        inspect(mon, f"test ! -e {file}; printf archive-fixture > {file}; chown ib_archive {file}", "fixture")
+            inspect(m, "test -e /usr/local/lib/imageboard-actions/node.json && "
+                    "mv /usr/local/lib/imageboard-actions/node.json /tmp/old-node.json", "old_registration")
+        plan = execute(old, folder, plan=True)
+        assert not list((folder / "state").iterdir()) and plan["result"] == "planned"
+        assert {n for n, s, a in targets(plan) if s == "actions"} == {APP, DB, MON}
+        print("OK только чтение на трёх узлах, план принятия без Install", flush=True)
+        real = access.Machine.apply_role
+        done = []
+
+        def lost(node, phase, **options):
+            real(node, phase, **options)
+            if phase == "register_actions":
+                done.append(node.name)
+                raise Blocked("connection_lost")
+
+        with patch.object(access.Machine, "apply_role", lost):
+            denied(lambda: execute(old, folder), "connection_lost")
+        assert done == [APP] and not list((folder / "state").iterdir())
+        print("OK обрыв после регистрации только APP", flush=True)
+    assert before == (snapshot(original), keys())
+
+
+def resume_adoption(original, folder, old):
+    from lab import actions_trial as jobs
+    before = snapshot(original), keys()
+    facts = state(original)
+    with connected(original) as machines:
+        result = execute(old, folder)
+        assert result["result"] == "verified"
+        assert {n for n, s, a in targets(result) if s == "actions"} == {DB, MON}, targets(result)
+        assert {p.name for p in (folder / "state").iterdir()} == {"adoption.json", "actions.json"}
+        print("OK продолжены DB и MON без повторной настройки APP", flush=True)
+        repeated = execute(old, folder, consent=lambda _: False)
+        assert repeated["result"] == "verified" and not repeated["changes"], targets(repeated)
+    reconcile.preserved(facts, state(original), [])
+    assert before == (snapshot(original), keys())
+    print("OK пустой повтор, сохранены тома, ключи, история и все контейнеры", flush=True)
+    with patch.object(jobs, "STATE", folder / "state"):
+        context = dict(jobs.CONTEXT, workflow="infrastructure", candidate="")
+        jobs.pristine(context=context)
+        with connected(original) as machines:
+            db = next(m for m in machines if m.name == DB)
+            inspect(db, """docker run -d --network none --read-only --tmpfs /var/lib/postgresql --name legacy-forward \
+--label com.docker.compose.project=ib-demo-host --label com.docker.compose.service=ib-telemetry \
+--entrypoint sleep postgres:18 infinity""", "test_forward")
         try:
-            result = execute(old, folder)
-            assert not result["changes"] and result["result"] == "verified"
-            assert result["resources"]["archives"] == 1
-            assert not list((folder / "state").iterdir())
-            inspect(mon, f"echo '{checksum}  {file}' | sha256sum -c -", "archive_changed")
+            plan = jobs.invoke(context=context)
+            assert targets(plan) == [(DB, "ib-telemetry", "stop")]
+            assert jobs.invoke(plan["fingerprint"], context=context)["result"] == "verified"
+            jobs.assert_revoked()
         finally:
-            inspect(mon, f"rm {file}", "fixture_cleanup")
-        print("OK путь DVP-151 без access.yml и журнала Install, сохранена запись архива", flush=True)
+            with connected(original) as machines:
+                db = next(m for m in machines if m.name == DB)
+                inspect(db, "docker rm -f legacy-forward", "cleanup")
+        jobs.pristine(context=context)
+    assert before == (snapshot(original), keys())
 
 
 def refusals(profile):

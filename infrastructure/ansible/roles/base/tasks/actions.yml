@@ -7,6 +7,69 @@
       - actions_node.profile == profile and actions_node.address == ansible_host
       - actions_users.keys() | sort == ['ib_apply', 'ib_plan']
       - actions_users.ib_plan.address == '10.20.0.5' and actions_users.ib_apply.address == '10.20.0.6'
+- name: Принять старый стенд без смены ключа оператора или перезапуска VPN
+  when: adoption_missing is defined
+  block:
+    - name: Подготовить только отсутствующих исполнителей
+      ansible.builtin.user:
+        name: "{{ item }}"
+        shell: /bin/bash
+        create_home: true
+        groups: ''
+        password: '*'
+      loop: [ib_plan, ib_apply]
+      no_log: true
+    - name: Подготовить каталог открытых ключей
+      ansible.builtin.file:
+        path: /etc/ssh/imageboard
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Ограничить вход исполнителей доверенными командами
+      ansible.builtin.blockinfile:
+        path: /etc/ssh/sshd_config
+        marker: "# {mark} ImageBoard adopted jobs"
+        validate: /usr/sbin/sshd -t -f %s
+        block: |
+          Match User ib_plan,ib_apply
+              AuthorizedKeysFile /etc/ssh/imageboard/%u
+              AuthenticationMethods publickey
+              AuthorizedKeysCommand none
+              TrustedUserCAKeys none
+              PasswordAuthentication no
+              DisableForwarding yes
+              PermitTTY no
+              PermitUserRC no
+          Match all
+      register: adopted_policy
+    - name: Перечитать правила SSH с сохранением сеанса
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: adopted_policy.changed
+    - name: Сохранить только отсутствующих участников WireGuard
+      ansible.builtin.blockinfile:
+        path: "/etc/wireguard/{{ vpn_interface }}.conf"
+        marker: "# {mark} ImageBoard {{ item }}"
+        block: |
+          [Peer]
+          PublicKey = {{ actions_users[item].wireguard }}
+          AllowedIPs = {{ actions_users[item].address }}/32
+      loop: "{{ adoption_missing.persistent }}"
+      no_log: true
+      diff: false
+    - name: Включить согласованных участников без перезапуска туннеля
+      ansible.builtin.command:
+        argv: [wg, set, "{{ vpn_interface }}", peer, "{{ actions_users[item].wireguard }}",
+               allowed-ips, "{{ actions_users[item].address }}/32"]
+      loop: "{{ adoption_missing.active }}"
+      changed_when: true
+    - name: Восстановить маршрут ответов по туннелю
+      ansible.builtin.command:
+        argv: [ip, route, add, "{{ actions_users[item].address }}/32", dev, "{{ vpn_interface }}"]
+      loop: "{{ adoption_missing.routes }}"
+      changed_when: true
 - name: Подготовить каталог фиксированных команд
   ansible.builtin.file:
     path: /usr/local/lib/imageboard-actions

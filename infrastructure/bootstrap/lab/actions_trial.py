@@ -402,6 +402,8 @@ def failed_attempt(previous, version):
 set -eu
 cd /srv/imageboard/staging/state
 test ! -e pending-release.json && test ! -e {record} && test ! -e events.test || exit 1
+# После Install ещё не было deploy.prepare, который создаёт каталог запросов.
+runuser -u ib_release -- mkdir -p requests
 cp -p events.jsonl events.test
 echo '{json.dumps(pending)}' > pending-release.json
 cp pending-release.json {record}

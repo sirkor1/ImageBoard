@@ -130,7 +130,7 @@ def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     replace(root, data)
 
 
-def confirm(root, data, ids, *, finishing=None):
+def confirm(root, data, ids, *, finishing=None, restoring=False):
     config = checked_config(root)
     for route in ("live", "ready"):
         wait_http(f"http://127.0.0.1:{config['apiPort']}/health/{route}", healthy=True)
@@ -147,7 +147,8 @@ def confirm(root, data, ids, *, finishing=None):
         if traffic.command("status") != "primary":
             raise ValueError("switch_pending")
         if preview.inspect("image", ids["api"])["Config"]["Labels"].get("io.imageboard.switch") == "1":
-            if not (root / "state/current.json").exists():
+            # При замене APP журнал возвращён с MON до первого запроса к новой паре.
+            if restoring or not (root / "state/current.json").exists():
                 traffic.check_pair(root, data, ids)
             traffic.public(root, data, "primary")
     return observed

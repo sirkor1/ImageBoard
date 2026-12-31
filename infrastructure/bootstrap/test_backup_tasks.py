@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+import hashlib
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -7,11 +8,17 @@ from unittest.mock import Mock, patch
 
 import run
 import backup_tasks
-from manifest import ALL, APP, DB, MON
+from manifest import ALL, APP, DB, MON, ROOT, digest
 from operations import Blocked
 
 
 class BackupOperatorTests(unittest.TestCase):
+    def test_installed_scripts_have_the_manifest_digest(self):
+        for name in ("backup.py", "watch.py"):
+            script = ROOT / "infrastructure/backup" / name
+            with self.subTest(script=name):
+                self.assertEqual(hashlib.sha256(script.read_bytes()).hexdigest(), digest(script))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

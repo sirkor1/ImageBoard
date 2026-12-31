@@ -1,11 +1,12 @@
 #requires -Version 7.0
-param([switch]$Matrix, [switch]$Cached)
+param([switch]$Matrix, [switch]$Cached, [ValidateNotNullOrEmpty()][string]$CandidateZip)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if ($Matrix) {
-    & (Join-Path $PSScriptRoot 'Test-VM.ps1') -Matrix -Cached:$Cached
+    & (Join-Path $PSScriptRoot 'Test-VM.ps1') @PSBoundParameters
     return
 }
+if ($CandidateZip) { throw 'Для комплекта Build Candidate укажите -Matrix.' }
 if ($Cached) { throw 'Кэш образов поддерживается только в -Matrix.' }
 $start = Join-Path $PSScriptRoot 'Start.ps1'
 if (-not (Test-Path -LiteralPath $start -PathType Leaf)) {

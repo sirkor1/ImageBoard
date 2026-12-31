@@ -75,7 +75,7 @@
                 if not compatible(data["schema"], deploy.current(root, data["images"]["migrator"])):
                     raise ValueError("schema_history")
                 deploy.replace(root, data)
-                deploy.confirm(root, data, ids)
+                deploy.confirm(root, data, ids, restoring=True)
   always:
     - name: Отозвать временный доступ к реестру
       ansible.builtin.file:

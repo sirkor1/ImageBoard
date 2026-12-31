@@ -10,6 +10,8 @@
 *.service text eol=lf
 *.timer text eol=lf
 infrastructure/ansible/roles/backup/** text eol=lf
+infrastructure/backup/backup.py text eol=lf
+infrastructure/backup/watch.py text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.png binary

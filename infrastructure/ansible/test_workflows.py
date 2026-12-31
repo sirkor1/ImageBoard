@@ -7,6 +7,31 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 class Workflows(unittest.TestCase):
+    def test_release_summary_distinguishes_an_empty_plan_from_missing_receipts(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        jobs = yaml.load((WORKFLOWS / "create-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        report, = jobs["summary"]["steps"]
+        for condition in ("inputs.configuration_only", "needs.inspect.result == 'success'",
+                          "needs.inspect.outputs.changed == 'false'", "needs.inspect.outputs.fingerprint != ''"):
+            self.assertIn(condition, report["env"]["NO_CHANGES"])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "summary"
+            base = dict.fromkeys(report["env"], "skipped")
+            base.update(PLAN="success", INSPECT="success", GITHUB_RUN_ID="1", GITHUB_STEP_SUMMARY=str(path))
+            applied = dict(APPROVE="success", APPLY="success", VERIFIED="true")
+            for case, success in ((dict(CONFIG="true", NO_CHANGES="true"), True),
+                                  (dict(CONFIG="true"), False),
+                                  (dict(CONFIG="true", **applied), True),
+                                  (dict(CONFIG="true", APPROVE="success", APPLY="success"), False),
+                                  (dict(CONFIG="false", RESERVE="success", **applied), False),
+                                  (dict(CONFIG="false", RESERVE="success", DEPLOY="success",
+                                        CONFIRM="success", PUBLISH="success", **applied), True)):
+                with self.subTest(case=case):
+                    result = subprocess.run(["bash", "-eu", "-c", report["run"]], env={**base, **case})
+                    self.assertEqual(result.returncode == 0, success)
+
     def test_only_older_ci_of_the_same_pull_request_is_cancelled(self):
         ci = yaml.load((WORKFLOWS / "imageboard-ci.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(ci["concurrency"], {
@@ -164,8 +189,7 @@ class Workflows(unittest.TestCase):
         for job in (create["reserve"], create["deploy"], publish["proof"], publish["publisher"], publish["finalize"]):
             self.assertIn("approval.py check", str(job["steps"]))
         self.assertEqual(create["deploy"]["environment"], "staging")
-        self.assertIn("needs.configure.outputs.verified != 'true'", create["incomplete"]["if"])
-        self.assertIn("exit 1", str(create["incomplete"]["steps"]))
+        self.assertIn("!inputs.configuration_only || needs.inspect.outputs.changed == 'true'", create["approve"]["if"])
         self.assertIn("configuration_only", create["reserve"]["if"])
         self.assertIn("reserve", create["deploy"]["needs"])
         for job in (create["deploy"], publish["proof"], publish["finalize"]):

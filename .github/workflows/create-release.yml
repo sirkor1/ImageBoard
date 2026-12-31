@@ -182,6 +182,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.install_id == '' &&
+      (!inputs.configuration_only || needs.inspect.outputs.changed == 'true') &&
       needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != '' && needs.inspect.outputs.combined != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -255,18 +256,6 @@ jobs:
       review: ${{ needs.inspect.outputs.review }}
       plan_id: ${{ needs.plan.outputs.artifact }}
       apply: true
-
-  incomplete:
-    needs: [plan, configure]
-    if: >-
-      !cancelled() && inputs.environment == 'staging' && needs.plan.result == 'success' &&
-      (needs.configure.result != 'success' || needs.configure.outputs.verified != 'true')
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - run: |
-          echo "::error::Нет подтверждения результата настройки стенда"
-          exit 1
 
   deploy:
     needs: [plan, inspect, configure, reserve]
@@ -372,6 +361,9 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           INSPECT: ${{ needs.inspect.result }}
+          NO_CHANGES: >-
+            ${{ inputs.configuration_only && needs.inspect.result == 'success' &&
+            needs.inspect.outputs.changed == 'false' && needs.inspect.outputs.fingerprint != '' }}
           APPROVE: ${{ needs.approve.result }}
           RESERVE: ${{ needs.reserve.result }}
           APPLY: ${{ needs.configure.result }}
@@ -385,18 +377,25 @@ jobs:
           {
             echo "### Выпуск · $GITHUB_RUN_ID"
             echo "План $PLAN · узлы $INSPECT · решение $APPROVE · резерв $RESERVE · настройки $APPLY · приложение $DEPLOY · проверка $SETTLE · публикация $PUBLISH"
-            if [[ "$APPROVE" != success ]]; then
+            if [[ "$NO_CHANGES" == true ]]; then
+              echo "План проверен. Настройки совпадают, применение не требуется."
+            elif [[ "$APPROVE" != success ]]; then
               echo "Нет подтверждённого плана. Сверьте входы и защиту окружения."
+              exit 1
             elif [[ "$CONFIG/$RESERVE" == false/* && "$RESERVE" != success ]]; then
               echo "Резерв не подтверждён. Повторите неуспешные задания этого запуска в пределах срока допуска."
+              exit 1
             elif [[ "$APPLY" != success || "$VERIFIED" != true ]]; then
               echo "Нет квитанции настройки. Проверьте причину в Direct Ansible и повторите задание с тем же планом."
+              exit 1
             elif [[ "$CONFIG" == true ]]; then
               echo "Настройки проверены. Версия не менялась."
             elif [[ "$CONFIRM" != success ]]; then
               echo "Нет подтверждения приложения и настроек. Сверьте Release Status и возврат настроек перед продолжением."
+              exit 1
             elif [[ "$PUBLISH" != success ]]; then
               echo "Публикация не подтверждена. Сверьте Release Status и завершите через Publish Release по версии."
+              exit 1
             else
               echo "Выпуск завершён."
             fi

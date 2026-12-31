@@ -139,7 +139,10 @@ def main(owner_key=None, *, app_cpus=2, first_build=False):
         source.refs["tags/" + version] = SHA
         data = dict(version=version, sha=SHA, images=images, run="local",
                     schema=json.loads(Path("../release/migrations.json").read_text()))
-        files = {"manifest.json": data, "verification.json": dict(result="verified", actualVersion=version)}
+        proof = dict(result="verified", actualVersion=version, target=version, run=data["run"],
+                     operation="release", environment="staging",
+                     actual={k: dict(ref=images[k], status="running") for k in ("api", "web")})
+        files = {"manifest.json": data, "verification.json": proof}
         assets = []
         for key, (name, value) in enumerate(files.items(), 1):
             raw = json.dumps(value).encode()

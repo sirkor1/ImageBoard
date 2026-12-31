@@ -82,6 +82,17 @@ class Remote(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     remote.check_environment(scope)
 
+    def test_missing_or_invalid_reviewer_data_is_not_a_valid_policy(self):
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        for rules in ({}, None, [None], [dict(type="required_reviewers")],
+                      [dict(type="required_reviewers", reviewers=[])],
+                      [dict(type="required_reviewers", reviewers="user")]):
+            env = dict(can_admins_bypass=False, protection_rules=rules,
+                       deployment_branch_policy={"custom_branch_policies": True})
+            for worker in (True, False):
+                with self.subTest(worker=worker, rules=rules), self.assertRaises(ValueError):
+                    remote.check_policy(env, branch, worker=worker)
+
     def test_check_worker_environment_before_connecting(self):
         with patch("sys.argv", ["check_environments.py", "--scope", "staging"]), \
                 patch.dict("os.environ", IB_PERMIT="1"*10+":"+"a"*64), \

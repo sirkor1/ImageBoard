@@ -91,13 +91,19 @@ RELEASE_SCOPES = ("release-plan", "release-approval", "release-apply", "release-
 
 
 def check_policy(env, branches, *, worker=False):
-    review = any(rule.get("type") == "required_reviewers" and rule.get("reviewers")
-                 for rule in env["protection_rules"])
+    protections = env.get("protection_rules")
+    if not isinstance(protections, list) or not all(
+            isinstance(rule, dict) and isinstance(rule.get("type"), str) and rule["type"] for rule in protections):
+        raise ValueError("Неполный ответ о защите окружения")
+    approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
+    if worker and approvals:
+        raise ValueError("Повторное подтверждение вне release-approval")
+    if not worker and (len(approvals) != 1 or not isinstance(approvals[0], list) or not approvals[0]
+                       or not all(isinstance(entry, dict) for entry in approvals[0])):
+        raise ValueError("Нужно правило с обязательным подтверждением")
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
-    if worker and review:
-        raise ValueError("Повторное подтверждение вне release-approval")
-    if ((not review and not worker) or env.get("can_admins_bypass") is not False
+    if (env.get("can_admins_bypass") is not False
             or policy.get("custom_branch_policies") is not True
             or branches["total_count"] != 1 or len(rules) != 1
             or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):

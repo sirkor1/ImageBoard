@@ -96,7 +96,10 @@ systemctl is-enabled --quiet imageboard-backup.timer""", "timer")
         if point.exists():
             expected = json.loads(point.read_text())
             assert restore_db.stamp(nodes[DB]) == expected["last_attempt_at"]
-            assert inspect(nodes[MON], f"ls -1 {restore.ARCHIVES}", "archive") == expected["archive"]
+            name = inspect(nodes[MON], f"ls -1 {restore.ARCHIVES}", "archive")
+            assert name == expected["archive"]
+            digest = inspect(nodes[MON], f"cd {restore.ARCHIVES} && sha256sum -- *.dump.age", "archive_hash")
+            assert digest == f"{name[20:84]}  {name}", "Повреждён архив MON"
         else:
             inspect(nodes[DB], "test ! -e /var/lib/imageboard-last-dump", "no_dump")
             inspect(nodes[MON], f'test -z "$(ls -A {restore.ARCHIVES})"', "no_archive")
@@ -325,8 +328,8 @@ def direct_after_loss():
         inspect(nodes[DB], "test $(docker inspect -f '{{.State.Status}}' obsolete-telemetry) = exited", "stopped")
     print("OK после остановки пересылки на DB доступ отозван, перезапусков нет", flush=True)
 
+    trial.denied(lambda: jobs.invoke(plan["fingerprint"], context=context), "stale_plan")
     retry = dict(context, run="1622")
-    trial.denied(lambda: jobs.invoke(plan["fingerprint"], context=retry), "stale_plan")
     remaining = jobs.invoke(context=retry)
     assert maintenance.targets(remaining) == targets[1:]
     result = jobs.invoke(remaining["fingerprint"], context=retry)

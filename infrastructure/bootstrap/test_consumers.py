@@ -52,6 +52,20 @@ class Consumers(unittest.TestCase):
         for changed in (dict(context, run="12"), dict(context, candidate="f"*64), dict(context, sha="a"*40)):
             with self.assertRaises(Blocked):
                 check(changed, "1"*64, ticket, facts, "restore")
+        facts[APP]["publishing"] = ticket["target"]
+        with self.assertRaises(Blocked):
+            check(context, "1"*64, ticket, facts, "restore")
+        facts[APP]["failed_request"] = dict(run="https://github.com/sirkor1/ImageBoard/actions/runs/11",
+                                           version=ticket["target"], plan=context["candidate"])
+        self.assertEqual(check(context, "1"*64, ticket, facts, "restore"), ticket["units"])
+        facts[APP]["failed_request"]["plan"] = "0"*64
+        with self.assertRaises(Blocked):
+            check(context, "1"*64, ticket, facts, "restore")
+        del facts[APP]["publishing"], facts[APP]["failed_request"]
+        facts[DB]["forwarding"] = True
+        with self.assertRaisesRegex(Blocked, "forward"):
+            check(context, "1"*64, ticket, facts, "restore")
+        facts[DB]["forwarding"] = False
         facts[MON]["units"]["collector"] = dict(unit)
         with self.assertRaisesRegex(Blocked, "settlement_targets"):
             check(context, "1"*64, ticket, facts, "restore")
@@ -70,6 +84,18 @@ class Consumers(unittest.TestCase):
         unit["checkpoint"] = "9"*64
         with self.assertRaises(Blocked):
             check(context, "1"*64, ticket, facts, "commit")
+
+    def test_registered_node_locates_separate_review_in_original_inputs(self):
+        files = manifest.build()
+        for node, path, group in ((DB, "infrastructure/database/compose.yml", "database"),
+                                  (DB, "infrastructure/ansible/roles/backup/templates/source.sh.j2", "backup"),
+                                  (APP, "infrastructure/ansible/roles/network/tasks/main.yml", "network")):
+            before = actions.baseline_paths(files, node)
+            changed = deepcopy(files)
+            changed[path]["sha256"] = "0"*64
+            self.assertEqual(actions.separate_route(node, before, changed), node+":operator_"+group+":"+path)
+            self.assertFalse(actions.separate_route(node, before, files))
+            self.assertFalse(actions.separate_route(node, {}, changed))
 
     def test_unmanaged_diff_has_a_specific_route(self):
         for path, group in (("infrastructure/monitoring/host.yml", "monitoring"),

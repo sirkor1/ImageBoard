@@ -227,13 +227,17 @@ def read(path):
     req = urllib.request.Request("http://127.0.0.1:3000/api/" + path, headers={"Authorization":"Basic " + auth})
     with urllib.request.urlopen(req, timeout=4) as r:
         return json.load(r)
+def signature(board):
+    return [(p.get("id"), p["title"], p.get("datasource"),
+             [(t.get("refId"), t.get("expr"), t.get("datasource")) for t in p.get("targets", [])])
+            for p in board["panels"]]
 for file in ("overview.json", "ImageBoard/api.json", "ImageBoard/dotnet-runtime.json"):
     expected = json.loads((folder/"dashboards"/file).read_bytes())
     key = expected["uid"]
     assert key in ("ib-api","ib-overview","ib-dotnet-runtime")
     current = read("dashboards/uid/" + key)
     assert current["meta"]["provisioned"] and current["dashboard"]["title"] == expected["title"]
-    assert [p["title"] for p in current["dashboard"]["panels"]] == [p["title"] for p in expected["panels"]]
+    assert signature(current["dashboard"]) == signature(expected)
 assert any(r["uid"]=="ib-chat" and r["type"]=="telegram" for r in read("v1/provisioning/contact-points"))
 assert any(r["uid"]=="ib-incident" for r in read("v1/provisioning/alert-rules"))
 """ % str(mon))
@@ -241,10 +245,31 @@ assert any(r["uid"]=="ib-incident" for r in read("v1/provisioning/alert-rules"))
 from urllib.request import urlopen
 import json
 with urlopen("http://127.0.0.1:9090/api/v1/rules", timeout=5) as r:
-    actual = sorted(i["name"] for g in json.load(r)["data"]["groups"] for i in g["rules"])
+    rules = [i for g in json.load(r)["data"]["groups"] for i in g["rules"]]
+    assert all(not i.get("lastError") and i["health"] in ("ok", "unknown") for i in rules)
+    actual = sorted(i["name"] for i in rules)
 assert actual and actual == %r
 """ % sorted(re.findall(r"(?m)^\s*- (?:alert|record): (\w+)\s*$", source("rules.yml").decode())))
     return result
+
+
+def failed_request(history, previous, request):
+    run, target = request["run"], request["version"]
+    record = history / "requests" / (digest(run.encode()) + ".json")
+    if (json.loads(regular(record)) != request or (history / "verified" / target).exists()
+            or (history / "published" / (target + ".json")).exists()):
+        return None
+    with (history / "events.jsonl").open(encoding="utf-8") as log:
+        last = None
+        for line in log:
+            last = line
+    if last and last.endswith("\n"):
+        event = json.loads(last)
+        expected = dict(environment=history.parent.name, operation="release", result="failed",
+                        run=run, target=target, source=previous)
+        if all(event.get(k) == v for k, v in expected.items()):
+            return dict(run=run, version=target, plan=request["plan"])
+    return None
 
 
 def collect():
@@ -333,6 +358,8 @@ def collect():
         if retry == "consumers":
             result["application"] = digest(regular(history / "current.json"))
             result["release_run"] = current.get("run", "")
+            if pending.exists() and not preview and current["version"] != result["publishing"]:
+                result["failed_request"] = failed_request(history, current["version"], json.loads(regular(pending)))
             check(not (root / "switch.json").exists(), "unfinished_switch")
         result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
         result["events"] = (history / "events.jsonl").stat().st_size
@@ -346,6 +373,13 @@ def collect():
                                                 label="", pending=False, checkpoint="")
         elif helper.exists():
             check(owner(helper) == "root" and not helper.stat().st_mode & 0o022, "delivery_owner")
+            if retry == "consumers":
+                sys.path.insert(0, str(helper.parent))
+                import bundle
+                try:
+                    result["contract"] = bundle.installed_contract(link.parent, current.get("delivery", ""))
+                except (KeyError, OSError, TypeError, ValueError):
+                    result["contract"] = ""
             result["units"]["delivery"] = json.loads(subprocess.check_output(
                 ["/usr/bin/python3", "-IB", helper, "observe"], timeout=10, stderr=subprocess.DEVNULL))
         else:

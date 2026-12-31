@@ -39,6 +39,20 @@ def revision(data):
     return hashlib.sha256(descriptor(data).encode()).hexdigest()
 
 
+def contract(data):
+    # Возврат выполняется уже новым обработчиком. Для прежней пары и мигратора
+    # необходимы те же неизменённые спецификации Compose.
+    compose = {name: data[name] for name in FILES if name.endswith(".yml")}
+    return hashlib.sha256(json.dumps(compose, sort_keys=True).encode()).hexdigest()
+
+
+def installed_contract(base, revision):
+    check(re.fullmatch("[a-f0-9]{64}", revision))
+    folder = base / revision
+    verify(folder)
+    return contract(payload(folder))
+
+
 def trusted(path, uid, directory):
     s = path.lstat()
     check((stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode) and s.st_nlink == 1)

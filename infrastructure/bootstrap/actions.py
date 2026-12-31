@@ -31,13 +31,32 @@ from runner import proof
 from remote import check_environment
 
 
-def baseline(files):
+def baseline_files(files):
     local = {"infrastructure/ansible/" + name for name in (
         "node_access.py", "limited.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
     local.update({"scripts/release/bundle.py", "scripts/release/identity.py"})
-    return fingerprint({path: row for path, row in files.items()
-                        if path in local or not reconcile.managed(path, row)
-                        and path not in {"infrastructure/monitoring/" + p for p in reconcile.MON_FILES.values()}})
+    return {path: row for path, row in files.items()
+            if path in local or not reconcile.managed(path, row)
+            and path not in {"infrastructure/monitoring/" + p for p in reconcile.MON_FILES.values()}}
+
+
+def baseline(files):
+    return fingerprint(baseline_files(files))
+
+
+def baseline_paths(files, node):
+    return {p: fingerprint(row) for p, row in baseline_files(files).items()
+            if not row["nodes"] or node in row["nodes"]}
+
+
+def separate_route(node, previous, files):
+    if not previous:
+        return ""
+    expected = baseline_paths(files, node)
+    for path in sorted(previous.keys() | expected.keys()):
+        if previous.get(path) != expected.get(path) and re.fullmatch(r"[a-zA-Z0-9._/-]+", path):
+            return node + ":operator_" + reconcile.operator_route(path) + ":" + path
+    return ""
 
 
 def inventory_id(inventory, name):
@@ -49,12 +68,14 @@ def inventory_id(inventory, name):
 
 
 def registration(machine, version):
+    files = manifest.build()
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
     return dict(actions_users=machine.peers, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
         mon_ip=check_inventory(machine.inventory)[MON]["ansible_host"],
         device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
-        baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
+        baseline=baseline(files), paths=baseline_paths(files, machine.name),
+        inventory=inventory_id(machine.inventory, machine.name)))
 
 
 def public_inputs(nodes):
@@ -145,7 +166,9 @@ class Remote:
         response = json.loads(self.call("observe"))
         facts = check_receipt(self.name, response)
         require(response["inventory"] == inventory_id(self.inventory, self.name), self.name + ":inventory_changed")
+        previous = facts.pop("baseline_paths", {})
         self.current_baseline = response["baseline"] == baseline(files)
+        self.separate = "" if self.current_baseline else separate_route(self.name, previous, files)
         self.version = response["version"]
         return facts
 
@@ -242,15 +265,19 @@ def settlement(context, plan, ticket, facts, decision):
     require(context["workflow"] == "create-release" and ticket["binding"] == release_binding(context, plan)
             and decision in ("restore", "commit") and ticket["target"] != ticket["previous"]
             and "preview" not in facts[APP], "settlement_context")
+    require(not facts[DB].get("forwarding"), "DB-01:forwarding")
     commit = decision == "commit"
+    run = "https://github.com/sirkor1/ImageBoard/actions/runs/" + context["run"]
     require(facts[APP]["version"] == ticket["target" if commit else "previous"]
-            and facts[APP].get("publishing", "") in ("", ticket["target"] if commit else ""),
+            and facts[APP].get("publishing", "") in ("", ticket["target"]),
             "settlement_version")
     if commit:
-        require(facts[APP]["release_run"] == "https://github.com/sirkor1/ImageBoard/actions/runs/" + context["run"],
-                "settlement_run")
+        require(facts[APP]["release_run"] == run, "settlement_run")
     else:
         require(facts[APP]["application"] == ticket["application"], "settlement_application")
+        if facts[APP].get("publishing"):
+            require(facts[APP].get("failed_request") == dict(run=run, version=ticket["target"],
+                                                            plan=context["candidate"]), "settlement_request")
     targets = [(n, u, s) for n, u, s in reconcile.TARGETS if u != "forward"]
     selected = [(r["node"], r["unit"], r["service"]) for r in ticket["units"]]
     held = [(n, u, s) for n, u, s in targets if facts[n]["units"].get(u, {}).get("held")]
@@ -283,6 +310,7 @@ def settle(nodes, demo, before, desired, items, decision, snapshot, guard):
     final = snapshot()
     reconcile.preserved(after, final, [])
     require(all(not final[i["node"]]["units"][i["unit"]]["pending"] for i in items), "checkpoint_not_closed")
+    return final
 
 
 def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", decision="", ticket=None):
@@ -336,11 +364,15 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                     for unit, name in reconcile.MON_FILES.items():
                         checked[Path(name).name] = current[node]["units"][unit]["digest"]
                 reconcile.check_consumers(node, checked, mounted)
-            require(all(remote.current_baseline for remote in nodes.values()), "operator_baseline")
-            require(not current[APP].get("publishing") or decision == "commit", "unfinished_release")
+            require(all(remote.current_baseline for remote in nodes.values()),
+                    next((m.separate for m in nodes.values() if m.separate), "operator_baseline"))
+            require(not current[APP].get("publishing") or decision in ("commit", "restore"), "unfinished_release")
             return current
 
         before = snapshot()
+        if release and not decision:
+            require(before[APP].get("contract") == reconcile.bundle.contract(reconcile.bundle.payload(ROOT)),
+                    "APP-01:operator_application")
         if planning:
             health.https(demo["domain"])
         configuration = hashlib.sha256(("infra:" + context["sha"]).encode()).hexdigest()
@@ -353,6 +385,9 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         inputs = dict(context=context, inventory=inventory, access=hosts, revision=fingerprint(files), release=release)
         if decision:
             items = settlement(context, approved, ticket, before, decision)
+            check = reconcile.build_plan(desired, before, inputs, versions)["changes"]
+            require([(i["node"], i["unit"], i["after"]) for i in check] ==
+                    [(i["node"], i["unit"], i["after"]) for i in items], "settlement_drift")
             plan = dict(fingerprint=approved, changes=items)
         else:
             require(not release or before[APP]["version"] != release, "release_already_active")
@@ -376,7 +411,10 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
 
             with nodes[APP].hold("lock") as guard, rights:
                 if decision:
-                    settle(nodes, demo, before, desired, plan["changes"], decision, refresh, guard)
+                    final = settle(nodes, demo, before, desired, plan["changes"], decision, refresh, guard)
+                    require(not final[DB]["forwarding"], "DB-01:forwarding")
+                    if decision == "commit":
+                        require(not reconcile.build_plan(desired, final, inputs, versions)["changes"], "settlement_drift")
                 else:
                     final = reconcile.apply_verified(nodes, demo, desired, inputs, versions, plan, refresh, guard,
                                                      Remote.verify_services, defer=bool(release))

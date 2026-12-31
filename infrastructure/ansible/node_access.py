@@ -129,6 +129,7 @@ def main():
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
                                        cfg["address"], json.dumps(profile), cfg["device"], "consumers"], timeout=130)
         facts = json.loads(raw)
+        facts["baseline_paths"] = cfg.get("paths", {})
         configuration = hashlib.sha256(("infra:" + request["sha"]).encode()).hexdigest()
         if (cfg["node"] == "APP-01" and request["workflow"] == "create-release"
                 and request["candidate"] != configuration and "blocked" not in facts):

@@ -15,6 +15,7 @@ if ! docker run --rm --read-only --tmpfs /tmp:mode=1777 -e HOME=/tmp --cap-add N
       *operator_backup*) route='Оператор MON · проверить роль backup/receiver и расписание, исключить повтор pg_dump' ;;
       *operator_network*) route='Оператор · сверить профиль доступа и роль network на доверенном ПК' ;;
       *operator_database*) route='Оператор DB · роль database с сохранением тома' ;;
+      *operator_application*) route='Оператор APP · сверить комплект активного выпуска и совместимость Compose для отката' ;;
       *operator_baseline*|*separate_review*) route='Оператор · Start.ps1 Reconcile -Plan, сверить separate_review и регистрацию Actions' ;;
       *operator_*|*compose_review*|*image_review*) route='Оператор · Start.ps1 Reconcile -Plan, проверить роль monitoring указанного узла' ;;
       *checkpoint*|*settlement*|*pending_release*) route='Проверить Release Status и повторить завершение исходного запуска' ;;

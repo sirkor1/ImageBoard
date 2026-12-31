@@ -232,11 +232,21 @@ jobs:
       decision: ${{ needs.deploy.result == 'success' && 'commit' || 'restore' }}
       apply: true
 
-  publish:
+  confirmed:
+    name: configuration-confirmed-${{ needs.plan.outputs.checksum }}
     needs: [plan, configure, deploy, settle]
     if: >-
       !cancelled() && needs.deploy.result == 'success' &&
       (needs.configure.outputs.settlement == '' || needs.settle.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - run: echo 'Приложение и конфигурация подтверждены' >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [plan, confirmed]
+    if: ${{ !cancelled() && needs.confirmed.result == 'success' }}
     uses: ./.github/workflows/publish-release.yml
     permissions:
       id-token: write

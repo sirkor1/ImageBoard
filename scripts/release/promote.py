@@ -208,6 +208,17 @@ def validate_proof(report, expected):
     require(digest(dict(manifest=data, notes=report["notes"])) == expected)
 
 
+def confirmed(api, run, checksum):
+    match = re.fullmatch(r"https://github\.com/sirkor1/ImageBoard/actions/runs/([1-9][0-9]{0,19})", run)
+    require(match and re.fullmatch("[a-f0-9]{64}", checksum))
+    origin = number(match[1])
+    response = api.request(f"actions/runs/{origin}/jobs?filter=latest&per_page=100")
+    jobs = [job for job in response["jobs"] if job["name"] == "configuration-confirmed-" + checksum]
+    require(response["total_count"] == len(response["jobs"]) and len(jobs) == 1
+            and jobs[0]["run_id"] == origin and jobs[0]["conclusion"] == "success",
+            "Нет подтверждения настроек исходного выпуска. Проверьте Create Release")
+
+
 def main(mode, env):
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true")
@@ -216,6 +227,8 @@ def main(mode, env):
         expected = env["EXPECTED"] or report["proof"]["plan"]
         require(report["manifest"]["version"] == env["VERSION"])
         validate_proof(report, expected)
+        if not env["EXPECTED"]:
+            confirmed(GitHub(), report["manifest"]["run"], expected)
         with open(env["GITHUB_OUTPUT"], "a") as out:
             print("digest=" + digest(report), file=out)
             print("checksum=" + expected, file=out)

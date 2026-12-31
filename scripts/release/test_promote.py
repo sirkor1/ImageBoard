@@ -11,6 +11,28 @@ import promote
 
 
 class PromotionTests(unittest.TestCase):
+    def test_manual_publish_needs_an_explicit_success_for_the_original_plan(self):
+        run = "https://github.com/sirkor1/ImageBoard/actions/runs/50"
+        key = "a"*64
+        job = dict(run_id=50, name="configuration-confirmed-" + key, conclusion="success")
+        api = Mock()
+        api.request.return_value = dict(total_count=1, jobs=[job])
+        promote.confirmed(api, run, key)
+        for jobs in ([], [job, job], [dict(job, run_id=51)], [dict(job, name="wrong")],
+                     [dict(job, conclusion="failure")], [dict(job, conclusion="skipped")]):
+            api.request.return_value = dict(total_count=len(jobs), jobs=jobs)
+            with self.assertRaises(ValueError):
+                promote.confirmed(api, run, key)
+
+    def test_only_matching_verified_compose_can_restore_across_handler_updates(self):
+        import bundle
+        previous = {p: "same" for p in bundle.FILES}
+        updated = dict(previous)
+        updated["scripts/release/remote.py"] = "new"
+        self.assertEqual(bundle.contract(previous), bundle.contract(updated))
+        updated["infrastructure/release/app.yml"] = "different"
+        self.assertNotEqual(bundle.contract(previous), bundle.contract(updated))
+
     def test_previous_successful_push_and_base_change(self):
         a, b, base = "a"*40, "b"*40, "c"*40
         promote.history([b, a, base], a, base)

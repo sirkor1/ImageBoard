@@ -1,5 +1,7 @@
 """DVP-157. Реальные OpenSSH, Ansible и WireGuard, синтетический издатель GitHub OIDC."""
 import base64
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -255,6 +257,9 @@ def monitoring_inputs():
 
     for file, reason in ((location / "host.yml", "compose_review"),
                          (location / "grafana/alerts.yml.j2", "operator_monitoring"),
+                         (ROOT / "infrastructure/database/compose.yml", "DB-01:operator_database"),
+                         (ROOT / "infrastructure/ansible/roles/network/tasks/main.yml", "operator_network"),
+                         (ROOT / "infrastructure/ansible/roles/backup/templates/source.sh.j2", "DB-01:operator_backup"),
                          (ROOT / "infrastructure/ansible/roles/backup/files/imageboard-backup.timer", "operator_backup")):
         old = file.read_text()
         try:
@@ -262,11 +267,11 @@ def monitoring_inputs():
             trial.denied(lambda: invoke(context=context), reason)
         finally:
             file.write_text(old)
-    print("OK host, шаблон оповещения и таймер требуют отдельного плана", flush=True)
+    print("OK host, шаблон оповещения, сеть, БД, источник копии и таймер требуют отдельного плана", flush=True)
     try:
         rules.write_text(old_rules.replace("alert: ApiDown", "alert: ApiDownTrial"))
         panel = json.loads(old_board)
-        panel["title"] += " · DVP-179"
+        panel["panels"][0]["targets"][0]["expr"] += " + 0"
         board.write_text(json.dumps(panel))
         apply_changes()
         print("OK новые правила и панель загружены, Grafana не перезапускалась", flush=True)
@@ -275,6 +280,38 @@ def monitoring_inputs():
         board.write_text(old_board)
     apply_changes()
     print("OK исходные правила и панель возвращены, повтор не меняет службы", flush=True)
+
+
+@contextmanager
+def failed_attempt(previous, version):
+    """Имитируем зафиксированный отказ между deploy.prepare и публикацией только в стенде QEMU."""
+    assert ROOT.is_relative_to(Path("/tmp"))
+    run = "https://github.com/sirkor1/ImageBoard/actions/runs/" + CONTEXT["run"]
+    pending = dict(run=run, version=version, plan=CONTEXT["candidate"], inputs={})
+    event = dict(environment="staging", operation="release", result="failed", run=run,
+                 source=previous, target=version)
+    record = "requests/" + hashlib.sha256(run.encode()).hexdigest() + ".json"
+    with connected() as nodes:
+        inspect(nodes[APP], f"""
+set -eu
+cd /srv/imageboard/staging/state
+test ! -e pending-release.json && test ! -e {record} && test ! -e events.test || exit 1
+cp -p events.jsonl events.test
+echo '{json.dumps(pending)}' > pending-release.json
+cp pending-release.json {record}
+echo '{json.dumps(event)}' >> events.jsonl
+""", "failed_fixture")
+    try:
+        yield
+    finally:
+        with connected() as nodes:
+            inspect(nodes[APP], f"""
+set -eu
+cd /srv/imageboard/staging/state
+cmp pending-release.json {record}
+mv events.test events.jsonl
+rm pending-release.json {record}
+""", "restore_fixture")
 
 
 def release_failure():
@@ -296,8 +333,9 @@ def release_failure():
         trial.denied(lambda: invoke(plan["fingerprint"], decision="commit", **args), "settlement_version")
         trial.denied(lambda: invoke(plan["fingerprint"], decision="restore",
                                     context=dict(CONTEXT, run="991"), **args), "settlement_context")
-        result = invoke(plan["fingerprint"], decision="restore", **args)
-        assert result["result"] == "verified"
+        with failed_attempt(ticket["previous"], target):
+            result = invoke(plan["fingerprint"], decision="restore", **args)
+            assert result["result"] == "verified"
     finally:
         config.write_text(original)
     after = maintenance.state(profile())

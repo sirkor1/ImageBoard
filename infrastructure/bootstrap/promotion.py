@@ -65,6 +65,24 @@ def staging(app, settings):
                    registry_config=docker_config(settings) if settings["enable_releases"] else {})
 
 
+def verify_published(data, proof):
+    from schema import digest
+    version = data["version"]
+    require(proof.get("result") == "verified" and proof.get("actualVersion") == version
+            and proof.get("environment") == "staging" and data.get("run") and proof.get("run") == data["run"],
+            "published_proof")
+    if any(field in proof for field in ("sha", "images", "schema", "plan")):
+        require(proof.get("sha") == data["sha"] and proof.get("images") == data["images"]
+                and proof.get("schema") == digest(data["schema"]) and re.fullmatch("[0-9a-f]{64}", proof.get("plan", ""))
+                and "actual" not in proof, "published_proof")
+    else:
+        # Install и ранние выпуски сохраняют фактические образы запущенных контейнеров.
+        actual = proof.get("actual", {})
+        require(proof.get("operation") == "release" and proof.get("target") == version
+                and all(actual.get(k, {}).get("ref") == data["images"][k]
+                        and actual[k].get("status") == "running" for k in ("api", "web")), "published_proof")
+
+
 class Promotion(GitHub):
     def __init__(self, token):
         super().__init__(REPO, token)
@@ -95,9 +113,9 @@ class Promotion(GitHub):
                 files[name] = json.loads(data)
             data = files["manifest.json"]
             proof = files["verification.json"]
-            require(data["version"] == selection and proof["result"] == "verified"
-                    and proof["actualVersion"] == selection and self.ref("tags/" + selection) == data["sha"],
+            require(data["version"] == selection and self.ref("tags/" + selection) == data["sha"],
                     "published_manifest")
+            verify_published(data, proof)
             notes = None
         else:
             data, notes = self.selected_build(selection)

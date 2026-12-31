@@ -59,12 +59,13 @@ def command(*args, env=None, cwd=None):
                                    stderr=subprocess.DEVNULL).decode().strip()
 
 
-def stop(project, container):
+def stop(project, container, ensure):
     check(re.fullmatch("[0-9a-f]{64}", container))
     labels = command("docker", "inspect", "-f",
                      '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}',
                      container)
     check(labels == project + "-host/ib-telemetry")
+    ensure()
     command("docker", "stop", container)
 
 
@@ -88,7 +89,7 @@ def write(file, raw, mode=0o600):
             tmp.unlink(missing_ok=True)
 
 
-def configuration(cfg, opts):
+def configuration(cfg, opts, ensure):
     profile = cfg["profile"]
     unit, phase = opts["change_unit"], opts["change_phase"]
     project = profile["project"]
@@ -101,6 +102,7 @@ def configuration(cfg, opts):
     marker, backup = STASH / (unit + ".json"), STASH / (unit + ".previous")
     prior = regular(marker) if marker.exists() else b""
     if phase == "finish":
+        ensure()
         marker.unlink(missing_ok=True)
         backup.unlink(missing_ok=True)
         return
@@ -124,6 +126,7 @@ def configuration(cfg, opts):
                 command("docker", "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
                         "--cap-drop", "ALL", "-e", "MON_IP", "-e", "EVENT_FILE", "-e", "DEPLOYMENT_ENVIRONMENT",
                         "-v", str(candidate) + ":/check.yml:ro", image, "validate", "--config=/check.yml", env=env)
+        ensure()
         old = regular(path)
         check(digest(old) == opts["expected_digest"])
         if not prior:
@@ -138,12 +141,15 @@ def configuration(cfg, opts):
     if not nginx:
         compose = mon / ("host.yml" if agent else "compose.yml")
         check(digest(regular(compose)) == opts["expected_compose"] and re.fullmatch("[a-f0-9]{64}", revision))
+    ensure()
     write(path, data, 0o644)
     if nginx:
         command("nginx", "-t")
+        ensure()
         command("systemctl", "reload", "nginx")
     else:
         env.update(AGENT_REVISION=revision, COLLECTOR_REVISION=revision)
+        ensure()
         command("docker", "compose", "--env-file", "/dev/null", "-p", project + ("-host" if agent else "-mon"),
                 "-f", compose.name, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "--force-recreate",
                 "ib-telemetry" if agent else "collector", env=env, cwd=mon)
@@ -157,22 +163,31 @@ def execute(request):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         grant = live_grant()
         opts = authorize(request, grant, time.monotonic())
+
+        def ensure():
+            check(live_grant() == grant)
+
         signal.alarm(max(1, min(180, int(grant["deadline"] - time.monotonic()))))
         phase, unit = opts["change_phase"], opts["change_unit"]
         if unit == "forward":
             check(phase == "apply")
-            stop(cfg["profile"]["project"], opts["forward_id"])
+            stop(cfg["profile"]["project"], opts["forward_id"], ensure)
         elif unit == "delivery":
             sys.path.insert(0, str(HERE))
             import bundle
             data = opts["files"]
             check(bundle.descriptor(data) == opts["proposal"])
-            bundle.change(bundle.BASE, phase, data, digest(opts["proposal"].encode()), opts["expected_digest"])
+            bundle.change(bundle.BASE, phase, data, digest(opts["proposal"].encode()), opts["expected_digest"],
+                          ensure=ensure)
         else:
-            configuration(cfg, opts)
+            configuration(cfg, opts, ensure)
 
 
 if __name__ == "__main__":
+    def expire(*_):
+        raise TimeoutError("expired")
+
+    signal.signal(signal.SIGALRM, expire)
     signal.alarm(30)
     try:
         raw = sys.stdin.buffer.readline(4 * 1024**2)

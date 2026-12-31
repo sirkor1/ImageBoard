@@ -324,7 +324,8 @@ def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_run
 
 def managed(path, entry):
     return (not entry["nodes"] or entry["unit"] == "replace" or path in bundle.FILES or
-            path in ("infrastructure/release/migrations.json",
+            # Старые installed.json учитывают проверку OIDC в составе APP. Она запускается только в CI.
+            path in ("infrastructure/access/verify_identity.py", "infrastructure/release/migrations.json",
                      "infrastructure/monitoring/agent.yml", "infrastructure/monitoring/collector.yml",
                      "infrastructure/ansible/roles/application/templates/site.conf.j2") or
             path.endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml")))

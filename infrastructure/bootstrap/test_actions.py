@@ -57,6 +57,17 @@ class ActionsTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             actions.check_receipt(APP, {"node": MON, "facts": {}, "version": "r"})
 
+    def test_upgrade_from_previous_access_does_not_treat_oidc_tests_as_node_configuration(self):
+        files = build()
+        before = deepcopy(files)
+        del before["infrastructure/ansible/limited.py"]
+        before["infrastructure/access/verify_identity.py"]["sha256"] = "0"*64
+        before["scripts/release/identity.py"]["sha256"] = "1"*64
+        self.assertEqual(reconcile.review_files(before, files), [])
+        self.assertNotEqual(actions.baseline(files), actions.baseline(before))
+        before["infrastructure/access/access.py"]["sha256"] = "2"*64
+        self.assertEqual(reconcile.review_files(before, files), ["infrastructure/access/access.py"])
+
     def test_baseline_rejects_unsupported_changes(self):
         files = build()
         before = deepcopy(files)

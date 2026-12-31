@@ -89,6 +89,10 @@ def grant(request):
             authorized.unlink(missing_ok=True)
             permission.unlink(missing_ok=True)
             info.unlink(missing_ok=True)
+            # Следующий допуск дождётся завершения текущей команды. После отзыва
+            # повторные сверки в limited.py запрещают следующие изменения.
+            with (RUNTIME / "execute.lock").open("a") as active:
+                fcntl.flock(active, fcntl.LOCK_EX)
 
 
 def probe(profile, request):

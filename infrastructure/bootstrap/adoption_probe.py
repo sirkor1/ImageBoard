@@ -93,7 +93,8 @@ def legacy_ssh(users):
 
 
 def job_ready():
-    for path in (Path("/etc/sudoers.d/imageboard-job"), Path("/run/imageboard-ansible/ib_job")):
+    for path in (Path("/etc/sudoers.d/imageboard-job"), Path("/run/imageboard-ansible/ib_job"),
+                 Path("/run/imageboard-ansible/grant.json")):
         require(not path.exists() and not path.is_symlink())
     try:
         pwd.getpwnam("ib_job")

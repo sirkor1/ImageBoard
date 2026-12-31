@@ -80,7 +80,7 @@ class ActionsTests(unittest.TestCase):
     def test_only_apply_can_request_an_exact_target_and_key(self):
         from node_access import validate
         request = dict(workflow="infrastructure", run="1", attempt="1", sha="a" * 40, target="demo",
-                       candidate="", node=APP, operation="grant", plan="d" * 64, units=["agent"],
+                       candidate="", node=APP, operation="grant", plan="d" * 64, units={"agent": "5" * 64},
                        key="invalid", oidc="")
         key = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"a" * 32).decode()
         request["key"] = "ssh-ed25519 " + key

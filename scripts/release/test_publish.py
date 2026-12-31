@@ -31,7 +31,7 @@ class Registry:
 
     def create(self, data, notes):
         self.created += 1
-        self.draft = {"id": 1, "draft": True, "assets": [], "body": notes}
+        self.draft = {"id": 1, "tag_name": data["version"], "prerelease": False, "draft": True, "assets": [], "body": notes}
         return self.draft
 
     def upload(self, release, path):
@@ -70,6 +70,30 @@ class Publish(unittest.TestCase):
             self.assertEqual(api.created, 1)
             (root / "notes.md").write_text("other")
             with self.assertRaises(ValueError):
+                publish(api, root)
+
+    def test_changed_draft_and_published_assets_are_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            save(root / "manifest.json", dict(sample(), version="v0.1.0", run="run"))
+            save(root / "verification.json", {"result": "verified"})
+            (root / "notes.md").write_text("notes")
+            api = Registry()
+            with self.assertRaises(OSError):
+                publish(api, root)
+            for name in ("extra.json", "manifest.json"):
+                with self.subTest(name=name):
+                    api.draft["assets"].append(dict(api.draft["assets"][0], name=name))
+                    with self.assertRaises(ValueError):
+                        publish(api, root)
+                    api.draft["assets"].pop()
+                    self.assertTrue(api.draft["draft"])
+
+            def tamper(release):
+                release["draft"] = False
+                release["assets"][0]["digest"] = "sha256:" + "0" * 64
+
+            with patch.object(api, "finish", side_effect=tamper), self.assertRaises(ValueError):
                 publish(api, root)
 
     def test_old_image_or_unavailable_endpoint(self):

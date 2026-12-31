@@ -10,8 +10,10 @@ import re
 import signal
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
+PERMISSION = Path("/etc/sudoers.d/imageboard-job")
 RUNTIME = Path("/run/imageboard-ansible")
 UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector"}, "DB-01": {"forward"}}
 SCOPES = {"ib_plan": "infra-plan", "ib_apply": "infra-apply"}
@@ -47,7 +49,8 @@ def validate(user, node, request):
             check(re.fullmatch("[a-f0-9]{32}", request["marker"]))
         if op == "grant":
             fields.update({"units", "key"})
-            check(type(request["units"]) is list and request["units"] and set(request["units"]) <= UNITS[node])
+            check(type(request["units"]) is dict and request["units"] and set(request["units"]) <= UNITS[node]
+                  and all(re.fullmatch("[a-f0-9]{64}", digest) for digest in request["units"].values()))
             check(re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", request["key"]))
             raw = base64.b64decode(request["key"].split()[1], validate=True)
             check(raw.startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20") and len(raw) == 51)
@@ -60,24 +63,32 @@ def wait():
     sys.stdin.buffer.read(1)
 
 
-def grant(key):
+def grant(request):
     """Единственный короткоживущий ключ исполнителя, отдельный от статических ключей профилей."""
     RUNTIME.mkdir(mode=0o755, exist_ok=True)
     with (RUNTIME / "lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y%m%d%H%M%SZ")
         authorized = RUNTIME / "ib_job"
-        permission = Path("/etc/sudoers.d/imageboard-job")
+        permission = PERMISSION
+        info = RUNTIME / "grant.json"
+        executable = "/usr/bin/python3 -IB /usr/local/lib/imageboard-actions/limited.py"
         try:
             authorized.unlink(missing_ok=True)
-            permission.write_text(f"ib_job ALL=(root) NOTAFTER={expires} NOPASSWD: ALL\n")
+            ctx = dict(node=request["node"], plan=request["plan"], units=request["units"],
+                       pid=os.getpid(), deadline=time.monotonic() + 900)
+            info.write_text(json.dumps(ctx))
+            info.chmod(0o600)
+            permission.write_text(f"ib_job ALL=(root) NOTAFTER={expires} NOPASSWD: {executable}\n")
             permission.chmod(0o440)
-            authorized.write_text(f'from="10.20.0.6",restrict,expiry-time="{expires}" {key}\n')
+            authorized.write_text(f'from="10.20.0.6",restrict,expiry-time="{expires}",'
+                                  f'command="sudo -n {executable}" {request["key"]}\n')
             authorized.chmod(0o644)
             wait()
         finally:
             authorized.unlink(missing_ok=True)
             permission.unlink(missing_ok=True)
+            info.unlink(missing_ok=True)
 
 
 def probe(profile, request):
@@ -128,7 +139,7 @@ def main():
         check(not Path("/etc/imageboard-release/rotation").exists())
         wait()
     elif op == "grant":
-        grant(request["key"])
+        grant(request)
     else:
         probe(profile, request)
         print("ok")

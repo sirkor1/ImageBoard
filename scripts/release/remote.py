@@ -334,7 +334,8 @@ def receipt(root, msg):
         return dict(manifest=data, notes=notes, proof=proof)
     result = public("releases/tags/" + version)
     assets = {asset["name"]: asset["digest"] for asset in result["assets"]}
-    if (result["draft"] or result["prerelease"] or result["tag_name"] != version
+    if (len(result["assets"]) != 2 or set(assets) != {"manifest.json", "verification.json"}
+            or result["draft"] or result["prerelease"] or result["tag_name"] != version
             or public("git/ref/tags/" + version)["object"]["sha"] != data["sha"]):
         raise ValueError("Не подтверждена публикация")
     for name, value in (("manifest.json", data), ("verification.json", proof)):

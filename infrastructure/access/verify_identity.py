@@ -18,7 +18,7 @@ class Identity(unittest.TestCase):
     def setUp(self):
         self.command = dict(run="42", sha="a"*40, attempt="2", action="database",
                             role="database", plan="b"*64, operation="infrastructure", target="demo")
-        self.claims = dict(environment="infra-apply", run_id="42", run_attempt="2", sha="a"*40,
+        self.claims = dict(workflow_sha="a"*40, environment="infra-apply", run_id="42", run_attempt="2", sha="a"*40,
                            repository="sirkor1/ImageBoard", repository_id="1511668061",
                            runner_environment="github-hosted", event_name="workflow_dispatch",
                            ref="refs/heads/main", workflow_ref="sirkor1/ImageBoard/.github/workflows/"
@@ -29,6 +29,32 @@ class Identity(unittest.TestCase):
     def submit(self, override=None, cmd=None, key=None):
         token = jwt.encode(dict(self.claims, **(override or {})), self.key, algorithm="RS256")
         verify(token, key or self.key.public_key(), "infra-apply", cmd or self.command, "infrastructure")
+
+    def test_require_the_called_workflow_on_the_same_revision(self):
+        for op, called, scope in (("observe", "direct-ansible", "infra-plan"),
+                                  ("grant", "direct-ansible", "infra-apply"),
+                                  ("proof", "publish-release", "staging"),
+                                  ("finalize", "publish-release", "staging")):
+            msg = dict(self.command, operation=op, node="APP-01")
+            ref = "sirkor1/ImageBoard/.github/workflows/"
+            valid = dict(self.claims, environment=scope, aud=audience(msg), workflow_sha=msg["sha"],
+                         workflow_ref=ref + "create-release.yml@refs/heads/main",
+                         job_workflow_ref=ref + called + ".yml@refs/heads/main", job_workflow_sha=msg["sha"])
+
+            def submit(claims):
+                token = jwt.encode(claims, self.key, algorithm="RS256")
+                verify(token, self.key.public_key(), scope, msg, "create-release")
+
+            submit(valid)
+            for name in ("job_workflow_ref", "job_workflow_sha", "workflow_ref", "workflow_sha"):
+                with self.subTest(op=op, name=name), self.assertRaises(ValueError):
+                    submit(dict(valid, **{name: "other"}))
+                with self.assertRaises(ValueError):
+                    submit({k: v for k, v in valid.items() if k != name})
+
+    def test_foreign_reusable_workflow_is_not_a_direct_job(self):
+        with self.assertRaises(ValueError):
+            self.submit(dict(job_workflow_ref="other", job_workflow_sha=self.command["sha"]))
 
     def test_correct_job(self):
         self.submit()

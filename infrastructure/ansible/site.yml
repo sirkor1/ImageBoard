@@ -61,6 +61,15 @@
         name: application
         tasks_from: first_release
       when: operation in ['stage_release', 'close_release'] and 'application' in group_names
+    - name: Передать точное задание в ограниченную команду SSH
+      ansible.builtin.command:
+        argv: [ssh, -T, -F, "{{ session_config }}", "{{ inventory_hostname }}", imageboard]
+        stdin: "{{ session_request }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      no_log: true
+      when: operation == 'limited_reconcile'
     - name: Применить или вернуть одно согласованное изменение
       ansible.builtin.import_role:
         name: base

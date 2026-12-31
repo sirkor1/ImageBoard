@@ -74,8 +74,12 @@ class InstallTests(unittest.TestCase):
         assets = [dict(name=name, id=i+1, digest="sha256:" + hashlib.sha256(raw[i]).hexdigest())
                   for i, name in enumerate(("manifest.json", "verification.json"))]
         with patch.object(api, "ref", return_value=manifest["sha"]), \
-                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, assets=assets)), \
+                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, prerelease=False, assets=assets)), \
                 patch.object(api, "download", side_effect=raw + [b"corrupt"]):
+            assets.append(assets[0])
+            with self.assertRaisesRegex(Blocked, "published_assets"):
+                api.bundle("v1.0.0")
+            assets.pop()
             self.assertEqual(api.bundle("v1.0.0"), (manifest, None))
             with self.assertRaisesRegex(Blocked, "asset_digest"):
                 api.bundle("v1.0.0")
@@ -98,7 +102,7 @@ class InstallTests(unittest.TestCase):
         assets = [dict(name=name, id=i+1, digest="sha256:" + hashlib.sha256(raw[i]).hexdigest())
                   for i, name in enumerate(("manifest.json", "verification.json"))]
         with patch.object(api, "ref", return_value=manifest["sha"]), \
-                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, assets=assets)), \
+                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, prerelease=False, assets=assets)), \
                 patch.object(api, "download", side_effect=raw * 4), \
                 patch.object(Path, "read_text", return_value=json.dumps(expanded)):
             with self.assertRaisesRegex(Blocked, "schema_review"):

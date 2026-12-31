@@ -82,8 +82,11 @@ class Promotion(GitHub):
     def bundle(self, selection, *, restored_schema=None):
         if selection.startswith("v"):
             release = self.request("releases/tags/" + selection)
-            require(release["tag_name"] == selection and not release["draft"], "published_release")
+            require(release["tag_name"] == selection and not release["draft"] and not release["prerelease"],
+                    "published_release")
             assets = {item["name"]: item for item in release["assets"]}
+            require(len(release["assets"]) == 2 and set(assets) == {"manifest.json", "verification.json"},
+                    "published_assets")
             files = {}
             for name in ("manifest.json", "verification.json"):
                 asset = assets[name]

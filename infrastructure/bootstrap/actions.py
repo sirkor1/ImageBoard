@@ -18,6 +18,7 @@ import run
 import first_access as access
 import health
 import manifest
+import limited
 import node_access
 import reconcile
 from control import fingerprint
@@ -32,7 +33,7 @@ from remote import check_environment
 
 def baseline(files):
     local = {"infrastructure/ansible/" + name for name in (
-        "node_access.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
+        "node_access.py", "limited.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
     local.update({"scripts/release/bundle.py", "scripts/release/identity.py"})
     return fingerprint({path: row for path, row in files.items()
                         if path in local or not reconcile.managed(path, row)})
@@ -50,6 +51,7 @@ def registration(machine, version):
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
     return dict(actions_users=machine.peers, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
+        mon_ip=check_inventory(machine.inventory)[MON]["ansible_host"],
         device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
         baseline=baseline(manifest.build()), inventory=inventory_id(machine.inventory, machine.name)))
 
@@ -125,7 +127,7 @@ class Remote:
         self.vpn = dict(address=host.get("vpn", access.VPN[name]), host_key=host["host_key"], user=user)
         self.key = (key.strip() + "\n").encode()
         self.request = dict(context, node=name, plan=plan)
-        self.stack, self.job, self.units = stack, None, []
+        self.stack, self.job, self.units = stack, None, {}
 
     def message(self, operation, **args):
         command = dict(self.request, operation=operation, **args)
@@ -173,9 +175,21 @@ class Remote:
             self.job = self.stack.enter_context(self.authorized())
         folder, guard = self.job
         require(guard.poll() is None, self.name + ":permission_expired")
-        variables = dict(target="demo", operation=phase, change_approved=True, ansible_user="ib_job",
-                         ansible_python_interpreter="/usr/bin/python3", **options)
-        access.playbook(self.name, self.inventory, folder, variables, phase, options)
+        options = self.bind(options)
+        require(limited.fingerprint(options) == self.units[options["change_unit"]], self.name + ":outside_plan")
+        message = dict(node=self.name, plan=self.request["plan"], options=options)
+        import base64
+        variables = dict(target="demo", operation="limited_reconcile", change_approved=True, ansible_user="ib_job",
+                         session_config=str(folder / "ssh"),
+                         session_request=base64.b64encode(json.dumps(message).encode()).decode())
+        access.playbook(self.name, self.inventory, folder, variables, "limited_reconcile", {})
+
+    @staticmethod
+    def bind(options):
+        if options["change_unit"] == "delivery":
+            import bundle
+            return dict(options, files=bundle.payload(ROOT))
+        return options
 
     @contextmanager
     def authorized(self):
@@ -253,7 +267,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
         if not planning:
             require(approved == plan["fingerprint"] and plan["changes"], "stale_plan")
             for item in plan["changes"]:
-                nodes[item["node"]].units.append(item["unit"])
+                options = Remote.bind(reconcile.change_options(item, before, desired, "apply"))
+                nodes[item["node"]].units[item["unit"]] = limited.fingerprint(options)
 
             def refresh():
                 current = snapshot()

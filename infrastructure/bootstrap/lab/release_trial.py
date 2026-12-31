@@ -205,8 +205,10 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
                run_id=run, head_sha=control, conclusion="success",
                completed_at=datetime.fromtimestamp(issued, timezone.utc).isoformat())
     entries[PREFIX+f"actions/runs/{run}/jobs?filter=all&per_page=100"] = dict(total_count=1, jobs=[job])
-    for suffix in ("", "/deployment-branch-policies"):
-        entries[PREFIX+"environments/release-staging"+suffix] = entries[PREFIX+"environments/staging"+suffix]
+    entries[PREFIX+"environments/release-staging"] = dict(entries[PREFIX+"environments/staging"],
+                                                          protection_rules=[])
+    entries[PREFIX+"environments/release-staging/deployment-branch-policies"] = entries[
+        PREFIX+"environments/staging/deployment-branch-policies"]
     before = snapshot(nodes)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)
     other = dict(plan, manifest=dict(data, delivery="0"*64))

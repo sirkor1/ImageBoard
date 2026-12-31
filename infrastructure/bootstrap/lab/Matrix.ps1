@@ -154,6 +154,7 @@ function Invoke-Matrix {
     Invoke-Scenario Reconcile repeat
     Invoke-Fixture repeat
     Invoke-Fixture adopt
+    Invoke-Fixture direct
     Write-Host 'OK матрица двух рабочих мест и трёх ВМ'
 }
 

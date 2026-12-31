@@ -87,11 +87,16 @@ def check_run(msg, run):
         raise ValueError("Нет действующего запуска из main")
 
 
+RELEASE_SCOPES = ("release-plan", "release-approval", "release-apply", "release-staging")
+
+
 def check_policy(env, branches, *, worker=False):
     review = any(rule.get("type") == "required_reviewers" and rule.get("reviewers")
                  for rule in env["protection_rules"])
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
+    if worker and review:
+        raise ValueError("Повторное подтверждение вне release-approval")
     if ((not review and not worker) or env.get("can_admins_bypass") is not False
             or policy.get("custom_branch_policies") is not True
             or branches["total_count"] != 1 or len(rules) != 1
@@ -107,7 +112,7 @@ def public(path):
 def check_environment(scope):
     path = "environments/" + scope
     check_policy(public(path), public(path + "/deployment-branch-policies"),
-                 worker=scope in ("release-plan", "release-apply", "release-staging"))
+                 worker=scope in RELEASE_SCOPES and scope != "release-approval")
 
 
 def candidate(folder, msg, reviewed_schema):

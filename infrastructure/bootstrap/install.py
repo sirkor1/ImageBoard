@@ -162,6 +162,13 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         require(journal["identity"] == identity, "different_install_use_reconcile")
         require(journal["request"] == fingerprint([identity, journal["id"], journal["manifest"], journal["main"]]),
                 "install_manifest_changed")
+    if journal["notes"] is not None and not journal.get("released"):
+        require(journal["main"] == main, "approved_main_changed")
+        retry = journal.get("reserving", False)
+        if not retry:
+            journal["reserving"] = True
+            persist()
+        api.reserve_install(journal["manifest"], retry=retry)
     provision(nodes, journal, persist, demo, settings, profile["peak_bytes"])
     result = {**report, "access": "verified", "stage": "release",
               "version": journal["manifest"]["version"]}

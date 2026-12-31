@@ -315,6 +315,8 @@ def configure(directory, state, hosts, configs, inventory, mode, node, profile, 
         if complete:
             report["release"] = selection["version"]
             report["commit"] = selection["sha"]
+            if "build" in selection:
+                report["build"] = selection["build"]
             report["stage"] = "install"
         if plan_only:
             return {**report, "result": "partial"}

@@ -1,14 +1,13 @@
 """Один запрос Create Release для зафиксированного комплекта. Никаких записей в настройки GitHub."""
 import base64
 import hashlib
-from io import BytesIO
 import json
 import re
 import socket
 import sys
 import time
 from urllib.request import Request, urlopen
-from zipfile import ZipFile
+from zipfile import BadZipFile
 
 from first_access import public
 from inputs import require
@@ -16,7 +15,7 @@ from manifest import ROOT
 from operations import Blocked
 
 sys.path.insert(0, str(ROOT / "scripts/release"))
-from candidate import PREFIX, VERSION
+from candidate import PREFIX, VERSION, next_version
 from images import validate
 from publish import GitHub
 from remote import REPO, REGISTRY, check_policy
@@ -98,24 +97,7 @@ class Promotion(GitHub):
                     "published_manifest")
             notes = None
         else:
-            run = self.request(RUN + selection)
-            require(run["path"] == ".github/workflows/create-release.yml" and run["head_branch"] == "main"
-                    and run["event"] == "workflow_dispatch" and run["conclusion"] == "success"
-                    and str(run["id"]) == selection, "candidate_run")
-            name = f"candidate-{run['head_sha']}-{run['run_attempt']}"
-            matches = self.request(RUN + selection + "/artifacts?name=" + name)["artifacts"]
-            require(len(matches) == 1 and not matches[0]["expired"] and matches[0]["name"] == name,
-                    "candidate_artifact")
-            raw = self.download(f"actions/artifacts/{int(matches[0]['id'])}/zip")
-            with ZipFile(BytesIO(raw)) as archive:
-                require(sorted(archive.namelist()) == ["manifest.json", "notes.md"]
-                        and all(i.file_size <= 1024**2 for i in archive.infolist()), "candidate_files")
-                data = json.loads(archive.read("manifest.json"))
-                notes = archive.read("notes.md").decode()
-            require(data["sha"] == run["head_sha"] and data["run"] == f"https://github.com/{REPO}/actions/runs/{selection}"
-                    and re.fullmatch(VERSION, data["version"], re.ASCII)
-                    and self.ref("heads/" + PREFIX + data["version"]) == data["sha"]
-                    and self.ref("tags/" + data["version"]) is None, "reserved_version")
+            data, notes = self.selected_build(selection)
         validate(data, REGISTRY)
         reviewed = json.loads((ROOT / "infrastructure/release/migrations.json").read_text())
         if restored_schema is None:
@@ -125,6 +107,49 @@ class Promotion(GitHub):
             require(selection.startswith("v") and restored_schema == reviewed
                     and compatible(data["schema"], reviewed), "schema_review")
         return data, notes
+
+    def selected_build(self, selection):
+        import bundle
+        import promote
+        require(re.fullmatch(r"[1-9][0-9]{0,19}(?:/[1-9][0-9]{0,19})?", selection), "candidate_run")
+        run, _, attempt = selection.partition("/")
+        try:
+            record, artifact, _ = promote.select(self, run, attempt,
+                fetch=lambda key: self.download(f"actions/artifacts/{key}/zip"))
+            previous = promote.latest(self, initial=True)
+        except (ValueError, KeyError, TypeError, BadZipFile) as exc:
+            raise Blocked("candidate_artifact") from exc
+        sha = record["sha"]
+        control = self.request("commits/main")["sha"]
+        require(re.fullmatch("[0-9a-f]{40}", control), "main_sha")
+        if sha != control:
+            require(self.request(f"compare/{sha}...{control}")["status"] == "ahead", "build_history")
+        if previous:
+            base = self.ref("tags/" + previous)
+            require(base and re.fullmatch("[0-9a-f]{40}", base) and
+                    self.request(f"compare/{base}...{sha}")["status"] == "ahead", "build_history")
+        names = [entry["ref"].removeprefix("refs/" + prefix)
+                 for prefix in ("heads/" + PREFIX, "tags/")
+                 for entry in self.request("git/matching-refs/" + prefix)]
+        version = next_version(previous, "patch", names)
+        build = promote.build_identity(record, artifact)
+        data = dict(version=version, previousRelease=previous, sha=sha, images=record["images"],
+                    run=f"https://github.com/{REPO}/actions/runs/{run}", reports=record["url"],
+                    control=control, delivery=bundle.revision(bundle.payload(ROOT)), schema=record["schema"],
+                    build=build)
+        return data, f"Первоначальная установка {version}. [Проверки]({record['url']})\n"
+
+    def reserve_install(self, data, *, retry=False):
+        import promote
+        branch = "heads/" + PREFIX + data["version"]
+        current = self.ref(branch)
+        require(not self.ref("tags/" + data["version"]) and
+                promote.latest(self, initial=True) == data["previousRelease"], "reserved_version")
+        if current is None:
+            self.request("git/refs", "POST", {"ref": "refs/" + branch, "sha": data["sha"]})
+        else:
+            require(retry and current == data["sha"], "reserved_version")
+        require(self.ref(branch) == data["sha"], "reserved_version")
 
     def preflight(self, domain, address):
         require({r[4][0] for r in socket.getaddrinfo(domain, 443)} == {address}, "dns_target")

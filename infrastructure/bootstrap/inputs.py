@@ -59,7 +59,7 @@ def check_profile(profile, mode, node):
             and profile["environment"] == "demo", "profile")
     require(type(profile["peak_bytes"]) is int and profile["peak_bytes"] > 0, "peak_bytes")
     if mode == "Install" or "release" in profile:
-        require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+|[1-9][0-9]{0,19}",
+        require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+|[1-9][0-9]{0,19}(?:/[1-9][0-9]{0,19})?",
                              str(profile["release"])), "release")
     hosts = profile["nodes"].copy()
     require(hosts.keys() == set(ROLES.values()), "roles")

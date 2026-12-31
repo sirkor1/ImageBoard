@@ -147,6 +147,8 @@ def confirm(root, data, ids, *, finishing=None):
         if traffic.command("status") != "primary":
             raise ValueError("switch_pending")
         if preview.inspect("image", ids["api"])["Config"]["Labels"].get("io.imageboard.switch") == "1":
+            if not (root / "state/current.json").exists():
+                traffic.check_pair(root, data, ids)
             traffic.public(root, data, "primary")
     return observed
 
@@ -240,7 +242,7 @@ def verified_attempt(state, identity):
     return success
 
 
-def resume(root, data, ids, repository, reviewed_schema):
+def resume(root, data, ids, repository, reviewed_schema, *, verify_only=False):
     state = root / "state"
     started = int(time.time())
     identity = dict(environment=root.name, operation="release", run=data["run"], target=data["version"])
@@ -250,7 +252,7 @@ def resume(root, data, ids, repository, reviewed_schema):
                   for k in ("api", "web"))
     if ((root / "switch.json").exists() or not running
             or current(root, data["images"]["migrator"]) != data["schema"]):
-        if success is not None:
+        if verify_only or success is not None:
             raise ValueError("Состояние изменилось после проверки")
         return deploy(root, data, repository, reviewed_schema=reviewed_schema)
 
@@ -325,6 +327,34 @@ def release(root, directory, data, repository, api=None, *, reviewed_schema=None
     complete(root, data["version"], api)
 
 
+def finish_install(root, data, repository, reviewed):
+    state = root / "state"
+    attempt, marker = state / "attempt.json", state / "initial.json"
+    active = state / "current.json"
+    if ((state / "uncertain.json").exists() or (active.exists() and read(active) != data)
+            or (attempt.exists() and read(attempt) != data)):
+        raise ValueError("Установка не совпадает с состоянием APP")
+    if (state / "schema.json").exists():
+        # После подтверждённого Up повторяем проверку той же пары без повторного DDL.
+        if (not attempt.exists() or not marker.exists() or read(marker) != digest(reviewed)
+                or data["schema"] != reviewed or current(root, data["images"]["migrator"]) != reviewed):
+            raise ValueError("Не подтверждена исходная схема установки")
+        ids = preflight(root, data, repository)
+        actual_pair = actual(root, data)
+        if any(row["ref"] != data["images"][name] or row["id"] != ids[name]
+               for name, row in actual_pair.items()):
+            raise ValueError("На APP уже есть другой выпуск")
+        if not active.exists() and (len(actual_pair) != 2 or any(
+                row["status"] != "running" for row in actual_pair.values())):
+            replace(root, data)
+        proof = resume(root, data, ids, repository, reviewed, verify_only=True)
+    elif active.exists():
+        raise ValueError("Нет схемы подтверждённого выпуска")
+    else:
+        proof = deploy(root, data, repository, reviewed_schema=reviewed, initial=True)
+    save(state / "installation.json", proof)
+
+
 def first_install(request=None):
     """Однократная поставка через тот же deploy, без назначения нового номера."""
     from identity import authenticate
@@ -345,14 +375,7 @@ def first_install(request=None):
         raise ValueError("Другой план установки")
     authenticate("staging", message, "create-release")
     with locked(root):
-        path = root / "state/current.json"
-        if path.exists():
-            if read(path) != data:
-                raise ValueError("На APP уже есть другой выпуск")
-            confirm(root, data, preflight(root, data, repository))
-            return
-        proof = deploy(root, data, repository, reviewed_schema=reviewed, initial=True)
-        save(root / "state/installation.json", proof)
+        finish_install(root, data, repository, reviewed)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--pull-install"]:

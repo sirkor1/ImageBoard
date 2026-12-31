@@ -10,6 +10,7 @@ import yaml
 from lab.trial import access, boot, credentials, connected, keys, report, denied, run
 from lab.boot import LAB, PROFILE, KEYS, command, ssh_key
 from lab.registry import issue, registry
+from lab.build_source import Source
 from lab.services import prepare_images
 from lab.signing import token
 from promotion import Promotion
@@ -84,12 +85,28 @@ fi
         return result
 
 
-def main(owner_key=None, *, app_cpus=2):
+def main(owner_key=None, *, app_cpus=2, first_build=False):
     profile = boot(app_cpus=app_cpus)
     credentials(profile)
     setup(owner_key)
-    data = dict(version="v1.2.3", sha=SHA, images=registry(), run="local",
-                schema=json.loads(Path("../release/migrations.json").read_text()))
+    images = registry()
+    source = Source(images, SHA)
+    if first_build:
+        profile["release"] = "19/2"
+        (PROFILE / "profile.yml").write_text(yaml.safe_dump(profile))
+    else:
+        import hashlib
+        version = profile["release"]
+        source.refs["tags/" + version] = SHA
+        data = dict(version=version, sha=SHA, images=images, run="local",
+                    schema=json.loads(Path("../release/migrations.json").read_text()))
+        files = {"manifest.json": data, "verification.json": dict(result="verified", actualVersion=version)}
+        assets = []
+        for key, (name, value) in enumerate(files.items(), 1):
+            raw = json.dumps(value).encode()
+            source.files[f"releases/assets/{key}"] = raw
+            assets.append(dict(id=key, name=name, digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        source.releases.append(dict(tag_name=version, draft=False, prerelease=False, assets=assets))
     apply = access.Machine.apply_role
 
     def offline(node, phase, **kwargs):
@@ -99,21 +116,30 @@ def main(owner_key=None, *, app_cpus=2):
             prepare_images(node)
 
     with patch.object(Promotion, "preflight", return_value=SHA), \
-            patch.object(Promotion, "bundle", return_value=(data, None)) as bundle, \
+            patch.object(Promotion, "request", side_effect=source.request), \
+            patch.object(Promotion, "download", side_effect=source.files.__getitem__) as download, \
             patch.object(Promotion, "dispatch", side_effect=deliver) as dispatch, \
             patch.object(access.Machine, "apply_role", offline):
-        assert report(profile, True)["result"] == "partial"
+        plan = report(profile, True)
+        assert plan["result"] == "partial" and not source.writes
+        if first_build:
+            assert plan["release"] == "v0.0.1" and plan["build"]["attempt"] == 2
         assert not keys()
         first = report(profile)
         assert first["result"] == "verified" and first["backup"] == "awaiting_first_night"
         print("OK Install", first["version"], first["backup"], flush=True)
+        if first_build:
+            assert source.api().bundle("v0.0.1")[0]["build"] == plan["build"]
+            assert not source.releases[-1]["draft"] and len(source.releases) == 1
+            print("OK Build Candidate, резерв, первый тег и два проверенных вложения", flush=True)
+        calls = download.call_count, source.writes.copy()
         before = snapshot(profile), keys()
         second = report(profile)
         assert second["result"] == "verified" and not second["changes"]
         assert before == (snapshot(profile), keys())
-        assert bundle.call_count == 2 and dispatch.call_count == 1  # План и запуск, затем локальный журнал.
+        assert calls == (download.call_count, source.writes) and dispatch.call_count == 1
         print("OK повтор без перевыпуска, перезапуска, смены томов, ключей и выгрузки")
 
 
 if __name__ == "__main__":
-    main()
+    main(first_build=True)

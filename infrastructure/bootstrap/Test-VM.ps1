@@ -19,7 +19,7 @@ if ($RotateOnly -and (-not $Actions -or $ReleaseOnly -or $Schema)) { throw 'Дл
 if ($ReleaseOnly -and -not $Actions) { throw 'Для -ReleaseOnly укажите -Actions.' }
 if ($Schema -and $Actions) { throw 'Для испытания SQL укажите -Schema без -Actions.' }
 if ($Schema) { $Actions = $true }
-if ($Cached -and -not ($Matrix -or $Actions)) { throw 'Для кэша нужен -Matrix или -Actions.' }
+if ($Cached -and -not ($Matrix -or $Actions -or $Install)) { throw 'Для кэша нужен -Install, -Matrix или -Actions.' }
 if ($Actions -and ($Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB)) {
     throw 'Для приёмки заданий укажите только -Actions.'
 }

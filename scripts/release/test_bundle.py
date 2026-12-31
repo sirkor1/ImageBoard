@@ -25,6 +25,34 @@ class ReleaseFilesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle.revision({**self.data, "../file": ""})
 
+    def test_previous_git_controller_can_be_restored_and_must_be_clean(self):
+        import subprocess
+        repo = self.base / "old"
+        repo.mkdir(mode=0o755)
+        entry = repo / bundle.ENTRY
+        entry.parent.mkdir(parents=True)
+        entry.write_text("#!/bin/sh\nexit 0\n")
+        entry.chmod(0o755)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Lab", "-c", "user.email=lab@example.org",
+                                            *args], cwd=repo, text=True).strip()
+
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-qm", "test")
+        old = git("rev-parse", "HEAD")
+        repo.rename(self.base / old)
+        (self.base / "current").symlink_to(old)
+        self.assertEqual(bundle.current(self.base), old)
+        with patch("bundle.smoke"):
+            bundle.change(self.base, "apply", self.data, self.revision, old)
+            bundle.change(self.base, "rollback", {}, self.revision)
+        self.assertEqual(bundle.current(self.base), old)
+        (self.base / old / bundle.ENTRY).write_text("dirty")
+        with self.assertRaises(ValueError):
+            bundle.current(self.base)
+
     def test_previous_contract_can_be_upgraded_and_restored_but_not_installed(self):
         self.check_previous({"scripts/release/traffic.py"})
         added = {"scripts/release/traffic.py", "infrastructure/release/migrator.yml",

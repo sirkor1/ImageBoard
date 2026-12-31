@@ -73,8 +73,8 @@ def tunnel(name, host, keys):
 
 
 @contextmanager
-def network(name, endpoint, server, private, source):
-    address = VPN[name]
+def network(name, endpoint, server, private, source, *, destination=None):
+    address = destination or VPN[name]
     link = "ib" + name.split("-")[0].lower()
     cmd("ip", "link", "add", link, "type", "wireguard", reason="wireguard_missing")
     try:

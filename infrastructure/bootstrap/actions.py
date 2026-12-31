@@ -122,7 +122,7 @@ def check_receipt(name, result):
 class Remote:
     def __init__(self, name, host, inventory, config, user, key, context, plan, stack):
         self.name, self.config, self.inventory = name, config, inventory
-        self.vpn = dict(address=access.VPN[name], host_key=host["host_key"], user=user)
+        self.vpn = dict(address=host.get("vpn", access.VPN[name]), host_key=host["host_key"], user=user)
         self.key = (key.strip() + "\n").encode()
         self.request = dict(context, node=name, plan=plan)
         self.stack, self.job, self.units = stack, None, []
@@ -218,7 +218,9 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
     require(not demo["domain"].endswith(".example.org"), "domain")
     for name in ALL:
         host = hosts[name]
-        require(set(host) == {"address", "host_key", "server"} and
+        require(set(host) in ({"address", "host_key", "server"}, {"address", "host_key", "server", "vpn"})
+                and host.get("vpn", access.VPN[name]) in (access.VPN[name], {APP: "10.20.0.1",
+                      DB: "10.20.0.20", MON: "10.20.0.30"}[name]) and
                 str(ipaddress.IPv4Address(host["address"])) == host["address"] and
                 re.fullmatch("ssh-ed25519 [a-zA-Z0-9+/]{68}", host["host_key"]) and
                 re.fullmatch("[A-Za-z0-9+/]{43}=", host["server"]), name + ":identity")
@@ -230,7 +232,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key):
         nodes = {}
         for name in ALL:
             host = hosts[name]
-            stack.enter_context(access.network(name, host["address"], host["server"], wg_key, access.CI[user]))
+            stack.enter_context(access.network(name, host["address"], host["server"], wg_key, access.CI[user],
+                                               destination=host.get("vpn")))
             nodes[name] = Remote(name, host, inventory, settings[name], user, ssh_key, context, approved, rights)
         desired = reconcile.desired_files(demo, nodes, files)
 

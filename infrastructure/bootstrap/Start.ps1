@@ -63,6 +63,10 @@ if (-not $Example) {
     $files = @('profile.yml','inventory.yml','keys','state')
     $accessEnabled = Test-Path -LiteralPath (Join-Path $profileDir.FullName 'access.yml')
     if ($accessEnabled) { $files += 'access.yml' }
+    if (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'adoption.yml')) {
+        if ($accessEnabled -or $Mode -ne 'Reconcile') { throw 'Для принятия нужен отдельный профиль Reconcile без access.yml.' }
+        $files += 'adoption.yml'
+    }
     $replaceHost = $Mode -eq 'Replace'
     if ($replaceHost) {
         $files += 'replace.yml'

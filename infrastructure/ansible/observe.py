@@ -81,6 +81,9 @@ def volume(containers, expected, destination, preview=None):
     detached = app and retry == "api" and not mounts
     check(detached or len(mounts) == 1, "volume_consumers")
     row, mount = (None, None) if detached else mounts[0]
+    if mount:
+        check(service(row) == (project + ("-app" if app else "-db"), "api" if app else "database"),
+              "volume_consumer_project")
     info, = json.loads(docker("volume", "inspect", expected))
     folder = Path(info["Mountpoint"])
     check(info["Driver"] == "local" and not info["Options"] and folder.resolve() == folder, "volume_source")
@@ -217,7 +220,13 @@ def collect():
         result["events"] = (history / "events.jsonl").stat().st_size
         result["units"]["nginx"] = settings("nginx", Path("/etc/nginx/conf.d") / (project + ".conf"))
         helper = Path("/usr/local/lib/imageboard-actions/bundle.py")
-        if helper.exists():
+        link = Path("/opt/imageboard/current")
+        if retry == "adopt" and link.is_symlink() and re.fullmatch("[a-f0-9]{40}", link.resolve().name):
+            folder = link.resolve(strict=True)
+            check(folder.parent == link.parent and owner(folder) == "root", "controller_location")
+            result["units"]["delivery"] = dict(digest=folder.name, raw=folder.name, live=True,
+                                                label="", pending=False, checkpoint="")
+        elif helper.exists():
             check(owner(helper) == "root" and not helper.stat().st_mode & 0o022, "delivery_owner")
             result["units"]["delivery"] = json.loads(subprocess.check_output(
                 ["/usr/bin/python3", "-IB", helper, "observe"], timeout=10, stderr=subprocess.DEVNULL))

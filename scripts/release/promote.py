@@ -259,10 +259,11 @@ def main(mode, env):
         plan(api, env)
     elif mode == "reserve":
         reserve(api, approved(api, env)["manifest"], env["EXPECTED"])
-    elif mode == "prepare":
+    elif mode in ("prepare", "preapply"):
         value = approved(api, env)
         reserve(api, value["manifest"], env["EXPECTED"], resume_only=True)
-        save(Path("plan.json"), value)
+        if mode == "prepare":
+            save(Path("plan.json"), value)
     elif mode == "publish":
         meta = api.request("actions/artifacts/" + str(number(env["PROOF_ID"])))
         require(not meta["expired"] and meta["workflow_run"]["id"] == number(env["GITHUB_RUN_ID"]))

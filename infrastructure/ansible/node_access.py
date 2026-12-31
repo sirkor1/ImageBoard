@@ -66,12 +66,22 @@ def wait():
     sys.stdin.buffer.read(1)
 
 
+def grant_deadline(request):
+    start = time.monotonic()
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(minutes=15)
+    if "permit" in request:
+        end = min(end, datetime.fromtimestamp(int(request["permit"].split(":")[0]), timezone.utc))
+    check(end > now)
+    return end.strftime("%Y%m%d%H%M%SZ"), start + (end - now).total_seconds()
+
+
 def grant(request):
     """Единственный короткоживущий ключ исполнителя, отдельный от статических ключей профилей."""
     RUNTIME.mkdir(mode=0o755, exist_ok=True)
     with (RUNTIME / "lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y%m%d%H%M%SZ")
+        expires, until = grant_deadline(request)
         authorized = RUNTIME / "ib_job"
         permission = PERMISSION
         info = RUNTIME / "grant.json"
@@ -79,7 +89,7 @@ def grant(request):
         try:
             authorized.unlink(missing_ok=True)
             ctx = dict(node=request["node"], plan=request["plan"], units=request["units"],
-                       pid=os.getpid(), deadline=time.monotonic() + 900)
+                       pid=os.getpid(), deadline=until)
             info.write_text(json.dumps(ctx))
             info.chmod(0o600)
             permission.write_text(f"ib_job ALL=(root) NOTAFTER={expires} NOPASSWD: {executable}\n")

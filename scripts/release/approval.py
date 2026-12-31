@@ -29,8 +29,12 @@ def fetch(read, path):
     try:
         return read(path)
     except HTTPError as exc:
-        if exc.code in (403, 429):
-            raise ValueError("Лимит или отказ GitHub API. Дождитесь доступности и повторите задание") from None
+        headers = exc.headers or {}
+        if exc.code == 429 or (exc.code == 403 and (
+                headers.get("Retry-After") or headers.get("X-RateLimit-Remaining") == "0")):
+            raise ValueError("Лимит GitHub API. Дождитесь доступности и повторите задание") from None
+        if exc.code in (401, 403):
+            raise ValueError("GitHub API запретил запрос. Проверьте права задания") from None
         raise ValueError("GitHub API недоступен. Сверьте Release Status перед повтором") from None
     except (OSError, ValueError):
         raise ValueError("Нет ответа GitHub API. Сверьте Release Status перед повтором") from None

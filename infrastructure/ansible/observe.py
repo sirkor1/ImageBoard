@@ -118,7 +118,14 @@ def settings(unit, path, row=None):
         if live:
             active = Path("/proc") / str(row["State"]["Pid"]) / "root" / mount["Destination"][1:]
             live = regular(active).replace(b"\r\n", b"\n") == content and active.samefile(path)
+    closed = pending.with_suffix(".closed")
+    completion = {}
+    if retry == "consumers" and closed.exists():
+        record = json.loads(regular(closed))
+        check(owner(closed) == "root" and set(record) == {"plan", "checkpoint", "decision", "raw"}, "receipt")
+        completion["closed"] = digest(json.dumps(record, sort_keys=True).encode())
     return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state,
+                **completion,
                 held=json.loads(regular(pending)).get("held", "") if state else "")
 
 
@@ -358,6 +365,15 @@ def collect():
         if retry == "consumers":
             result["application"] = digest(regular(history / "current.json"))
             result["release_run"] = current.get("run", "")
+            check(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", current["version"]), "release_version")
+            folder = history / "verified" / current["version"]
+            if (folder / "verification.json").exists():
+                proof = json.loads(regular(folder / "verification.json"))
+                if (proof.get("result") == "verified" and proof.get("run") == result["release_run"]
+                        and proof.get("actualVersion") == current["version"]
+                        and json.loads(regular(folder / "manifest.json")) == current):
+                    data = dict(manifest=current, notes=regular(folder / "notes.md").decode())
+                    result["verified_plan"] = digest(json.dumps(data, sort_keys=True).encode())
             if pending.exists() and not preview and current["version"] != result["publishing"]:
                 result["failed_request"] = failed_request(history, current["version"], json.loads(regular(pending)))
             check(not (root / "switch.json").exists(), "unfinished_switch")

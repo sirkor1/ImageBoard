@@ -48,6 +48,19 @@ class ActionsTests(unittest.TestCase):
         execute.assert_not_called()
         self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": "input_or_io"})
 
+    def test_ephemeral_key_and_sudo_expire_with_the_parent_permit(self):
+        from datetime import datetime, timezone
+        from node_access import grant_deadline
+        now = datetime.fromtimestamp(1800000000, timezone.utc)
+        with patch("node_access.datetime", wraps=datetime) as clock, patch("node_access.time.monotonic", return_value=7):
+            clock.now.return_value = now
+            self.assertEqual(grant_deadline({})[1], 907)
+            expiry, limit = grant_deadline(dict(permit="1800000003:"+"a"*64))
+            self.assertEqual(limit, 10)
+            self.assertEqual(expiry, datetime.fromtimestamp(1800000003, timezone.utc).strftime("%Y%m%d%H%M%SZ"))
+            with self.assertRaises(ValueError):
+                grant_deadline(dict(permit="1800000000:"+"a"*64))
+
     def test_apply_receives_the_reviewed_fingerprint_and_no_reusable_keys_in_child_environment(self):
         env = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
                    GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,

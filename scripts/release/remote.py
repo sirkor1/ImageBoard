@@ -354,6 +354,8 @@ def dispatch(scope, msg):
         # Общедоступные метаданные. Отказ API останавливает операцию до любых изменений.
         try:
             authenticate(scope, msg, workflow(msg))
+        except (URLError, TimeoutError, ConnectionError):
+            raise
         except Exception as exc:
             raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)

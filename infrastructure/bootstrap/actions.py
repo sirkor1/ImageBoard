@@ -215,7 +215,10 @@ class Remote:
         if options["change_unit"] == "delivery":
             import bundle
             return dict(options, files=bundle.payload(ROOT))
-        return dict(options, hold_plan=self.hold_plan)
+        bound = dict(options, hold_plan=self.hold_plan)
+        if getattr(self, "resolution", ""):
+            bound["resolution"] = self.resolution
+        return bound
 
     @contextmanager
     def authorized(self):
@@ -301,6 +304,15 @@ def receipt(context, plan, target, changes, facts):
                 application=facts[APP]["application"])
 
 
+def resolve(context, ticket, app, decision):
+    # Потеря ответа SSH не определяет, какая версия работает.
+    if decision == "resolve":
+        decision = "commit" if app["version"] == ticket["target"] else "restore"
+    if decision == "commit" and app["version"] == ticket["target"]:
+        require(app.get("verified_plan") == context["candidate"], "settlement_proof")
+    return decision
+
+
 def settlement(context, plan, ticket, facts, decision):
     require(context["workflow"] == "create-release" and ticket["binding"] == release_binding(context, plan)
             and decision in ("restore", "commit") and ticket["target"] != ticket["previous"]
@@ -321,13 +333,23 @@ def settlement(context, plan, ticket, facts, decision):
     targets = [(n, u, s) for n, u, s in reconcile.TARGETS if u != "forward"]
     selected = [(r["node"], r["unit"], r["service"]) for r in ticket["units"]]
     held = [(n, u, s) for n, u, s in targets if facts[n]["units"].get(u, {}).get("held")]
-    require(selected and selected == held, "settlement_targets")
+    require(selected and selected == [t for t in targets if t in selected] and set(held) <= set(selected),
+            "settlement_targets")
+    remaining = []
     for item in ticket["units"]:
         current = facts[item["node"]]["units"][item["unit"]]
+        if not current["pending"] and not current.get("held"):
+            expected = dict(plan=plan, checkpoint=item["checkpoint"], decision=decision, raw=current["raw"])
+            require(current.get("closed") == fingerprint(expected) and current["live"] and
+                    current["digest"] == item["after" if commit else "before"] and
+                    (not commit or current["label"] == item["label"]), "settlement_targets")
+            continue
         require(current.get("held") == plan and current["live"] and current["pending"]
                 and current["checkpoint"] == item["checkpoint"]
-                and current["digest"] == item["after"] and current["label"] == item["label"], "stale_checkpoint")
-    return ticket["units"]
+                and ((current["digest"] == item["after"] and current["label"] == item["label"])
+                     or (not commit and current["digest"] == item["before"])), "stale_checkpoint")
+        remaining.append(item)
+    return remaining
 
 
 def settle(nodes, demo, before, desired, items, decision, snapshot, guard):
@@ -406,7 +428,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                 reconcile.check_consumers(node, checked, mounted)
             require(all(remote.current_baseline for remote in nodes.values()),
                     next((m.separate for m in nodes.values() if m.separate), "operator_baseline"))
-            require(not current[APP].get("publishing") or decision in ("commit", "restore"), "unfinished_release")
+            require(not current[APP].get("publishing") or decision in ("commit", "restore", "resolve"), "unfinished_release")
             return current
 
         before = snapshot()
@@ -428,10 +450,12 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         resumed = False
         proposed = None
         if decision:
+            decision = resolve(context, ticket, before[APP], decision)
             items = settlement(context, approved, ticket, before, decision)
             check = reconcile.build_plan(desired, before, inputs, versions)["changes"]
             require([(i["node"], i["unit"], i["after"]) for i in check] ==
-                    [(i["node"], i["unit"], i["after"]) for i in items], "settlement_drift")
+                    [(i["node"], i["unit"], i["after"]) for i in
+                     (ticket["units"] if decision == "restore" else items)], "settlement_drift")
             plan = dict(fingerprint=approved, changes=items)
         else:
             require(not release or before[APP]["version"] != release, "release_already_active")
@@ -445,10 +469,11 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                 resumed = completed_apply(review, before, inputs, versions, plan, approved)
         checkpoint = None
         if not planning:
-            require((admitted and not decision) or (approved == plan["fingerprint"] and plan["changes"]), "stale_plan")
+            require((admitted and not decision) or (approved == plan["fingerprint"] and (decision or plan["changes"])), "stale_plan")
             for item in ([] if resumed else plan["changes"]):
                 remote = nodes[item["node"]]
                 remote.hold_plan = approved if release else ""
+                remote.resolution = decision
                 options = remote.bind(reconcile.change_options(item, before, desired, "apply"))
                 nodes[item["node"]].units[item["unit"]] = limited.fingerprint(options)
 
@@ -488,7 +513,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                   "delivery": ("APP · проверка команды", "до активации вернуть каталог, затем оставить проверенный")})
         token = fingerprint(proposed) if proposed else (plan["fingerprint"] if planning else approved)
         return dict(fingerprint=token, review=proposed, resumed=resumed, result="planned" if planning else "verified",
-                    settlement=checkpoint, inputs=fingerprint(expected),
+                    settlement=checkpoint, resolution=decision, inputs=fingerprint(expected),
                     checked={node: fingerprint(data) for node, data in expected.items()},
                     changes=[dict({k: item[k] for k in ("node", "service", "action", "before", "after") if k in item},
                                   dependency=routes[item["unit"]][0], recovery=routes[item["unit"]][1])

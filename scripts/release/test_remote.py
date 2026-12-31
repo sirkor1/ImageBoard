@@ -52,6 +52,13 @@ class Remote(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote.parse(data["target"], "imageboard", encoded(data))
 
+    def test_check_worker_environment_before_connecting(self):
+        with patch("sys.argv", ["check_environments.py", "--scope", "staging"]), \
+                patch.dict("os.environ", IB_PERMIT="1"*10+":"+"a"*64), \
+                patch.object(check_environments, "check_environment") as check:
+            self.assertEqual(check_environments.main(), 0)
+            check.assert_called_once_with("release-staging")
+
     def test_runner_checks_only_the_selected_environment_and_fails_closed(self):
         with patch("sys.argv", ["check_environments.py", "--scope", "infra-plan"]), \
                 patch.object(check_environments, "check_environment") as check:

@@ -29,7 +29,14 @@ jq -e --arg expected "$IB_APPROVED" '
   (if $expected == "" then .result == "planned" else .result == "verified" and .fingerprint == $expected end)
 ' "$report" >/dev/null
 jq -r '"fingerprint=\(.fingerprint)\nchanged=\(.changes | length > 0)\nheld=\(.settlement != null)"' "$report" >>"$GITHUB_OUTPUT"
+if [[ "$IB_WORKFLOW" == create-release && "$IB_SCOPE" == infra-plan ]]; then
+    fingerprint=$(jq -er .fingerprint "$report")
+    combined=$(printf 'staging:%s:%s' "$IB_CANDIDATE" "$fingerprint" | sha256sum | cut -d' ' -f1)
+    echo "combined=$combined" >> "$GITHUB_OUTPUT"
+    echo "Общий план staging · $combined" >> "$GITHUB_STEP_SUMMARY"
+fi
 jq -cr 'if .review then "review=" + (.review|tojson) else "review=" end' "$report" >>"$GITHUB_OUTPUT"
+jq -r '"resolution=" + .resolution' "$report" >>"$GITHUB_OUTPUT"
 jq -cr 'if .settlement then "settlement=" + (.settlement|tojson) else "settlement=" end' "$report" >>"$GITHUB_OUTPUT"
 jq -r '"### demo · \(.result)\n\nПлан " + .fingerprint + "\nЦелевые входы " + .inputs + "\n\nИзменений \(.changes|length)",
        (.checked | to_entries[] | "- \(.key) · целевая ревизия · \(.value)"),

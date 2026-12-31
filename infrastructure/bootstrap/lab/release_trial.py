@@ -191,9 +191,10 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
     from datetime import datetime, timezone
     issued = int(time.time()) - 10
+    from identity import combined
     infrastructure = "7"*64
     permit = str(issued+7200)+":"+infrastructure
-    job = dict(name="release-approved-" + digest(plan) + "-" + infrastructure,
+    job = dict(name="release-approved-" + combined(digest(plan), infrastructure),
                run_id=run, head_sha=control, conclusion="success",
                completed_at=datetime.fromtimestamp(issued, timezone.utc).isoformat())
     entries[PREFIX+f"actions/runs/{run}/jobs?filter=all&per_page=100"] = dict(total_count=1, jobs=[job])

@@ -240,6 +240,7 @@ def release_permit():
     from datetime import datetime, timezone
     from lab import status_trial
     import approval
+    from identity import combined
     assert ROOT.is_relative_to(Path("/tmp"))
     location = ROOT / "infrastructure/monitoring/agent.yml"
     original = location.read_text()
@@ -259,7 +260,7 @@ def release_permit():
                 assert bool(report["changes"]) == (index == 0)
                 url = "actions/runs/" + run_id
                 jobs = url + "/jobs?filter=all&per_page=100"
-                job = dict(name="release-approved-" + context["candidate"] + "-" + plan,
+                job = dict(name="release-approved-" + combined(context["candidate"], plan),
                            run_id=int(run_id), head_sha=context["sha"], conclusion="success",
                            completed_at=datetime.now(timezone.utc).isoformat())
                 entries[status_trial.PREFIX+jobs] = dict(total_count=1, jobs=[job])
@@ -285,8 +286,14 @@ def release_permit():
                         repeat = invoke(plan, context=retry, **args)
                         assert repeat["resumed"] and repeat["settlement"] == change["settlement"]
                         assert frozen == snapshot()
-                        assert invoke(plan, context=retry, release=release, ticket=repeat["settlement"],
-                                      decision="restore")["result"] == "verified"
+                        closed = invoke(plan, context=retry, release=release, ticket=repeat["settlement"],
+                                        decision="resolve")
+                        assert closed["resolution"] == "restore" and closed["result"] == "verified"
+                        frozen = snapshot()
+                        repeated = invoke(plan, context=retry, release=release, ticket=repeat["settlement"],
+                                          decision="resolve")
+                        assert not repeated["changes"] and repeated["resolution"] == "restore"
+                        assert frozen == snapshot()
                         print("OK отказ без допуска, повтор после Apply без рестарта и возврат", flush=True)
                 assert_revoked()
                 print("OK запуск", run_id, "проверен на трёх узлах", flush=True)

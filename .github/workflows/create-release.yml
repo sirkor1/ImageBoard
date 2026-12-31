@@ -130,6 +130,7 @@ jobs:
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     permissions:
       contents: read
+      actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
     with:
@@ -140,9 +141,9 @@ jobs:
       apply: false
 
   approve:
-    name: release-approved-${{ needs.plan.outputs.checksum }}-${{ needs.inspect.outputs.fingerprint }}
+    name: release-approved-${{ needs.inspect.outputs.combined }}
     needs: [plan, inspect]
-    if: needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != ''
+    if: needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != '' && needs.inspect.outputs.combined != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: release-approval
@@ -213,6 +214,7 @@ jobs:
       release: ${{ needs.plan.outputs.version }}
       approved: ${{ needs.inspect.outputs.fingerprint }}
       review: ${{ needs.inspect.outputs.review }}
+      plan_id: ${{ needs.plan.outputs.artifact }}
       apply: true
 
   incomplete:
@@ -290,15 +292,17 @@ jobs:
       release: ${{ needs.plan.outputs.version }}
       approved: ${{ needs.configure.outputs.fingerprint }}
       settlement: ${{ needs.configure.outputs.settlement }}
-      decision: ${{ needs.deploy.result == 'success' && 'commit' || 'restore' }}
+      decision: ${{ needs.deploy.result == 'success' && 'commit' || 'resolve' }}
       apply: true
 
   confirmed:
     name: configuration-confirmed-${{ needs.plan.outputs.checksum }}
     needs: [plan, configure, deploy, settle]
     if: >-
-      !cancelled() && needs.deploy.result == 'success' &&
-      (needs.configure.outputs.settlement == '' || needs.settle.result == 'success')
+      !cancelled() && needs.configure.outputs.verified == 'true' &&
+      ((needs.configure.outputs.settlement == '' && needs.deploy.result == 'success') ||
+       (needs.configure.outputs.settlement != '' && needs.settle.result == 'success' &&
+        needs.settle.outputs.verified == 'true' && needs.settle.outputs.resolution == 'commit'))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions: {}
@@ -332,6 +336,7 @@ jobs:
           APPROVE: ${{ needs.approve.result }}
           RESERVE: ${{ needs.reserve.result }}
           APPLY: ${{ needs.configure.result }}
+          VERIFIED: ${{ needs.configure.outputs.verified }}
           DEPLOY: ${{ needs.deploy.result }}
           SETTLE: ${{ needs.settle.result }}
           CONFIRM: ${{ needs.confirmed.result }}
@@ -345,7 +350,7 @@ jobs:
               echo "Нет подтверждённого плана. Сверьте входы и защиту окружения."
             elif [[ "$CONFIG/$RESERVE" == false/* && "$RESERVE" != success ]]; then
               echo "Резерв не подтверждён. Повторите неуспешные задания этого запуска в пределах срока допуска."
-            elif [[ "$APPLY" != success ]]; then
+            elif [[ "$APPLY" != success || "$VERIFIED" != true ]]; then
               echo "Нет квитанции настройки. Проверьте причину в Direct Ansible и повторите задание с тем же планом."
             elif [[ "$CONFIG" == true ]]; then
               echo "Настройки проверены. Версия не менялась."

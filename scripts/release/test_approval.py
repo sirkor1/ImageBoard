@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 import approval
+from identity import combined
 import promote
 
 
@@ -16,7 +17,7 @@ class Gate(unittest.TestCase):
                            GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA="d"*40, GITHUB_RUN_ATTEMPT="2",
                            IB_CANDIDATE="a"*64, IB_APPROVED="b"*64, IB_ENVIRONMENT="staging")
-        self.job = dict(name="release-approved-"+"a"*64+"-"+"b"*64, run_id=11, head_sha="d"*40,
+        self.job = dict(name="release-approved-"+combined("a"*64, "b"*64), run_id=11, head_sha="d"*40,
                         conclusion="success", completed_at=datetime.fromtimestamp(self.now, timezone.utc).isoformat())
         self.run = dict(id=11, path=".github/workflows/create-release.yml", event="workflow_dispatch",
                         head_branch="main", head_sha="d"*40, run_attempt=2, status="in_progress")
@@ -71,6 +72,11 @@ class Gate(unittest.TestCase):
                 approval.authorize(Mock(side_effect=error), self.inputs, self.now)
             self.assertNotIn("secret", str(problem.exception))
             self.assertIn("API", str(problem.exception))
+            if isinstance(error, HTTPError):
+                self.assertIn("Лимит" if error.code == 429 else "запретил", str(problem.exception))
+        limited = HTTPError("secret", 403, "", {"X-RateLimit-Remaining":"0"}, None)
+        with self.assertRaisesRegex(ValueError, "Лимит"):
+            approval.authorize(Mock(side_effect=limited), self.inputs, self.now)
 
     def test_three_staging_workflows_queue_without_eviction(self):
         folder = Path(__file__).resolve().parents[2] / ".github/workflows"

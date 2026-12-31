@@ -81,6 +81,15 @@ class Workflows(unittest.TestCase):
             job = jobs(name)["configure"]
             self.assertEqual(job["uses"], "./.github/workflows/direct-ansible.yml")
             self.assertNotIn("secrets", job)
+        levels = {"none": 0, "read": 1, "write": 2}
+        for parent in ("infrastructure", "create-release"):
+            for name, caller in jobs(parent).items():
+                if caller.get("uses") != "./.github/workflows/direct-ansible.yml":
+                    continue
+                for target in direct.values():
+                    for field, mode in target["permissions"].items():
+                        self.assertGreaterEqual(levels[caller["permissions"].get(field, "none")],
+                                                levels[mode], (parent, name, field))
         deploy = jobs("create-release")["deploy"]
         self.assertIn("configure", deploy["needs"])
         self.assertIn("needs.configure.outputs.verified", deploy["if"])

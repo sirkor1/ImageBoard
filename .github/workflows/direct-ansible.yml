@@ -23,6 +23,9 @@ on:
       settlement:
         type: string
         default: ''
+      plan_id:
+        type: string
+        default: ''
       review:
         type: string
         default: ''
@@ -30,6 +33,10 @@ on:
         type: string
         default: ''
     outputs:
+      combined:
+        value: ${{ jobs.plan.outputs.combined }}
+      resolution:
+        value: ${{ jobs.apply.outputs.resolution }}
       review:
         value: ${{ jobs.plan.outputs.review }}
       settlement:
@@ -62,6 +69,7 @@ jobs:
       id-token: write
     outputs:
       review: ${{ steps.report.outputs.review }}
+      combined: ${{ steps.report.outputs.combined }}
       fingerprint: ${{ steps.report.outputs.fingerprint }}
       changed: ${{ steps.report.outputs.changed }}
     steps:
@@ -93,7 +101,7 @@ jobs:
       ((inputs.caller == 'infrastructure' && inputs.decision == '' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true') ||
        (inputs.caller == 'create-release' && inputs.approved != '' && inputs.review != '' && inputs.decision == '') ||
        (inputs.caller == 'create-release' && inputs.release != '' && inputs.approved != '' &&
-        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'restore')))
+        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'resolve')))
     runs-on: ubuntu-24.04
     environment: ${{ inputs.caller == 'create-release' && 'release-apply' || 'infra-apply' }}
     timeout-minutes: 25
@@ -102,6 +110,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      resolution: ${{ steps.report.outputs.resolution }}
       held: ${{ steps.report.outputs.held }}
       settlement: ${{ steps.report.outputs.settlement }}
       fingerprint: ${{ steps.report.outputs.fingerprint }}
@@ -111,6 +120,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
       - name: Проверить допуск и срок
         if: inputs.caller == 'create-release'
@@ -120,6 +130,13 @@ jobs:
           IB_CANDIDATE: ${{ inputs.candidate }}
           IB_APPROVED: ${{ inputs.approved }}
         run: python3 -B scripts/release/approval.py check
+      - name: Сверить резерв и базу перед изменением узлов
+        if: inputs.caller == 'create-release' && inputs.release != '' && inputs.decision == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.candidate }}
+          PLAN_ID: ${{ inputs.plan_id }}
+        run: python3 -B scripts/release/promote.py preapply
       - id: report
         env:
           IB_SCOPE: infra-apply

@@ -34,6 +34,10 @@ def credential_scope(scope, command, workflow):
     raise ValueError("Область разрешения не совпадает")
 
 
+def combined(candidate, plan):
+    return hashlib.sha256(("staging:" + candidate + ":" + plan).encode()).hexdigest()
+
+
 def latest_jobs(batch, name):
     # Re-run failed jobs не выполняет заново успешное подтверждение.
     # Не путать отсутствие задания в текущей попытке и его явный отказ.
@@ -43,7 +47,7 @@ def latest_jobs(batch, name):
 
 
 def deadline(batch, run, sha, candidate, plan, now):
-    name = "release-approved-" + candidate + "-" + plan
+    name = "release-approved-" + combined(candidate, plan)
     jobs = latest_jobs(batch, name)
     if (batch["total_count"] != len(batch["jobs"]) or len(jobs) != 1
             or jobs[0]["run_id"] != int(run) or jobs[0]["head_sha"] != sha

@@ -197,3 +197,44 @@ class Recovery(unittest.TestCase):
             self.recover()
         self.assertTrue(self.pending.exists())
         self.assertEqual(remote.status(self.root, "11")["next"], "publish")
+
+    def test_interrupted_confirmation_allows_only_the_original_manual_return(self):
+        self.new["build"] = {"id": 7}
+        self.prepare(self.new)
+        plan = read(self.pending)["plan"]
+        source = dict(id=11, status="completed", conclusion="cancelled", head_branch="main",
+                      path=".github/workflows/create-release.yml", event="workflow_dispatch")
+        job = dict(run_id=11, run_attempt=1, name="configuration-confirmed-" + plan, conclusion="skipped")
+        api = {"actions/runs/11": source, "actions/runs/11/jobs?filter=all&per_page=100":
+               dict(total_count=1, jobs=[job])}
+        self.replace.reset_mock()
+        self.migrate.reset_mock()
+        self.actual.return_value = {k: dict(ref=self.new["images"][k], id="3", status="running")
+                                    for k in self.ids}
+
+        def abort(run="12"):
+            return rollback(self.root, self.live["version"], REPO, PREFIX+run, failed_run="11",
+                            delivery=self.live["delivery"], github=api.__getitem__)
+
+        for row, changes in ((source, dict(status="in_progress")), (source, dict(id=15)),
+                             (job, dict(conclusion="success")), (source, dict(conclusion="success"))):
+            with patch.dict(row, changes), self.assertRaises(ValueError):
+                abort()
+        with patch.object(deploy, "current", return_value={"unknown": {"risk": "breaking"}}), self.assertRaises(ValueError):
+            abort()
+        self.replace.assert_not_called()
+        self.assertTrue(self.pending.exists())
+        with patch.object(Path, "unlink", side_effect=OSError("lost response")), self.assertRaises(OSError):
+            abort()
+        self.actual.return_value = self.original
+        history = self.journal.read_bytes()
+        with self.assertRaises(ValueError):
+            abort("14")
+        abort()
+        abort()
+        self.assertEqual(self.journal.read_bytes(), history)
+        self.assertEqual(read(self.state / "current.json"), self.live)
+        self.assertEqual(remote.status(self.root, "11")["stage"], "aborted")
+        self.assertFalse(self.pending.exists())
+        self.replace.assert_called_once()
+        self.migrate.assert_not_called()

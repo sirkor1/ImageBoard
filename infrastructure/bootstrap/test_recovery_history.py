@@ -29,7 +29,7 @@ class PublishedHistory(unittest.TestCase):
         keys = self.root / "volumes/keys/_data"
         keys.mkdir(parents=True)
         (keys / "key-11111111-1111-1111-1111-111111111111.xml").write_text("<key/>")
-        self.data = dict(version="v1.2.4", sha="1"*40, schema={"bootstrap/1": {"risk": "expand"}},
+        self.data = dict(version="v1.2.4", sha="1"*40, delivery="f"*64, schema={"bootstrap/1": {"risk": "expand"}},
                          run="https://github.com/sirkor1/ImageBoard/actions/runs/157")
         self.input = self.root / "input"
         self.input.mkdir()
@@ -184,7 +184,37 @@ class PublishedHistory(unittest.TestCase):
                 with self.assertRaises(Blocked):
                     recovery.validate(bundle, self.data)
 
-    def test_expanded_schema_requires_a_matching_published_manifest(self):
+    def test_verified_then_cancelled_release_is_recoverable_without_publication(self):
+        import rollback
+        newer = dict(self.data, version="v1.2.5", previousRelease=self.data["version"],
+                     run=self.data["run"] + "1", control="d"*40, build={"id": 7},
+                     images={"api": "api", "web": "web"}, schema=self.data["schema"] | {"posts/2": {"risk": "expand"}})
+        save(self.input / "manifest.json", newer)
+        save(self.state / "schema.json", newer["schema"])
+        api = {"releases/latest": dict(tag_name=self.data["version"]),
+               "actions/runs/1571": dict(id=1571, run_attempt=1, status="completed", conclusion="cancelled",
+                                         head_branch="main", head_sha=newer["control"], event="workflow_dispatch",
+                                         path=".github/workflows/create-release.yml"),
+               "actions/runs/1571/jobs?filter=all&per_page=100": dict(total_count=0, jobs=[])}
+        live = {k: dict(ref=v) for k, v in newer["images"].items()}
+        with patch.object(deploy, "preflight"), patch.object(deploy, "actual", return_value=live), \
+                patch.object(deploy, "migrate"), patch.object(deploy, "replace"), patch.object(deploy, "validate"), \
+                patch.object(deploy, "confirm", return_value=live), redirect_stdout(StringIO()), \
+                patch.object(deploy, "rollback_schema", return_value=newer["schema"]):
+            deploy.prepare(self.root, self.input, newer, "registry")
+            rollback.rollback(self.root, self.data["version"], "registry", self.data["run"] + "2",
+                              failed_run="1571", delivery=self.data["delivery"], github=api.__getitem__)
+        recovery.validate(self.snapshot(), self.data)
+        self.assertFalse((self.state / "published/v1.2.5.json").exists())
+        for path, value in (("published/v1.2.5.json", json.dumps(newer)),
+                            ("verified/v1.2.5/notes.md", "other"), ("verified/v1.2.5/verification.json", "{}")):
+            bundle = self.snapshot()
+            bundle["history"][path] = value
+            bundle["sum"] = fingerprint([bundle["keys"], bundle["history"]])
+            with self.subTest(path=path), self.assertRaises(Blocked):
+                recovery.validate(bundle, self.data)
+
+    def test_expanded_schema_requires_a_matching_verified_manifest(self):
         expanded = self.data["schema"] | {"posts/2": {"risk": "expand"}}
         save(self.state / "schema.json", expanded)
         with self.assertRaises(Blocked):

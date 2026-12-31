@@ -171,7 +171,7 @@ def rollback_schema(root, attempt):
     return current(root, image)
 
 
-def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
+def deploy(root, data, repository, rollback_run=None, *, failed_run=None, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
@@ -208,6 +208,8 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             save(state / "current.json", data)
         event["result"] = "verified"
         event["actualVersion"] = data["version"]
+        if rollback_run and failed_run:
+            event.update(failedRun=failed_run, source=latest["version"])
     finally:
         if "actual" not in event:
             try:

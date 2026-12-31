@@ -49,7 +49,7 @@ def cancel_verified(root, data, repository, run, request, recovery, github):
         recovery = dict(version=data["version"], run=run)
         save(deploy.request_path(state, failed), dict(request, recovery=recovery))
     require(recovery["version"] == data["version"] and recovery["run"] == run and previous in (active, data))
-    return perform(root, data, repository, run)
+    return perform(root, data, repository, run, failed_run=failed)
 
 
 def recover(root, data, repository, run, failed_run, delivery, github):
@@ -161,18 +161,18 @@ def rollback(root, version, repository, run, *, failed_run=None, delivery=None, 
     return perform(root, data, repository, run)
 
 
-def perform(root, data, repository, run):
+def perform(root, data, repository, run, *, failed_run=None):
     proof = deploy.verified_attempt(root / "state", dict(
         operation="rollback", target=data["version"], run=run, environment=root.name))
     if proof is not None:
-        require(read(root / "state/current.json") == data)
+        require(proof.get("failedRun") == failed_run and read(root / "state/current.json") == data)
         ids = deploy.preflight(root, data, repository, rollback=True)
         require(deploy.confirm(root, data, ids) == proof["actual"])
         return proof
     if (root / "switch.json").exists():
         import traffic
         traffic.begin(root, data, run)
-    return deploy.deploy(root, data, repository, rollback_run=run)
+    return deploy.deploy(root, data, repository, rollback_run=run, failed_run=failed_run)
 
 
 if __name__ == "__main__":

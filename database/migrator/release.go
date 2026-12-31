@@ -57,7 +57,7 @@ func release(ctx context.Context, root, mode string) error {
 		return inspect(ctx, phases, connections)
 	}
 	if mode == "release" {
-		return withDumpGuard(ctx, os.Getenv("IMAGEBOARD_DSN_BOOTSTRAP"), func(ctx context.Context) error {
+		return withDumpGuard(ctx, os.Getenv("IMAGEBOARD_DSN_BOOTSTRAP"), false, func(ctx context.Context) error {
 			return migrateRelease(ctx, root, phases, connections, mode)
 		})
 	}
@@ -78,7 +78,7 @@ func migrateRelease(ctx context.Context, root string, phases []string, connectio
 	case "release":
 		// Только после проверки историй всех фаз разрешены GRANT и Up.
 		if len(plan.Pending) > 0 && backupWindow(time.Now()) {
-			return fmt.Errorf("окно выгрузки PostgreSQL, повторите после 02:05 UTC")
+			return errBackupDeferred
 		}
 	default:
 		return fmt.Errorf("неизвестный режим выпуска")

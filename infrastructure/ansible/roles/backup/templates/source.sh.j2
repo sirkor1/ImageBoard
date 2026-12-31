@@ -28,7 +28,7 @@ if [[ "$request" =~ ^ack\ ([0-9]{19}-[a-f0-9]{64})$ ]]; then
     echo OK
     exit
 fi
-[[ "$request" == scheduled || "$request" == retry ]] || exit 75
+[[ "$request" =~ ^scheduled\ [1-9][0-9]{9}$ || "$request" == retry ]] || exit 75
 send_archive() {
     [[ "$1" =~ ^[0-9]{19}-[a-f0-9]{64}\.dump\.age$ && ! -L "$1" ]]
     printf 'IB1 %s\n' "${1%.dump.age}"
@@ -47,6 +47,17 @@ fi
 # Сохраняем совместимость с переносом целых секунд при замене DB.
 # Дополнительная отметка защищает границу в долях секунды и потерю журнала.
 now=$(date +%s%N)
+peer=${request#scheduled }
+skew=$(( now / 1000000000 - peer ))
+(( skew >= -30 && skew <= 30 )) || exit 75
+# /run очищается при старте ОС. В пределах одной загрузки одного скачка UTC
+# недостаточно для новой попытки, даже если изменились часы обоих узлов.
+tick=/run/imageboard-dump.uptime
+uptime_cs() {
+    local up rest
+    read -r up rest < /proc/uptime
+    printf '%d' "$((10#${up/./}))"
+}
 last=0
 if [[ -f "$stamp" ]]; then
     previous=$(cat "$stamp")
@@ -62,6 +73,12 @@ elif [[ -e attempt || -e acknowledged || -L "$stamp" ]]; then
 fi
 (( now >= last - 1000000000 )) || exit 75
 left=$(( last + 86400000000000 - now ))
+if [[ -f "$tick" ]]; then
+    read -r boot_start < "$tick"
+    [[ "$boot_start" =~ ^[0-9]{1,14}$ ]] || exit 75
+    monotonic=$(( (boot_start + 8640001 - $(uptime_cs)) * 10000000 ))
+    if (( monotonic > left )); then left=$monotonic; fi
+fi
 if (( left > 0 )); then
     # Для короткого сдвига дожидаемся границы. После позднего запуска таймер
     # повторит только проверку допуска, без многочасового соединения SSH.
@@ -93,6 +110,9 @@ if ! probe 'SELECT pg_try_advisory_lock(4962560060);' ||
 fi
 now=$(date +%s%N)
 (( now - last >= 86400000000000 )) || exit 75
+uptime_cs > "$tick.tmp"
+echo >> "$tick.tmp"
+mv "$tick.tmp" "$tick"
 printf '%s\n' "$now" > attempt.tmp
 mv attempt.tmp attempt
 printf '%s\n' "$(( now / 1000000000 ))" > "$stamp.tmp"
@@ -106,7 +126,12 @@ trap 'rm -f -- .incoming' EXIT
 ) 4>&- 5<&- &
 worker=$!
 while kill -0 "$worker" 2>/dev/null; do
-    probe 'SELECT true;' || { kill "$worker" || true; wait "$worker" || true; exit 1; }
+    if ! probe 'SELECT true;'; then
+        # Ждём реальный docker exec. Даже при потере psql Migrator проверяет
+        # присутствие сеанса ib_backup и запрещает DDL до его отключения.
+        wait "$worker" || true
+        exit 1
+    fi
     sleep 1
 done
 wait "$worker"

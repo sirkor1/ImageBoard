@@ -47,6 +47,11 @@ func main() {
 	defer cancel()
 	if *phase == "plan" || *phase == "history" || *phase == "inspect" || *phase == "release" {
 		if err := release(ctx, *root, *phase); err != nil {
+			if *phase == "release" && errors.Is(err, errBackupDeferred) {
+				log.Print(err)
+				fmt.Println("IB_BACKUP_DEFERRED_V1")
+				os.Exit(75)
+			}
 			log.Fatal(err)
 		}
 		return
@@ -66,7 +71,7 @@ func run(ctx context.Context, root, phase string) error {
 	}
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
-	return withDumpGuard(ctx, os.Getenv("IMAGEBOARD_MIGRATOR_DSN"), func(ctx context.Context) error {
+	return withDumpGuard(ctx, os.Getenv("IMAGEBOARD_MIGRATOR_DSN"), true, func(ctx context.Context) error {
 		return applyLocal(ctx, root, phase, db)
 	})
 }

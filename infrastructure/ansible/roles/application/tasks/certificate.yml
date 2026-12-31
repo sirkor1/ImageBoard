@@ -2,9 +2,21 @@
   ansible.builtin.stat:
     path: "/etc/letsencrypt/renewal/{{ profile.domain }}.conf"
   register: certbot_profile
+- name: Требовать штатный профиль для домена стенда
+  ansible.builtin.assert:
+    that: certbot_profile.stat.isreg | default(false)
+  when: not ansible_check_mode
 - name: Проверять Nginx перед reload только после успешного продления
   ansible.builtin.replace:
     path: "/etc/letsencrypt/renewal/{{ profile.domain }}.conf"
     regexp: '^renew_hook[ \t]*=[ \t]*systemctl reload nginx$'
     replace: 'renew_hook = nginx -t && systemctl reload nginx'
   when: certbot_profile.stat.isreg | default(false)
+- name: Подтвердить точный обработчик и расписание
+  ansible.builtin.shell: |
+    set -eu
+    test "$(grep -E '^[[:space:]]*renew_hook[[:space:]]*=' "/etc/letsencrypt/renewal/{{ profile.domain }}.conf")" = 'renew_hook = nginx -t && systemctl reload nginx'
+    systemctl is-enabled --quiet certbot.timer
+    systemctl is-active --quiet certbot.timer
+  changed_when: false
+  when: not ansible_check_mode

@@ -22,7 +22,7 @@ request = sys.stdin.readline().strip()
 if request == 'ack {token}':
     print("OK")
     sys.exit({ack})
-assert request in ('scheduled', 'retry')
+assert request.startswith('scheduled ') or request == 'retry'
 sys.stdout.buffer.write(b'IB1 {token}\\n' + {data!r})
 sys.exit({code})
 """]
@@ -88,6 +88,28 @@ class BackupTests(unittest.TestCase):
             with self.assertRaises(backup.Rejected):
                 self.run_copy(cmd)
             self.assertEqual(backup.archives(self.root), [first])
+
+    def test_pending_from_previous_window_before_24_hours_rechecks_schedule(self):
+        day = 20000 * 86400
+        # Вчерашняя попытка началась в 02:10. Сегодня ожидаем ещё десять минут.
+        stamp = (day + 7800) * 10**9
+        with patch("backup.time.time_ns", return_value=(day + 86400 + 7200) * 10**9):
+            with self.assertRaisesRegex(backup.Rejected, "overdue"):
+                self.run_copy(sender(stamp=stamp))
+            self.assertEqual(len(backup.archives(self.root)), 1)
+            backup.run(self.root, self.metrics, 3, sender(stamp=stamp), retry=True)
+
+    def test_protected_recovery_point_survives_rotation(self):
+        original = self.run_copy()
+        pinned = self.root / "keep.archive"
+        pinned.write_text(original.name)
+        with patch("backup.PROTECTED", pinned):
+            others = [self.run_copy() for _ in range(5)]
+            self.assertEqual(backup.archives(self.root), [original, *others[-2:]])
+            pinned.write_text("invalid")
+            with self.assertRaisesRegex(backup.Rejected, "protected_point_missing"):
+                self.run_copy()
+            self.assertTrue(original.exists())
 
     def test_bad_retention_and_busy(self):
         for invalid in (2, 8):

@@ -24,7 +24,11 @@
     enabled: true
     daemon_reload: true
     state: "{{ 'restarted' if backup_timer.changed else 'started' }}"
-  when: not ansible_check_mode
+  when: not ansible_check_mode and not (defer_receiver | default(false))
+- name: Перечитать задания без запуска на время замены источника
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode and defer_receiver | default(false)
 - name: Установить проверку состояния без прав на чтение ключей БД
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../backup/watch.py"
@@ -68,4 +72,4 @@
     enabled: true
     daemon_reload: true
     state: started
-  when: not ansible_check_mode
+  when: not ansible_check_mode and not (defer_receiver | default(false))

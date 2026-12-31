@@ -56,7 +56,7 @@ register("receiver", [MON], roles + "/backup",
          "tasks/receiver.yml tasks/jobs.yml files/imageboard-backup-watch.timer templates/imageboard-backup-watch.service.j2 "
          "files/imageboard-backup.timer templates/client.conf.j2 templates/imageboard-backup.service.j2")
 register("receiver", [MON], "infrastructure/backup", "backup.py watch.py")
-register("controller", [], roles + "/backup", "tasks/maintenance.yml")
+register("controller", [], roles + "/backup", "tasks/maintenance.yml tasks/protect.yml")
 register("application", [APP], roles + "/application", "tasks/certificate.yml")
 register("recovery", [APP, MON], "infrastructure/bootstrap", "vault.py snapshot_files.py")
 register("recovery", [APP, MON], roles + "/backup", "tasks/vault.yml")

@@ -30,6 +30,16 @@ class WatchTests(unittest.TestCase):
                     watch.send(url, "ok")
             self.assertEqual(https.call_count, 2)
 
+    def test_removed_copy_cannot_keep_a_green_metric(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            stamp = 1730000000
+            archive = directory / (str(stamp * 10**9) + "-" + "1" * 64 + ".dump.age")
+            archive.write_bytes(b"fixture")
+            self.assertEqual(watch.archive_stamp(directory, stamp), stamp)
+            archive.unlink()
+            self.assertIsNone(watch.archive_stamp(directory, stamp))
+
     def test_content_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

@@ -1,6 +1,7 @@
 """Отдельный маршрут оператора без доступа из краткоживущей роли GitHub."""
 import hashlib
 import json
+import re
 from urllib.parse import urlsplit
 
 from jinja2 import Environment, StrictUndefined
@@ -35,7 +36,16 @@ def endpoint(path):
     return value
 
 
-def protocol(nodes, demo, files):
+def protected(path):
+    require(not path.is_symlink(), "invalid_protection")
+    if not path.exists():
+        return ""
+    name = path.read_text().strip()
+    require(re.fullmatch(r"[0-9]{19}-[0-9a-f]{64}\.dump\.age", name), "invalid_protection")
+    return name
+
+
+def source_protocol(nodes, demo):
     # Старый ForceCommand игнорировал stdin. До сверки нельзя даже попросить повтор.
     template = (ROOT / ROLE / "templates/source.sh.j2").read_text()
     script = Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(template)
@@ -44,13 +54,30 @@ def protocol(nodes, demo, files):
 systemctl is-active --quiet imageboard-dump.service
 grep -Fxq 'ForceCommand /usr/bin/sudo -n /usr/local/sbin/imageboard-dump' /etc/imageboard-backup/sshd.conf
 """, "backup_source")
+
+
+def receiver_protocol(nodes, files):
     expected = files["infrastructure/backup/backup.py"]["sha256"]
     inspect(nodes[MON], f"""test "$(sha256sum /usr/local/lib/imageboard-backup.py | cut -d' ' -f1)" = {expected}
+test -f /etc/systemd/system/imageboard-backup-watch.timer
 unit=imageboard-backup-retry.service
+test "$(systemctl show "$unit" -p FragmentPath --value)" = "/etc/systemd/system/$unit"
 test -z "$(systemctl show "$unit" -p DropInPaths --value)"
 test "$(systemctl show "$unit" -p NeedDaemonReload --value)" = no
 grep -Eq '^ExecStart=/usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --keep [3-7] --retry$' /etc/systemd/system/$unit
 """, "backup_receiver")
+
+
+def protocol(nodes, demo, files):
+    source_protocol(nodes, demo)
+    receiver_protocol(nodes, files)
+
+
+def check_survivor(nodes, target, demo, files):
+    if target == MON:
+        source_protocol(nodes, demo)
+    if target == DB:
+        receiver_protocol(nodes, files)
 
 
 def maintain(machines, state, files, installed, plan_only, approve, action, lock=None):
@@ -62,13 +89,15 @@ def maintain(machines, state, files, installed, plan_only, approve, action, lock
     demo = nodes[DB].inventory["all"]["vars"]["profiles"]["demo"]
     retry = action == "retry"
     url = "" if retry else endpoint(state.parent / "heartbeat.url")
+    keep = "" if retry else protected(state.parent / "keep.archive")
     if retry:
         protocol(nodes, demo, files)
     profile = reconcile.profile_revision(state, nodes)
     stage = "retry_backup" if retry else "backup_maintenance"
     report = dict(mode="Reconcile", stage=stage, target="demo", checked=ALL,
                   changes=[MON] if retry else [DB, MON, APP], heartbeat="configure" if url else "unchanged",
-                  fingerprint=fingerprint([profile, stage, files, url]))
+                  retention="protect" if keep else "unchanged",
+                  fingerprint=fingerprint([profile, stage, files, url, keep]))
     if plan_only:
         return dict(report, result="planned")
     require(approve(report), "plan_not_approved")
@@ -80,7 +109,8 @@ def maintain(machines, state, files, installed, plan_only, approve, action, lock
         else:
             for node in (DB, MON, APP):
                 require(guard.poll() is None, "lock_lost")
-                nodes[node].apply_role("backup_maintenance", heartbeat_url=url if node == MON else "")
+                nodes[node].apply_role("backup_maintenance", heartbeat_url=url if node == MON else "",
+                                       preserve_archive=keep if node == MON else "")
             protocol(nodes, demo, files)
             inspect(nodes[MON], "systemctl is-active --quiet imageboard-backup.timer\n"
                     "systemctl is-active --quiet imageboard-backup-watch.timer\n"

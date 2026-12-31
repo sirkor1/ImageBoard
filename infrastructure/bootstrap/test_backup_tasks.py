@@ -45,7 +45,7 @@ class BackupOperatorTests(unittest.TestCase):
         self.assertEqual(result["changes"], [DB, MON, APP])
         for machine in self.machines:
             machine.apply_role.assert_called_once_with("backup_maintenance",
-                heartbeat_url=self.hook.read_text().strip() if machine.name == MON else "")
+                heartbeat_url=self.hook.read_text().strip() if machine.name == MON else "", preserve_archive="")
 
     def test_no_interpreted_or_plain_http_endpoint(self):
         for bad in ("http://example.org/hook", "https://a:b@example.org", "https://example.org/{{token}}"):

@@ -13,6 +13,7 @@ import sys
 import time
 
 STORE = Path("/var/lib/imageboard-backup")
+PROTECTED = Path("/etc/imageboard-backup/keep.archive")
 METRICS = Path("/var/lib/imageboard-text/backup.prom")
 LIMIT = 10_000_000_000
 RESERVE = 10_000_000_000
@@ -67,7 +68,7 @@ def receive(root, cmd, incoming, prior, retry):
         previous = signal.signal(signal.SIGALRM, expired)
         try:
             signal.alarm(TIMEOUT)
-            source.stdin.write(b"retry\n" if retry else b"scheduled\n")
+            source.stdin.write(b"retry\n" if retry else f"scheduled {int(time.time())}\n".encode())
             source.stdin.close()
             line = source.stdout.readline(100)
             if line in (b"WAIT\n", b"BUSY\n"):
@@ -165,10 +166,18 @@ def run(root, metrics, keep, cmd, retry=False):
             if len(files) > keep:
                 for path in files:
                     verify(path)
-                for old in files[:-keep]:
+                pinned = PROTECTED.read_text().strip() if PROTECTED.exists() else ""
+                if pinned and (not ARCHIVE.fullmatch(pinned) or root / pinned not in files):
+                    raise Rejected("protected_point_missing")
+                candidates = [p for p in files if p.name != pinned]
+                for old in candidates[:len(files) - keep]:
                     old.unlink()
                 os.fsync(directory)
-            if not retry and time.time_ns() - int(result.name[:19]) >= 86400 * 10**9:
+            # Успешная доставка вчерашней точки не расходует сегодняшнее окно,
+            # даже если после позднего старта ещё не прошло 24 часа.
+            now = time.time_ns() // 10**9
+            window = now - (now - 7200) % 86400
+            if not retry and int(result.name[:19]) // 10**9 < window:
                 raise Rejected("overdue")
         except (Rejected, OSError):
             incoming.unlink(missing_ok=True)
@@ -184,7 +193,15 @@ def main():
     parser.add_argument("--verify", type=Path)
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--finalize", action="store_true")
+    parser.add_argument("--restored", action="store_true")
     args = parser.parse_args()
+    if args.restored:
+        with exclusive(STORE):
+            files = archives(STORE)
+            for path in files:
+                verify(path)
+            report(METRICS, files, bool(files), time.monotonic())
+        return
     if args.finalize:
         # При SIGKILL или аварии systemd вызывает ExecStopPost после остановки процесса.
         if os.environ.get("SERVICE_RESULT") in ("signal", "timeout", "core-dump", "oom-kill", "watchdog"):
@@ -205,4 +222,4 @@ if __name__ == "__main__":
     except (Rejected, OSError) as exc:
         reason = str(exc) if isinstance(exc, Rejected) else type(exc).__name__
         print("backup outcome=failed reason=" + reason, file=sys.stderr)
-        sys.exit(75 if reason in ("interval", "ddl_busy", "overdue") else 1)
+        sys.exit(75 if isinstance(exc, BlockingIOError) or reason in ("interval", "ddl_busy", "overdue") else 1)

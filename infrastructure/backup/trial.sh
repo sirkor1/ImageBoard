@@ -81,6 +81,11 @@ read -ra command < <(sed -n 's/^ExecStart=//p' /etc/systemd/system/imageboard-ba
 copy() {
     runuser -u ib_archive -- "${command[@]}"
 }
+(
+    flock -n 8
+    copy && exit 1 || test "$?" = 75
+) 8<"$store"
+test ! -f /var/lib/imageboard-last-dump
 copy
 stamp=/var/lib/imageboard-last-dump
 first=$(cat "$stamp")
@@ -90,6 +95,7 @@ test "$first" = "$(cat "$stamp")"
 next_day() {
     echo "$(( $(date +%s) - 86401 ))" > "$stamp"
     unlink /var/lib/imageboard-outbox/attempt
+    unlink /run/imageboard-dump.uptime
 }
 for i in 1 2 3; do next_day; copy; done
 test "$(find "$store" -name '*.dump.age' | wc -l)" = 3
@@ -107,7 +113,7 @@ test "$before" = "$(ls "$store")"
 pin /etc/ssh/ssh_host_ed25519_key.pub
 # Попытка передать собственную команду всё равно запускает только экспорт.
 if runuser -u ib_archive -- ssh -F "$cfg/client.conf" -nT source 'echo unexpected'; then exit 1; fi
-printf 'scheduled\n' | runuser -u ib_archive -- ssh -F "$cfg/client.conf" -T source > /run/forced.age
+echo "scheduled $(date +%s)" | runuser -u ib_archive -- ssh -F "$cfg/client.conf" -T source > /run/forced.age
 grep -aq '^age-encryption.org/v1' /run/forced.age
 first=$(cat "$stamp")
 runuser -u ib_archive -- "${command[@]}" --retry
@@ -138,14 +144,19 @@ else
 fi
 SH
 chmod 0755 /usr/sbin/date /usr/sbin/sleep
-echo scheduled | /usr/local/sbin/imageboard-dump > /run/shifted
+if echo "scheduled $base" | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
+echo "scheduled $(cat /run/clock)" | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75
+test "$(cat "$stamp")" = "$base"
+unlink /run/imageboard-dump.uptime
+echo "scheduled $(cat /run/clock)" | /usr/local/sbin/imageboard-dump > /run/shifted
 test "$(cat "$stamp")" = "$((base + 86400))"
 # Сбой после фиксации отметки не открывает новое окно.
 read -r _ id < /run/shifted
 echo "ack $id" | /usr/local/sbin/imageboard-dump | grep -qx OK
 echo "$((base + 172800))" >/run/clock
 touch /run/fail-after-output
-if echo scheduled | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
+unlink /run/imageboard-dump.uptime
+if echo "scheduled $(cat /run/clock)" | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
 if echo retry | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
 test "$(cat "$stamp")" = "$((base + 172800))"
-echo scheduled | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75
+echo "scheduled $(cat /run/clock)" | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75

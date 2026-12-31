@@ -62,6 +62,15 @@ def certificate(domain, now):
         client.close()
 
 
+def archive_stamp(store, reported):
+    files = sorted(p for p in store.glob("*.dump.age")
+                   if not p.is_symlink() and p.is_file() and p.stat().st_size
+                   and re.fullmatch(r"[0-9]{19}-[a-f0-9]{64}\.dump\.age", p.name))
+    if files and int(files[-1].name[:19]) // 10**9 == reported:
+        return reported
+    return None
+
+
 def observe(domain):
     now = int(time.time())
     fields = {}
@@ -71,7 +80,8 @@ def observe(domain):
             match = re.fullmatch(r"imageboard_backup_(last_success_seconds|last_run_success) ([0-9]+)", line)
             if match:
                 fields[match[1]] = int(match[2])
-    state = status(fields.get("last_success_seconds"), now, fields.get("last_run_success", 1) == 1)
+    stamp = archive_stamp(Path("/var/lib/imageboard-backup"), fields.get("last_success_seconds"))
+    state = status(stamp, now, fields.get("last_run_success", 1) == 1)
     timer = all(subprocess.run(["systemctl", action, "--quiet", "imageboard-backup.timer"],
                                timeout=5).returncode == 0 for action in ("is-active", "is-enabled"))
     intact = revision(FILES) == (CONFIG / "revision").read_text().strip()
@@ -92,7 +102,7 @@ def observe(domain):
             delivered = True
         except (OSError, ValueError, http.client.HTTPException):
             pass
-    signals = dict(watch_seconds=now, timer=int(timer), configuration=int(intact),
+    signals = dict(watch_seconds=now, timer=int(timer), configuration=int(intact), present=int(stamp is not None),
                    tls_seconds=tls, external=int(delivered))
     temp = METRICS / "watch.tmp"
     temp.write_text("".join(f"imageboard_backup_{name} {value}\n" for name, value in signals.items()))

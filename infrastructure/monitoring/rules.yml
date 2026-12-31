@@ -24,7 +24,7 @@ groups:
       - alert: BackupAtRisk
         expr: (time() - imageboard_backup_last_success_seconds >= 82800) and (time() - imageboard_backup_last_success_seconds <= 86400)
       - alert: BackupExpired
-        expr: (time() - imageboard_backup_last_success_seconds > 86400) or absent(imageboard_backup_last_success_seconds)
+        expr: (time() - imageboard_backup_last_success_seconds > 86400) or absent(imageboard_backup_last_success_seconds) or imageboard_backup_present == 0
       - alert: BackupMonitor
         expr: imageboard_backup_timer == 0 or imageboard_backup_configuration == 0 or (time() - imageboard_backup_watch_seconds > 180) or absent(imageboard_backup_watch_seconds)
       - alert: BackupExternal

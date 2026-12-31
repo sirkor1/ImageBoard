@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+from pathlib import Path
 import shlex
 import ssl
 import subprocess
@@ -112,7 +113,7 @@ def guard():
         db = nodes[DB]
         with holding(db, "SELECT pg_advisory_lock(4962560060)"):
             inspect(db, f"""test ! -e {STAMP}
-out=$(echo scheduled | /usr/local/sbin/imageboard-dump) && exit 1 || test "$?" = 75
+out=$(echo "scheduled $(date +%s)" | /usr/local/sbin/imageboard-dump) && exit 1 || test "$?" = 75
 test "$out" = BUSY
 test ! -e {STAMP}""", "ddl_guard")
         print("OK занятая блокировка DDL не расходует суточную попытку", flush=True)
@@ -127,7 +128,7 @@ image = json.loads((root / "state/current.json").read_text())["images"]["migrato
 cmd,env = schema.migrator_command(root, image)
 result = subprocess.run([*cmd, "run", "--rm", "--no-deps", "-T", "--pull", "never", "migrator", "-phase", "release"],
                         env=env, capture_output=True, timeout=50)
-assert result.returncode and "занята блокировка выгрузки" in result.stderr.decode()
+assert result.returncode == 75 and result.stdout == b'IB_BACKUP_DEFERRED_V1\\n'
 """
 
 
@@ -179,7 +180,7 @@ stat -c '%i %s %Y' {archive}""", "received")
             assert previous is None or previous == data
             previous = data
             inspect(db, f"""test ! -e {OUTBOX}/{archive}
-echo scheduled | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75
+echo "scheduled $(date +%s)" | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75
 test "$(cat {STAMP})" = "{before.strip()}" """, "throttle")
     print("OK два повтора, один файл, сохранены размер, inode, digest и исходное время", flush=True)
 
@@ -211,6 +212,45 @@ systemctl start imageboard-backup-watch.service""", "drift")
     print("OK TLS, отключение таймера, пропуск сигнала и возврат MON без GitHub", flush=True)
 
 
+def lost_guard():
+    """Моделируем следующие сутки только в одноразовой ВМ с синтетическим журналом."""
+    assert Path("/.dockerenv").exists() and not Path("/sys/class/net/eth0").exists()
+    with connected() as nodes:
+        app, db, mon = (nodes[n] for n in (APP, DB, MON))
+        previous = inspect(mon, f"cd {ARCHIVES} && ls *.dump.age", "original")
+        inspect(db, f"""test -f {STAMP}
+test -f {OUTBOX}/acknowledged
+test -z "$(find {OUTBOX} -name '*.dump.age')"
+echo "$(( $(date +%s) - 86402 ))" > {STAMP}
+unlink {OUTBOX}/attempt
+unlink /run/imageboard-dump.uptime""", "next_day")
+        with holding(db, "BEGIN; LOCK TABLE users.profiles IN ACCESS EXCLUSIVE MODE"):
+            inspect(mon, "systemctl start --no-block imageboard-backup.service", "timer")
+            for _ in range(25):
+                if sql(db, "SELECT count(*) FROM pg_stat_activity WHERE application_name='pg_dump' "
+                       "AND wait_event_type='Lock'") == "1":
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError("dump_lock")
+            assert sql(db, "SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity "
+                       "WHERE usename='ib_backup' AND application_name='psql'") == "t"
+            inspect(app, "cd /opt/imageboard/current\nrunuser -u ib_release -- /usr/bin/python3 -IB -c "
+                    + shlex.quote(MIGRATE), "orphan_dump", timeout=65)
+        inspect(mon, """for i in $(seq 1 60); do
+    if systemctl is-failed --quiet imageboard-backup.service; then
+        grep -qx 'imageboard_backup_last_run_success 0' /var/lib/imageboard-text/backup.prom
+        exit
+    fi
+    sleep 1
+done
+exit 1""", "guard_failed", timeout=90)
+        assert inspect(mon, f"cd {ARCHIVES} && ls *.dump.age", "original") == previous
+        inspect(db, f"""test -z "$(find {OUTBOX} -name '*.dump.age')"
+echo retry | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75""", "no_replay")
+        print("OK потеря psql не открыла доступ Migrate Up и не вытеснила последнюю точку", flush=True)
+
+
 def exercise():
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
     with receiver() as states:
@@ -221,6 +261,7 @@ def exercise():
         interrupt()
         replay()
         watch(states)
+        lost_guard()
 
 
 if __name__ == "__main__":

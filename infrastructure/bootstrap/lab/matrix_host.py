@@ -155,7 +155,10 @@ def verify(case):
             point = json.loads((LAB / "point.json").read_text())
             with connected() as nodes:
                 assert inspect(nodes[DB], restore.LATEST, "restored").split("|")[0] == point["checkpoint"]
-                inspect(nodes[DB], """/usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75""",
+                inspect(nodes[DB], """read -r prior </var/lib/imageboard-last-dump
+out=$(echo "scheduled $(date +%s)" | /usr/local/sbin/imageboard-dump) && exit 1 || test "$?" = 75
+test "$out" = WAIT
+test "$prior" = "$(cat /var/lib/imageboard-last-dump)" """,
                         "throttle")
             login = recovery.login_probe("lab.invalid", run.read_yaml(PROFILE / "continuity.yml"))
             assert login["user"] == probe["user"]

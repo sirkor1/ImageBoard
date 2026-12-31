@@ -4,6 +4,9 @@
 - name: Обновить клиент и расписание, сохранив архивы и учётные данные
   ansible.builtin.include_tasks: jobs.yml
   when: inventory_hostname == 'MON-01'
+- name: Закрепить выбранную точку до изменения схемы
+  ansible.builtin.include_tasks: protect.yml
+  when: inventory_hostname == 'MON-01' and preserve_archive | default('') | length > 0
 - name: Проверить активную конфигурацию Nginx
   ansible.builtin.command: nginx -t
   changed_when: false

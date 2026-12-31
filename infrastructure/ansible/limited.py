@@ -15,7 +15,9 @@ import time
 HERE = Path(__file__).resolve().parent
 RUNTIME = Path("/run/imageboard-ansible")
 STASH = Path("/var/lib/imageboard-reconcile")
-UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector"}, "DB-01": {"forward"}}
+PANELS = {"overview": ("overview.json", "ib-overview"), "api_panel": ("ImageBoard/api.json", "ib-api"),
+          "runtime_panel": ("ImageBoard/dotnet-runtime.json", "ib-dotnet-runtime")}
+UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", *PANELS}, "DB-01": {"forward"}}
 
 
 def check(condition):
@@ -95,12 +97,16 @@ def configuration(cfg, opts, ensure):
     project = profile["project"]
     mon = Path(profile["root"]) / "monitoring"
     nginx = unit == "nginx"
-    agent = unit == "agent"
+    agent, rules, panel = unit == "agent", unit == "rules", unit in PANELS
     path = Path("/etc/nginx/conf.d") / (project + ".conf") if nginx else mon / (unit + ".yml")
+    if panel:
+        path = mon / "dashboards" / PANELS[unit][0]
     STASH.mkdir(mode=0o700, exist_ok=True)
     check(STASH.resolve() == STASH and STASH.stat().st_uid == 0 and not STASH.stat().st_mode & 0o077)
     marker, backup = STASH / (unit + ".json"), STASH / (unit + ".previous")
     prior = regular(marker) if marker.exists() else b""
+    if prior:
+        check(json.loads(prior).get("held", "") == opts.get("hold_plan", ""))
     if phase == "finish":
         ensure()
         marker.unlink(missing_ok=True)
@@ -120,39 +126,47 @@ def configuration(cfg, opts, ensure):
             write(candidate, b"events {}\nhttp {\n" + data + b"\n}\n" if nginx else data, 0o644)
             if nginx:
                 command("nginx", "-t", "-c", candidate)
+            elif panel:
+                board = json.loads(data)
+                check(board["uid"] == PANELS[unit][1] and board["panels"] and board["title"])
             else:
                 image = opts["telemetry_image"]
                 check(re.fullmatch(r"[a-z0-9][a-zA-Z0-9._:/@-]+", image))
+                validate = (["--entrypoint", "/bin/promtool", image, "check", "rules", "/check.yml"] if rules
+                            else [image, "validate", "--config=/check.yml"])
                 command("docker", "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
                         "--cap-drop", "ALL", "-e", "MON_IP", "-e", "EVENT_FILE", "-e", "DEPLOYMENT_ENVIRONMENT",
-                        "-v", str(candidate) + ":/check.yml:ro", image, "validate", "--config=/check.yml", env=env)
+                        "-v", str(candidate) + ":/check.yml:ro", *validate, env=env)
         ensure()
         old = regular(path)
         check(digest(old) == opts["expected_digest"])
         if not prior:
             write(backup, old)
-            write(marker, json.dumps(dict(label=opts["previous_label"], digest=digest(old))).encode())
+            write(marker, json.dumps(dict(label=opts["previous_label"], digest=digest(old),
+                                          held=opts.get("hold_plan", ""))).encode())
     elif prior:
         old = json.loads(prior)
         data, revision = regular(backup), old["label"]
         check(old["digest"] == digest(data))
     else:
         return
-    if not nginx:
+    if not nginx and not panel:
         compose = mon / ("host.yml" if agent else "compose.yml")
         check(digest(regular(compose)) == opts["expected_compose"] and re.fullmatch("[a-f0-9]{64}", revision))
     ensure()
     write(path, data, 0o644)
+    if panel:
+        return  # provisioned dashboard, проверяется через Grafana HTTP API
     if nginx:
         command("nginx", "-t")
         ensure()
         command("systemctl", "reload", "nginx")
     else:
-        env.update(AGENT_REVISION=revision, COLLECTOR_REVISION=revision)
+        env.update(AGENT_REVISION=revision, COLLECTOR_REVISION=revision, PROMETHEUS_REVISION=revision)
         ensure()
         command("docker", "compose", "--env-file", "/dev/null", "-p", project + ("-host" if agent else "-mon"),
                 "-f", compose.name, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "--force-recreate",
-                "ib-telemetry" if agent else "collector", env=env, cwd=mon)
+                "ib-telemetry" if agent else "prometheus" if rules else "collector", env=env, cwd=mon)
 
 
 def execute(request):
@@ -163,6 +177,7 @@ def execute(request):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         grant = live_grant()
         opts = authorize(request, grant, time.monotonic())
+        check(opts.get("hold_plan", "") in ("", grant["plan"]))
 
         def ensure():
             check(live_grant() == grant)

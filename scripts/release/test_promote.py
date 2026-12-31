@@ -31,6 +31,14 @@ class PromotionTests(unittest.TestCase):
                     digest="sha256:" + hashlib.sha256(raw).hexdigest(),
                     workflow_run=dict(id=11, head_sha=run["head_sha"]))
         self.assertEqual(promote.unpack(meta, raw, run), record)
+        files = record["infrastructure"]["files"]
+        path = "infrastructure/monitoring/agent.yml"
+        for changed in (files | {path: dict(files[path], sha256="0"*64)},
+                        {k: v for k, v in files.items() if k != path},
+                        files | {"infrastructure/unclassified.yml": files[path]}):
+            with patch("build_record.manifest.build", return_value=changed), self.assertRaisesRegex(
+                    ValueError, "несовместим"):
+                promote.unpack(meta, raw, run)
         for change in (dict(expired=True), dict(digest="sha256:" + "a"*64), dict(name=meta["name"]+"2"),
                        dict(workflow_run=dict(id=43, head_sha=run["head_sha"]))):
             with self.assertRaises(ValueError):

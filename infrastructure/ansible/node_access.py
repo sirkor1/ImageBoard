@@ -15,7 +15,7 @@ import time
 HERE = Path(__file__).resolve().parent
 PERMISSION = Path("/etc/sudoers.d/imageboard-job")
 RUNTIME = Path("/run/imageboard-ansible")
-UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector"}, "DB-01": {"forward"}}
+UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", "overview", "api_panel", "runtime_panel"}, "DB-01": {"forward"}}
 SCOPES = {"ib_plan": "infra-plan", "ib_apply": "infra-apply"}
 
 
@@ -127,7 +127,7 @@ def main():
     check(cfg["node"] != "APP-01" or not Path("/etc/imageboard-release/rotation").exists())
     if op == "observe":
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
-                                       cfg["address"], json.dumps(profile), cfg["device"]], timeout=130)
+                                       cfg["address"], json.dumps(profile), cfg["device"], "consumers"], timeout=130)
         facts = json.loads(raw)
         configuration = hashlib.sha256(("infra:" + request["sha"]).encode()).hexdigest()
         if (cfg["node"] == "APP-01" and request["workflow"] == "create-release"

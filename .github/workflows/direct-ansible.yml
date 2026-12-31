@@ -14,11 +14,28 @@ on:
       apply:
         type: boolean
         required: true
+      release:
+        type: string
+        default: ''
+      decision:
+        type: string
+        default: ''
+      settlement:
+        type: string
+        default: ''
+      approved:
+        type: string
+        default: ''
     outputs:
+      settlement:
+        value: ${{ jobs.apply.outputs.settlement }}
+      fingerprint:
+        value: ${{ jobs.plan.outputs.fingerprint }}
       verified:
         value: >-
           ${{ jobs.plan.outputs.fingerprint != '' && (jobs.plan.outputs.changed == 'false' ||
-          (jobs.plan.outputs.changed == 'true' && jobs.apply.outputs.fingerprint == jobs.plan.outputs.fingerprint)) }}
+          (jobs.plan.outputs.changed == 'true' && jobs.apply.outputs.fingerprint == jobs.plan.outputs.fingerprint &&
+          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != '')))) }}
 
 permissions:
   contents: read
@@ -28,7 +45,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
-      inputs.target == 'demo'
+      inputs.target == 'demo' && inputs.decision == ''
     runs-on: ubuntu-24.04
     environment: infra-plan
     timeout-minutes: 10
@@ -50,6 +67,7 @@ jobs:
           IB_APPROVED: ''
           IB_TARGET: ${{ inputs.target }}
           IB_WORKFLOW: ${{ inputs.caller }}
+          IB_RELEASE: ${{ inputs.release }}
           IB_CANDIDATE: ${{ inputs.candidate }}
           IB_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
           WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
@@ -61,7 +79,10 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
-      inputs.target == 'demo' && inputs.apply && needs.plan.outputs.changed == 'true'
+      !cancelled() && inputs.target == 'demo' && inputs.apply &&
+      ((inputs.decision == '' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true') ||
+       (inputs.caller == 'create-release' && inputs.release != '' && inputs.approved != '' &&
+        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'restore')))
     runs-on: ubuntu-24.04
     environment: infra-apply
     timeout-minutes: 25
@@ -69,6 +90,8 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      held: ${{ steps.report.outputs.held }}
+      settlement: ${{ steps.report.outputs.settlement }}
       fingerprint: ${{ steps.report.outputs.fingerprint }}
       changed: ${{ steps.report.outputs.changed }}
     steps:
@@ -80,9 +103,12 @@ jobs:
       - id: report
         env:
           IB_SCOPE: infra-apply
-          IB_APPROVED: ${{ needs.plan.outputs.fingerprint }}
+          IB_APPROVED: ${{ inputs.decision == '' && needs.plan.outputs.fingerprint || inputs.approved }}
+          IB_DECISION: ${{ inputs.decision }}
+          IB_SETTLEMENT: ${{ inputs.settlement }}
           IB_TARGET: ${{ inputs.target }}
           IB_WORKFLOW: ${{ inputs.caller }}
+          IB_RELEASE: ${{ inputs.release }}
           IB_CANDIDATE: ${{ inputs.candidate }}
           IB_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
           WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}

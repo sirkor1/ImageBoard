@@ -139,6 +139,20 @@ def probe(profile, request):
                    check=True, capture_output=True, timeout=90)
 
 
+def lock_environment(fd):
+    # vault.send ненадолго читает историю под LOCK_SH. За другим выпуском в очередь не встаём.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            time.sleep(0.1)
+
+
 def main():
     # -I исключает текущий каталог и PYTHONPATH. Все импорты из каталога root.
     sys.path.insert(0, str(HERE))
@@ -166,8 +180,8 @@ def main():
                               baseline=cfg["baseline"], inventory=cfg["inventory"])))
     elif op == "lock":
         fd = os.open(Path(profile["root"]) / "environment.lock", os.O_RDWR | os.O_NOFOLLOW)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        check(not Path("/etc/imageboard-release/rotation").exists())
+        lock_environment(fd)
+        check(time.time() < approved_until and not Path("/etc/imageboard-release/rotation").exists())
         wait()
     elif op == "grant":
         grant(request, approved_until)

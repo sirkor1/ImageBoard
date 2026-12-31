@@ -15,6 +15,24 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_apply_waits_only_for_a_short_history_read(self):
+        import fcntl
+        import tempfile
+        from node_access import lock_environment
+
+        with tempfile.NamedTemporaryFile() as other, open(other.name, "r+b") as app:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            with patch("node_access.time.sleep") as pause, self.assertRaises(BlockingIOError):
+                lock_environment(app)
+            pause.assert_not_called()
+            fcntl.flock(other, fcntl.LOCK_SH)
+            with patch("node_access.time.monotonic", side_effect=[10, 12]), self.assertRaises(BlockingIOError):
+                lock_environment(app)
+            with patch("node_access.time.sleep", side_effect=lambda _: fcntl.flock(other, fcntl.LOCK_UN)):
+                lock_environment(app)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
     def test_one_bound_request_goes_directly_to_the_temporary_key(self):
         from pathlib import Path
         remote = actions.Remote(APP, dict(host_key="pinned"), {}, {}, "ib_apply", "key", {}, "b"*64, None)

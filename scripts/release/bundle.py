@@ -91,6 +91,28 @@ subprocess.run([*command, 'config', '-q'], env=env, check=True, timeout=30)
                    cwd=folder, capture_output=True, check=True, timeout=60)
 
 
+def verify_previous(folder, uid):
+    """Однократная замена проверенного каталога Git DVP-151 и возврат при ошибке."""
+    if not re.fullmatch("[0-9a-f]{40}", folder.name):
+        check(re.fullmatch("[0-9a-f]{64}", folder.name))
+        verify(folder, uid)
+        return
+    for path in (folder, folder / ".git", folder / ENTRY):
+        check(path.resolve() == path and path.stat().st_uid == uid and not path.stat().st_mode & 0o022)
+    check((folder / ".git").is_dir() and (folder / ENTRY).is_file()
+          and (folder / ENTRY).stat().st_mode & 0o777 == 0o755)
+    prefix = ["/usr/sbin/runuser", "-u", "ib_release", "--"] if folder.parent == BASE else []
+
+    def git(*args):
+        return subprocess.check_output([*prefix, "git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                                        "-c", "safe.directory=" + str(folder), *args],
+                                       cwd=folder, stderr=subprocess.DEVNULL, timeout=30).strip()
+
+    check(git("rev-parse", "HEAD").decode() == folder.name
+          and git("ls-files", "--error-unmatch", ENTRY).decode() == ENTRY
+          and not git("status", "--porcelain", "--untracked-files=all"))
+
+
 def current(base):
     if base == BASE and base.exists():
         trusted(base, 0, True)
@@ -99,8 +121,8 @@ def current(base):
         check(not link.exists())
         return EMPTY
     folder = link.resolve(strict=True)
-    check(folder.parent == base and re.fullmatch("[0-9a-f]{64}", folder.name))
-    verify(folder, base.stat().st_uid)
+    check(folder.parent == base)
+    verify_previous(folder, base.stat().st_uid)
     return folder.name
 
 
@@ -117,7 +139,7 @@ def switch(base, target):
     if target == EMPTY:
         link.unlink(missing_ok=True)
         return
-    verify(base / target, base.stat().st_uid)
+    verify_previous(base / target, base.stat().st_uid)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         staged = Path(tmp) / "current"
         staged.symlink_to(target)
@@ -132,7 +154,7 @@ def change(base, phase, data, target, expected=EMPTY):
         if not marker.exists():
             return
         before, after = marker.read_text().split()
-        check(after == target and active in (before, after) and re.fullmatch("[a-f0-9]{64}", before))
+        check(after == target and active in (before, after) and re.fullmatch("[a-f0-9]{40}(?:[a-f0-9]{24})?", before))
         if phase == "rollback" and active != before:
             switch(base, before)
         if phase == "finish":

@@ -123,10 +123,12 @@ def require_snapshot(facts, detached=False):
                 and all(len(item) == 4 and all(item) for item in row["services"].values())
                 and set(row["units"]) == {APP: {"agent", "nginx", "delivery"}, DB: set(), MON: {"collector"}}[node]
                 and type(row["forwarding"]) is bool, node + ":incomplete_snapshot")
-        for item in row["units"].values():
+        for unit, item in row["units"].items():
             require({"digest", "raw", "label", "live", "pending", "checkpoint"} <= item.keys()
                     and type(item["live"]) is bool and type(item["pending"]) is bool
-                    and all(re.fullmatch("[0-9a-f]{64}", item[k]) for k in ("digest", "raw")),
+                    and (all(re.fullmatch("[0-9a-f]{64}", item[k]) for k in ("digest", "raw"))
+                         or (unit == "delivery" and item["digest"] == item["raw"]
+                             and re.fullmatch("[0-9a-f]{40}", item["digest"]))),
                     node + ":incomplete_unit")
         if node != MON:
             require(row["volume"].get("resource"), node + ":incomplete_volume")
@@ -391,7 +393,8 @@ def legacy(directory, state, hosts, configs, inventory, profile, files, plan_onl
     from preflight import probe
     machines = []
     for name, host in hosts.items():
-        require(host["address"] in (configs[name]["ansible_host"], VPN[name])
+        require(host["address"] in (configs[name]["ansible_host"], VPN[name],
+                {APP: "10.20.0.1", DB: "10.20.0.20", MON: "10.20.0.30"}[name])
                 and ipaddress.ip_address(host["address"]).is_private, name + ":operator_address")
         machine = Machine(name, host, configs[name], directory, state, {}, inventory)
         require(machine.keys is None, "use_access_profile")

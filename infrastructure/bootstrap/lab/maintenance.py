@@ -102,8 +102,66 @@ def old_stand(profile):
             (folder / "adoption.yml").write_text(yaml.safe_dump(pins))
         with extra_consumer(profile), connected(profile):
             denied(lambda: execute(old, folder), "volume_consumers")
+        legacy_controller(profile, folder)
         interrupt(profile, folder, old)
         resume_adoption(profile, folder, old)
+
+
+def legacy_controller(original, folder):
+    """Формат обработчика, Match Address и фильтр restrict до DVP-157."""
+    import base64
+    import runpy
+    import yaml
+    assert ROOT.is_relative_to(Path("/tmp")) and Path("/.dockerenv").exists()
+    policy = run.read_yaml(folder / "adoption.yml")
+    render = runpy.run_path(str(ROOT / "infrastructure/access/access.py"))["render"]
+    old = render({"infra-plan": policy["peers"]["ib_plan"], "infra-apply": policy["peers"]["ib_apply"]})
+    payload = base64.b64encode(json.dumps(old).encode()).decode()
+    with connected(original) as machines:
+        for node in machines:
+            if node.name == APP:
+                inspect(node, r"""set -eu
+cd /opt/imageboard
+test -L current
+if ! test -d current/.git; then
+  git init -q legacy
+  cd legacy
+  mkdir -p infrastructure/access
+  cp ../current/infrastructure/access/entry.sh infrastructure/access/
+  git add infrastructure/access/entry.sh
+  git -c user.email=lab@example.org -c user.name=Lab commit -qm legacy
+  revision=$(git rev-parse HEAD)
+  cd ..
+  mv legacy "$revision"
+  ln -sfn "$revision" current
+fi
+test -d current/.git
+mkdir -p /etc/imageboard/access
+python3 -I - <<'PY'
+import base64, json
+from pathlib import Path
+for name, data in json.loads(base64.b64decode("PAYLOAD")).items():
+    (Path("/etc/imageboard/access") / name).write_text(data)
+path = Path("/etc/ssh/sshd_config")
+config = path.read_text()
+marker = "# BEGIN ImageBoard operator"
+include = "Include /etc/imageboard/access/sshd.conf"
+assert marker in config
+if include not in config:
+    path.write_text(config.replace(marker, include + "\nMatch all\n" + marker))
+PY
+/usr/sbin/sshd -t && systemctl reload ssh
+if test -f /usr/local/lib/imageboard-actions/bundle.py; then
+ mv /usr/local/lib/imageboard-actions/bundle.py /tmp/old-bundle.py
+fi""".replace("PAYLOAD", payload), "legacy_git")
+            else:
+                vpn = "10.20.0.20" if node.name == DB else "10.20.0.30"
+                policy["nodes"][node.name]["vpn"] = vpn
+                inspect(node, r"""ip address replace LEGACY/32 dev wg0
+sed -i '/ip saddr 10.20.0.5-10.20.0.6 .*tcp dport 22 accept/d; /iifname "wg0" drop/d' /etc/imageboard.nft
+nft -f /etc/imageboard.nft""".replace("LEGACY", vpn), "legacy_restrict")
+    (folder / "adoption.yml").write_text(yaml.safe_dump(policy))
+    print("OK подготовлены Git, SSH ib_control и запрет прямых подключений на DB и MON", flush=True)
 
 
 def interrupt(original, folder, old):
@@ -133,6 +191,9 @@ PY""", "old_vpn")
         plan = execute(old, folder, plan=True)
         assert not list((folder / "state").iterdir()) and plan["result"] == "planned"
         assert {n for n, s, a in targets(plan) if s == "actions"} == {APP, DB, MON}
+        assert (APP, "release-files", "install") in targets(plan)
+        assert all(r["firewall"] for r in plan["changes"] if r["service"] == "actions" and r["node"] != APP)
+        assert any(r.get("ssh") for r in plan["changes"] if r["node"] == APP)
         print("OK только чтение на трёх узлах, план принятия без Install", flush=True)
         real = access.Machine.apply_role
         done = []

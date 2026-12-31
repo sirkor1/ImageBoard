@@ -44,7 +44,9 @@ def registration_needed(observed, pins, peers):
     for mode in ("active", "persistent"):
         require(required.items() <= observed[mode].items() <= expected.items(), "adoption_trust")
     return (any(observed[key] != expected for key in ("active", "persistent"))
-            or bool(observed.get("missing_routes")) or not observed["registered"] or set(observed["keys"].values()) != {"registered"})
+            or bool(observed.get("missing_routes")) or bool(observed.get("ssh"))
+            or any(observed.get("firewall", [])) or not observed["registered"]
+            or set(observed["keys"].values()) != {"registered"})
 
 
 def check_binding(receipt, binding):
@@ -59,7 +61,9 @@ def policy(directory, nodes):
     addresses = {}
     for name in ALL:
         node, row = nodes[name], endpoints[name]
-        require(set(row) in ({"address", "server", "operator"}, {"address", "server", "operator", "extra"})
+        node.destination = row.get("vpn", first_access.VPN[name])
+        require({"address", "server", "operator"} <= set(row) <= {"address", "server", "operator", "extra", "vpn"}
+                and node.destination in (first_access.VPN[name], {APP: "10.20.0.1", DB: "10.20.0.20", MON: "10.20.0.30"}[name])
                 and str(ipaddress.IPv4Address(row["address"])) == row["address"]
                 and not (set(row.get("extra", {})) & {"10.20.0.2/32", "10.20.0.5/32", "10.20.0.6/32"})
                 and all(str(ipaddress.IPv4Network(c)) == c and c.endswith("/32") for c in row.get("extra", {}))
@@ -67,6 +71,8 @@ def policy(directory, nodes):
                         [row["server"], row["operator"], *row.get("extra", {}).values()]), "adoption_profile")
         node.peers = peers
         addresses[name] = dict(address=row["address"], server=row["server"], host_key=node.host["host_key"])
+        if "vpn" in row:
+            addresses[name]["vpn"] = row["vpn"]
     for field in ("address", "server", "host_key"):
         require(len({h[field] for h in addresses.values()}) == len(ALL), "duplicate_node")
     return endpoints, dict(inventory=nodes[APP].inventory, nodes=addresses)
@@ -83,6 +89,7 @@ def trust(node, version, files):
     if node.name == APP:
         paths.append("scripts/release/bundle.py")
     options = dict(node=actions.registration(node, version)["actions_node"], users=node.peers, operator=operator,
+                   vpn=node.destination,
                    helpers={Path(p).name: files[p]["sha256"] for p in paths})
     return json.loads(inspect(node, shlex.join(["python3", "-I", "-c", command, json.dumps(options)]),
                               "adoption_trust"))
@@ -119,7 +126,14 @@ def locked(state, fd, nodes, files, plan_only, approve):
             return dict(zip(ALL, pool.map(lambda n: trust(nodes[n], versions[n], files), ALL), strict=True))
 
     def snapshot():
-        return reconcile.snapshot(nodes, demo, files, None)
+        result = reconcile.snapshot(nodes, demo, files, None, lambda m, d: reconcile.observe(m, d, "adopt"))
+        digest = result[APP]["units"]["delivery"]["digest"]
+        if len(digest) == 40:
+            source = (manifest.ROOT / "scripts/release/bundle.py").read_text()
+            observed = json.loads(inspect(nodes[APP], shlex.join(["python3", "-I", "-c", source, "observe"]),
+                                          "controller_git"))
+            require(observed == result[APP]["units"]["delivery"], "controller_git")
+        return result
 
     def verify_access(info, facts):
         pending = [n for n in ALL if registration_needed(info[n], pins[n], nodes[n].peers)]
@@ -137,6 +151,11 @@ def locked(state, fd, nodes, files, plan_only, approve):
     changes = [dict(node=n, service="actions", action="register") for n in pending] + plan["changes"]
     if receipt is None or connections is None:
         changes.append(dict(node="operator", service="state", action="import"))
+    for item in changes:
+        if item["service"] == "actions":
+            node = item["node"]
+            item.update(ssh=info[node]["ssh"], firewall=any(info[node]["firewall"]),
+                        routes=info[node]["missing_routes"], vpn=nodes[node].destination)
     report = dict(mode="Reconcile", stage="adoption", target="demo", checked=ALL, changes=changes,
                   resources=reconcile.resources(facts), sha=info[APP]["sha"], volumes=binding["volumes"],
                   hosts={n: first_access.pin(nodes[n].host) for n in ALL},
@@ -156,6 +175,7 @@ def locked(state, fd, nodes, files, plan_only, approve):
                              if data["address"] + "/32" not in info[name][key]] for key in ("active", "persistent")}
             missing["routes"] = [user for user, data in nodes[name].peers.items()
                                  if data["address"] in info[name]["missing_routes"]]
+            missing.update(ssh=info[name]["ssh"], firewall=any(info[name]["firewall"]), vpn=nodes[name].destination)
             nodes[name].apply_role("register_actions", install_id=versions[name], adoption_missing=missing)
         if pending:
             after = snapshot()

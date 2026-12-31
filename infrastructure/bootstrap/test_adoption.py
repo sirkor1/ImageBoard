@@ -58,6 +58,35 @@ class AdoptionTests(unittest.TestCase):
         self.facts[DB]["volume"]["owner"] = ""
         self.assertEqual(set(adopt.volumes(self.facts)), {APP, DB})
 
+    def test_foreign_compose_project_with_same_service_is_not_the_consumer(self):
+        from unittest.mock import patch
+        import observe
+        row = dict(Config={"Labels": {"com.docker.compose.project": "other-app",
+                                      "com.docker.compose.service": "api"}},
+                   Mounts=[dict(Name="keys", Destination="/keys", Type="volume", Source="/keys")])
+        with patch.multiple(observe, app=True, retry=None, project="demo", create=True), \
+                patch.object(observe, "docker", side_effect=AssertionError("foreign_volume")):
+            with self.assertRaisesRegex(ValueError, "volume_consumer"):
+                observe.volume([row], "keys", "/keys")
+
+    def test_legacy_firewall_only_allows_direct_ssh_after_migration(self):
+        import adoption_probe
+        drop = 'ip saddr 10.20.0.3-10.20.0.6 drop'
+        allow = 'iifname "wg0" ip saddr 10.20.0.5-10.20.0.6 ip daddr 10.20.0.10 tcp dport 22 accept'
+        self.assertTrue(adoption_probe.firewall_needed(drop, "wg0", "10.20.0.10"))
+        self.assertFalse(adoption_probe.firewall_needed(allow + "\n" + drop, "wg0", "10.20.0.10"))
+        with self.assertRaises(ValueError):
+            adoption_probe.firewall_needed(drop + "\n" + allow, "wg0", "10.20.0.10")
+
+    def test_registration_rejects_residual_job_and_requires_effective_rights(self):
+        import adoption_probe
+        from unittest.mock import patch
+        with patch("adoption_probe.Path.exists", return_value=True), self.assertRaises(ValueError):
+            adoption_probe.job_ready()
+        with patch("adoption_probe.Path.exists", return_value=False), \
+                patch("adoption_probe.pwd.getpwnam", side_effect=KeyError):
+            self.assertFalse(adoption_probe.job_ready())
+
     def test_pinned_input_change_invalidates_approval(self):
         from reconcile import profile_revision
         with tempfile.TemporaryDirectory() as tmp:

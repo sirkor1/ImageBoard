@@ -84,6 +84,16 @@ class Recovery(unittest.TestCase):
         fix = dict(self.new, version="v1.0.2", run=PREFIX+"13")
         self.assertEqual(self.prepare(fix)["result"], "verified")
 
+    def test_retry_rechecks_live_version_before_migration(self):
+        self.confirm.side_effect = TimeoutError
+        with patch.object(deploy.preview, "ROOT", self.root), patch.object(
+                deploy.preview, "inspect", return_value={"Id": "1"}), self.assertRaises(TimeoutError):
+            self.prepare(self.new)
+        self.assertEqual(self.confirm.call_args.args[1], self.live)
+        self.migrate.assert_not_called()
+        self.replace.assert_not_called()
+        self.assertEqual(read(self.state / "current.json"), self.live)
+
     def test_after_replace_failure_and_interrupted_recovery(self):
         self.fail_release(after=True)
         self.confirm.side_effect = TimeoutError
@@ -199,13 +209,14 @@ class Recovery(unittest.TestCase):
         self.assertEqual(remote.status(self.root, "11")["next"], "publish")
 
     def test_interrupted_confirmation_allows_only_the_original_manual_return(self):
-        self.new["build"] = {"id": 7}
+        self.new.update(build={"id": 7}, control="e"*40, previousRelease=self.live["version"])
         self.prepare(self.new)
         plan = read(self.pending)["plan"]
-        source = dict(id=11, status="completed", conclusion="cancelled", head_branch="main",
+        source = dict(id=11, status="completed", conclusion="cancelled", head_branch="main", head_sha="e"*40,
                       path=".github/workflows/create-release.yml", event="workflow_dispatch")
         job = dict(run_id=11, run_attempt=1, name="configuration-confirmed-" + plan, conclusion="skipped")
-        api = {"actions/runs/11": source, "actions/runs/11/jobs?filter=all&per_page=100":
+        api = {"releases/latest": dict(tag_name="v1.0.0"), "actions/runs/11": source,
+               "actions/runs/11/jobs?filter=all&per_page=100":
                dict(total_count=1, jobs=[job])}
         self.replace.reset_mock()
         self.migrate.reset_mock()
@@ -217,7 +228,8 @@ class Recovery(unittest.TestCase):
                             delivery=self.live["delivery"], github=api.__getitem__)
 
         for row, changes in ((source, dict(status="in_progress")), (source, dict(id=15)),
-                             (job, dict(conclusion="success")), (source, dict(conclusion="success"))):
+                             (job, dict(conclusion="success")), (source, dict(conclusion="success")),
+                             (source, dict(head_sha="d"*40)), (api["releases/latest"], dict(tag_name="v1.0.1"))):
             with patch.dict(row, changes), self.assertRaises(ValueError):
                 abort()
         with patch.object(deploy, "current", return_value={"unknown": {"risk": "breaking"}}), self.assertRaises(ValueError):

@@ -123,7 +123,15 @@ def transmit(env, run=subprocess.run):
                     print("### staging · " + report["run"], file=out)
                     for key in ("operation", "version", "stage", "result", "next"):
                         print(f"- {key} · {report[key]}", file=out)
-                    if report["next"] == "retry_rollback" and rollback_run:
+                    if report["next"] == "retry_confirmation":
+                        print("Повторите подтверждение конфигурации в исходном Create Release. "
+                              "При истёкшем допуске повторите задание release-approved для того же плана. "
+                              "Для возврата после прерывания укажите в Rollback прежнюю публикацию "
+                              f"и failed_run = {report['run']}.", file=out)
+                    elif report["next"] == "check_copy":
+                        print("Проверьте доставку копии на MON и повторите Release Status. "
+                              "Повторное переключение не требуется.", file=out)
+                    elif report["next"] == "retry_rollback" and rollback_run:
                         print(f"Повторите Rollback № {rollback_run} через Re-run jobs.", file=out)
                     elif report["stage"] == "attempt_failed":
                         print("Если повтор не поможет, укажите в Rollback подтверждённую версию "

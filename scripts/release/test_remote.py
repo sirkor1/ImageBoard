@@ -31,9 +31,9 @@ class Remote(unittest.TestCase):
             (root / "state").mkdir()
             ack = root / "ack"
             with patch.object(remote, "RECOVERY_ACK", ack):
-                self.assertIsNone(remote.recovery_request(root))
+                self.assertIsNone(remote.recovery_request(root, "11"))
                 ack.mkdir()
-                token = remote.recovery_request(root)
+                token = remote.recovery_request(root, "11")
                 self.assertEqual(json.loads((root / "state/recovery-sync").read_text()), token)
                 remote.save(ack / "confirmed.json", "f"*64)
                 with self.assertRaises(remote.RecoveryPending) as error:

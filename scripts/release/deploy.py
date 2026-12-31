@@ -119,7 +119,11 @@ def replace(root, data):
 def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
     if (state / "current.json").exists() and not (root / "switch.json").exists():
-        save(state / "previous.json", read(state / "current.json"))
+        active = read(state / "current.json")
+        # Повтор одного deploy может использовать результат configure прежней попытки.
+        if root == preview.ROOT and not initial and not (state / "schema-request.json").exists():
+            confirm(root, active, {k: preview.inspect("image", active["images"][k])["Id"] for k in ("api", "web")})
+        save(state / "previous.json", active)
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     if (not initial and root == preview.ROOT and (state / "current.json").exists()
             and not (state / "schema-request.json").exists()):

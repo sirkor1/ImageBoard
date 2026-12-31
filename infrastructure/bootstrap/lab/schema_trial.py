@@ -302,6 +302,9 @@ kill -KILL "$pid" """, "disconnect")
             sql("UPDATE posts.posts SET is_hidden=false")
             review("reconcile", RUN+13, report)
             promote()
+            entries[trial.PREFIX + f"actions/runs/{RUN}/jobs?filter=all&per_page=100"] = dict(
+                total_count=1, jobs=[dict(name="configuration-confirmed-" + checksum, run_id=int(RUN),
+                                         conclusion="success")])
             assert status()["stage"] == "publication_pending"
             assert trial.invoke(ssh, entries, "proof", RUN, control, version=NEW, caller="create-release",
                                 checksum=checksum, permit=permit)["manifest"] == plan["manifest"]

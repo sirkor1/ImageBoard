@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import bundle
 from build_record import REPO, WORKFLOW, manifest, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
-from identity import latest_jobs
+from identity import configuration_confirmed
 from publish import GitHub, publish
 from revision import read_catalog
 from schema import ONLINE, digest, read, save
@@ -232,11 +232,7 @@ def validate_proof(report, expected):
 def confirmed(api, run, checksum):
     match = re.fullmatch(r"https://github\.com/sirkor1/ImageBoard/actions/runs/([1-9][0-9]{0,19})", run)
     require(match and re.fullmatch("[a-f0-9]{64}", checksum))
-    origin = number(match[1])
-    response = api.request(f"actions/runs/{origin}/jobs?filter=all&per_page=100")
-    jobs = latest_jobs(response, "configuration-confirmed-" + checksum)
-    require(response["total_count"] == len(response["jobs"]) and len(jobs) == 1
-            and jobs[0]["run_id"] == origin and jobs[0]["conclusion"] == "success",
+    require(configuration_confirmed(api.request, number(match[1]), checksum),
             "Нет подтверждения настроек исходного выпуска. Проверьте Create Release")
 
 

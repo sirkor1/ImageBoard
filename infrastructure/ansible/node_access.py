@@ -114,8 +114,18 @@ def probe(profile, request):
     import signals
     op = request["operation"]
     if op == "nginx":
+        from http.client import HTTPConnection
         subprocess.run(["nginx", "-t"], check=True, capture_output=True)
         subprocess.run(["systemctl", "is-active", "--quiet", "nginx"], check=True)
+        # /login подтверждает Web. После Apply действующий API также должен отвечать до выкладки.
+        for route in ("live", "ready"):
+            client = HTTPConnection("127.0.0.1", profile["api_port"], timeout=10)
+            try:
+                client.request("GET", "/health/" + route)
+                response = client.getresponse()
+                check(response.status == 200 and response.read(64).strip() == b"Healthy")
+            finally:
+                client.close()
         return
     service, code = {"targets": ("mon-prometheus", signals.TARGETS),
                      "agent": ("host-ib-telemetry", signals.AGENT),

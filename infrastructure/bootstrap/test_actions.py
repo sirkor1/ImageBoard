@@ -15,6 +15,44 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_active_api_must_be_ready_even_when_login_and_nginx_are_healthy(self):
+        profile = dict(api_port=18080)
+        with patch("subprocess.run"), patch("http.client.HTTPConnection") as connect:
+            client = connect.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [b"Healthy", b"Unhealthy"]
+            with self.assertRaises(ValueError):
+                actions.node_access.probe(profile, dict(operation="nginx"))
+            self.assertEqual([call.args[1] for call in client.request.call_args_list],
+                             ["/health/live", "/health/ready"])
+            response.read.side_effect = [b"Healthy", b"Healthy"]
+            actions.node_access.probe(profile, dict(operation="nginx"))
+
+    def test_confirm_installed_plan_only_reopens_its_own_checkpoints(self):
+        context = dict(workflow="create-release", run="18", attempt="2", candidate="d"*64)
+        item = dict(node=APP, service="nginx", unit="nginx", before="0"*64, after="a"*64, label="")
+        review = dict(previous="v1.0.0", changes=[item])
+        approved = actions.fingerprint(review)
+        row = dict(live=True, held=approved, pending=True, digest=item["after"], label="", checkpoint="saved")
+        app = dict(version="v1.0.1", publishing="v1.0.1", application="new", verified_plan=context["candidate"],
+                   release_run="https://github.com/sirkor1/ImageBoard/actions/runs/18", units={"nginx": row})
+        facts = {APP: app, DB: dict(units={}), MON: dict(units={})}
+        def resume():
+            return actions.resume_confirmation(context, approved, "v1.0.1", review, facts, [item])
+        self.assertEqual(resume()["units"], [dict(item, checkpoint="saved")])
+        for change in (dict(verified_plan="c"*64), dict(release_run="other"), dict(publishing="v1.0.2")):
+            with patch.dict(app, change), self.assertRaises(Blocked):
+                resume()
+        with patch.dict(row, held="other"), self.assertRaises(Blocked):
+            resume()
+        with patch.dict(facts[MON]["units"], rules=row), self.assertRaises(Blocked):
+            resume()
+        with patch.dict(review, previous="v0.9.9"), self.assertRaises(Blocked):
+            resume()
+        with self.assertRaises(Blocked):
+            actions.resume_confirmation(context, approved, "v1.0.1", review, facts, [item, item])
+
     def test_completed_apply_requires_original_inputs_and_held_service(self):
         item = dict(node=APP, service="ib-telemetry", unit="agent", before="0"*64,
                     after="a"*64, label="b"*64)

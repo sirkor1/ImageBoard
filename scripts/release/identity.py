@@ -46,6 +46,13 @@ def latest_jobs(batch, name):
     return [row for row in matching if row.get("run_attempt", 1) == attempt]
 
 
+def configuration_confirmed(read, run, checksum):
+    batch = read(f"actions/runs/{run}/jobs?filter=all&per_page=100")
+    jobs = latest_jobs(batch, "configuration-confirmed-" + checksum)
+    return (batch["total_count"] == len(batch["jobs"]) and len(jobs) == 1
+            and jobs[0]["run_id"] == int(run) and jobs[0]["conclusion"] == "success")
+
+
 def deadline(batch, run, sha, candidate, plan, now):
     return job_deadline(batch, run, sha, "release-approved-" + combined(candidate, plan), now)
 

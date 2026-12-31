@@ -132,6 +132,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             from promotion import Promotion, settings_valid
             settings = read_yaml(INPUT / "install.yml")
             settings_valid(settings, read_yaml(INPUT / "access.yml")["peers"])
+            from backup_tasks import endpoint
+            heartbeat = endpoint(INPUT / "heartbeat.url")
             api = Promotion(settings["github_token"])
             try:
                 main = api.preflight(domain, hosts[manifest.APP]["address"])
@@ -150,6 +152,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
                                  digest=fingerprint(data), peer=settings["release_peer"],
                                  ssh=settings["release_ssh"], recipient=settings["recipient"],
                                  staging=settings.get("enable_releases", False))
+                if heartbeat:
+                    selection["heartbeat"] = fingerprint(heartbeat)
                 if not str(profile["release"]).startswith("v") and "build" in data:
                     selection["build"] = data["build"]
                 if saved and not saved.get("released") and saved.get("failed_attempt") and (
@@ -166,7 +170,8 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
                 return True
 
             def complete(lock, machines, report):
-                return install(STATE, lock, machines, profile, report, settings, api, main, files, package)
+                return install(STATE, lock, machines, profile, report, settings, api, main, files, package,
+                               heartbeat=heartbeat)
         if mode == "Reconcile":
             from reconcile import reconcile
 

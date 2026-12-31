@@ -84,7 +84,7 @@ if (-not $Example) {
               (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'continuity.yml'))) {
         $files += 'continuity.yml'
     }
-    if (($BackupMaintenance -or ($replaceHost -and $Node -in 'MON-01','DB-01')) -and
+    if (($BackupMaintenance -or $Mode -eq 'Install' -or ($replaceHost -and $Node -in 'MON-01','DB-01')) -and
         (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'heartbeat.url'))) {
         $files += 'heartbeat.url'
     }

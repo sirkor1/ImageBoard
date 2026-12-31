@@ -30,6 +30,19 @@ class BackupOperatorTests(unittest.TestCase):
                 patch("reconcile.environment_lock", return_value=nullcontext(Mock(poll=lambda: None))):
             return backup_tasks.maintain(self.machines, self.state, self.files, None, plan, approve, action)
 
+    def test_install_dispatches_observer_to_receiver_only(self):
+        import install
+        url = self.hook.read_text().strip()
+        journal = dict(id="test", volumes={}, material={})
+        with patch("install.material.unpack"), patch("install.storage", side_effect=[None, None, "test@1", "test@1"]):
+            install.provision(self.machines, journal, Mock(), {"keys": "api", "db_volume": "database"},
+                              {"telegram_chat": 1, "acme_email": "lab@example.org"}, 1, url)
+        for node in self.machines:
+            bootstrap, install_call = node.apply_role.call_args_list
+            self.assertNotIn("heartbeat_url", bootstrap.kwargs)
+            self.assertEqual(install_call.kwargs["heartbeat_url"], url if node.name == MON else "")
+        self.assertNotIn(url, str(journal))
+
     def test_backup_cannot_be_a_release_or_install(self):
         for action in ("retry", "backup"):
             with self.assertRaisesRegex(Blocked, "operator_required"):
@@ -48,7 +61,8 @@ class BackupOperatorTests(unittest.TestCase):
                 heartbeat_url=self.hook.read_text().strip() if machine.name == MON else "", preserve_archive="")
 
     def test_no_interpreted_or_plain_http_endpoint(self):
-        for bad in ("http://example.org/hook", "https://a:b@example.org", "https://example.org/{{token}}"):
+        for bad in ("http://example.org/hook", "https://a:b@example.org", "https://example.org:90000",
+                    "https://example.org/{{token}}"):
             self.hook.write_text(bad)
             with self.assertRaisesRegex(Blocked, "invalid_heartbeat"):
                 self.maintain("backup", True)

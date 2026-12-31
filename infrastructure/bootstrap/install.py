@@ -66,7 +66,7 @@ def parallel(nodes, task):
         list(pool.map(task, nodes))
 
 
-def provision(nodes, journal, persist, demo, settings, peak):
+def provision(nodes, journal, persist, demo, settings, peak, heartbeat=""):
     volumes = {manifest.APP: demo["keys"], manifest.DB: demo["db_volume"]}
     initial = {}
     for node in nodes:
@@ -86,7 +86,7 @@ def provision(nodes, journal, persist, demo, settings, peak):
                        acme_email=settings["acme_email"])
         parallel(nodes, lambda m: m.apply_role("bootstrap", **options))
         parallel(nodes, lambda m: m.apply_role("install", initial_volume=initial.get(m.name, False),
-                                               **options))
+                                               heartbeat_url=heartbeat if m.name == manifest.MON else "", **options))
     for node in nodes:
         if node.name in volumes:
             value = storage(node, volumes[node.name])
@@ -143,7 +143,7 @@ def release(app, settings, journal, promotion, persist, **options_retry):
             app.apply_role("close_release", **options)
 
 
-def install(state, lock, nodes, profile, report, settings, api, main, files, package):
+def install(state, lock, nodes, profile, report, settings, api, main, files, package, *, heartbeat=""):
     nodes = sorted(nodes, key=lambda n: manifest.ALL.index(n.name))
     app, db, mon = nodes
     demo = app.inventory["all"]["vars"]["profiles"]["demo"]
@@ -151,6 +151,8 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
             "shared_operator_peer")
     identity = fingerprint([profile, app.inventory, [n.revision for n in nodes], report["revision"],
                             {k: v for k, v in settings.items() if not k.endswith("_token")}])
+    if heartbeat:
+        identity = fingerprint([identity, heartbeat])
     path = state / "install.json"
     require(not path.is_symlink(), "install_state")
 
@@ -174,7 +176,7 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
     if journal["notes"] is not None and not journal.get("released"):
         require(journal["main"] == main, "approved_main_changed")
         reserve(api, journal, persist)
-    provision(nodes, journal, persist, demo, settings, profile["peak_bytes"])
+    provision(nodes, journal, persist, demo, settings, profile["peak_bytes"], heartbeat)
     result = {**report, "access": "verified", "stage": "release",
               "version": journal["manifest"]["version"]}
     if not journal.get("released"):

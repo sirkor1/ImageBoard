@@ -29,8 +29,12 @@ def endpoint(path):
     if not path.exists():
         return ""
     value = path.read_text().rstrip("\n")
-    url = urlsplit(value)
-    require(url.scheme == "https" and url.hostname and url.username is None and not url.fragment
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        require(False, "invalid_heartbeat")
+    require(port != 0 and url.scheme == "https" and url.hostname and url.username is None and not url.fragment
             and value.isascii() and all(32 < ord(c) < 127 for c in value) and len(value) <= 2048
             and not any(token in value for token in ("{{", "{%", "{#")), "invalid_heartbeat")
     return value

@@ -37,6 +37,9 @@ def validate(user, node, request):
     check(node == request["node"] and node in UNITS and user in SCOPES)
     op = request["operation"]
     fields = {"workflow", "run", "attempt", "sha", "target", "candidate", "node", "operation", "plan", "oidc"}
+    if "permit" in request:
+        check(request["workflow"] == "create-release")
+        fields.add("permit")
     if user == "ib_plan":
         check(op == "observe" and request["plan"] == "")
     else:

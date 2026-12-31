@@ -37,6 +37,8 @@ def message(env):
     op = env["OPERATION"]
     data = dict(operation=op, run=env["GITHUB_RUN_ID"], sha=env["GITHUB_SHA"],
                 attempt=env["GITHUB_RUN_ATTEMPT"], target=env["SCOPE"])
+    if env.get("IB_PERMIT"):
+        data["permit"] = env["IB_PERMIT"]
     if op == "install" and env["SCOPE"] == "staging":
         data["request"] = env["INSTALL_ID"]
     elif op == "status" and env["SCOPE"] == "staging" and re.fullmatch(r"[1-9][0-9]{0,19}", env["QUERY"]):

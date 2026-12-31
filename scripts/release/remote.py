@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from candidate import PREFIX, VERSION
 from deploy import locked, prepare, release, request_path
 from images import validate
-from identity import authenticate
+from identity import authenticate, credential_scope
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
@@ -68,6 +68,8 @@ def parse(scope, command, stream):
                 fields["failed_run"] = number
     else:
         raise ValueError("Недопустимая область")
+    if "permit" in msg and (op == "promote" or op in ("proof", "finalize") and msg.get("caller") == "create-release"):
+        fields["permit"] = r"[0-9]{10}:[a-f0-9]{64}"
     if set(fields) != set(msg) or any(not re.fullmatch(p, msg[k], re.ASCII) for k, p in fields.items()):
         raise ValueError("Недопустимые параметры")
     return msg
@@ -85,12 +87,12 @@ def check_run(msg, run):
         raise ValueError("Нет действующего запуска из main")
 
 
-def check_policy(env, branches):
+def check_policy(env, branches, *, worker=False):
     review = any(rule.get("type") == "required_reviewers" and rule.get("reviewers")
                  for rule in env["protection_rules"])
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
-    if (not review or env.get("can_admins_bypass") is not False
+    if ((not review and not worker) or env.get("can_admins_bypass") is not False
             or policy.get("custom_branch_policies") is not True
             or branches["total_count"] != 1 or len(rules) != 1
             or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):
@@ -104,7 +106,8 @@ def public(path):
 
 def check_environment(scope):
     path = "environments/" + scope
-    check_policy(public(path), public(path + "/deployment-branch-policies"))
+    check_policy(public(path), public(path + "/deployment-branch-policies"),
+                 worker=scope in ("release-plan", "release-apply", "release-staging"))
 
 
 def candidate(folder, msg, reviewed_schema):
@@ -354,7 +357,7 @@ def dispatch(scope, msg):
         except Exception as exc:
             raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
-        check_environment(scope)
+        check_environment(credential_scope(scope, msg, workflow(msg)))
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":
             return control(msg)

@@ -189,6 +189,16 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     plan = candidate(entries, version, previous, run, sha, control, images)
     data = plan["manifest"]
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
+    from datetime import datetime, timezone
+    issued = int(time.time()) - 10
+    infrastructure = "7"*64
+    permit = str(issued+7200)+":"+infrastructure
+    job = dict(name="release-approved-" + digest(plan) + "-" + infrastructure,
+               run_id=run, head_sha=control, conclusion="success",
+               completed_at=datetime.fromtimestamp(issued, timezone.utc).isoformat())
+    entries[PREFIX+f"actions/runs/{run}/jobs?filter=all&per_page=100"] = dict(total_count=1, jobs=[job])
+    for suffix in ("", "/deployment-branch-policies"):
+        entries[PREFIX+"environments/release-staging"+suffix] = entries[PREFIX+"environments/staging"+suffix]
     before = snapshot(nodes)
     invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)
     other = dict(plan, manifest=dict(data, delivery="0"*64))
@@ -200,13 +210,13 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
         # Сломанный внешний маршрут должен остановить выпуск ещё до смены пары.
         external_https(app, False)
         try:
-            invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan), expected=14)
+            invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan), expected=14)
         finally:
             external_https(app, True)
         interrupted = snapshot(nodes)
         assert invoke(ssh, entries, "status", run+10, control, workflow="release-status",
                       query=str(run))["next"] == "retry_same"
-    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
+    invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan))
     after = snapshot(nodes)
     assert all(before[n] == after[n] for n in (DB, MON))
     if interrupt:
@@ -221,8 +231,8 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
         assert verified == json.loads(inspect(app, f"cat {state}/verified/{version}/verification.json", "proof"))
         print("OK до исправления HTTPS основная пара сохранена, после повтора журнал и квитанция совпадают", flush=True)
     print("OK контейнеры, БД, внешний вход", flush=True)
-    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan))
-    proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", checksum=digest(plan))
+    invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan))
+    proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
     assert proof["manifest"] == data
     assert proof == invoke(ssh, entries, "proof", run+500, control, version=version, caller="publish-release",
                            workflow="publish-release", checksum="")
@@ -234,12 +244,24 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
             raise AssertionError("Нет обрыва")
         except OSError:
             assert len(api.draft["assets"]) == 1
-        for _ in range(2):
+        finish = api.finish
+
+        def lost_reply(release):
+            finish(release)
+            raise TimeoutError
+
+        with patch.object(api, "finish", side_effect=lost_reply):
+            try:
+                promote.publish_verified(api, proof, digest(plan))
+                raise AssertionError("Ожидалась потеря ответа после публикации")
+            except TimeoutError:
+                assert not api.draft["draft"]
+        with patch.object(promote, "select", side_effect=AssertionError("Устаревший архив")):
             promote.publish_verified(api, proof, digest(plan))
     assert api.created == 1 and not api.draft["draft"]
     entries[PREFIX + "git/ref/tags/" + version] = dict(object=dict(sha=sha))
     entries[PREFIX + "releases/tags/" + version] = dict(api.draft, tag_name=version, prerelease=False)
-    invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", checksum=digest(plan))
+    invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
     assert invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))["stage"] == "published"
     check_history(nodes[APP], data)
     assert after == snapshot(nodes)

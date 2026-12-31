@@ -235,6 +235,69 @@ def rollback():
     pristine()
 
 
+def release_permit():
+    """Три последовательных запуска с отдельными разрешениями, повтор без повторного Apply."""
+    from datetime import datetime, timezone
+    from lab import status_trial
+    import approval
+    assert ROOT.is_relative_to(Path("/tmp"))
+    location = ROOT / "infrastructure/monitoring/agent.yml"
+    original = location.read_text()
+    entries = {}
+    before = maintenance.state(profile())
+    with status_trial.github(entries):
+        for index in range(3):
+            run_id = str(1801 + index)
+            context = dict(CONTEXT, run=run_id, candidate=str(index+1)*64)
+            release = "v99.1.2" if index == 0 else ""
+            try:
+                if index == 0:
+                    location.write_text(original + "\n# approved change 180\n")
+                with patch.dict(os.environ, IB_PERMIT="read"):
+                    report = invoke(context=context, release=release)
+                plan = report["fingerprint"]
+                assert bool(report["changes"]) == (index == 0)
+                url = "actions/runs/" + run_id
+                jobs = url + "/jobs?filter=all&per_page=100"
+                job = dict(name="release-approved-" + context["candidate"] + "-" + plan,
+                           run_id=int(run_id), head_sha=context["sha"], conclusion="success",
+                           completed_at=datetime.now(timezone.utc).isoformat())
+                entries[status_trial.PREFIX+jobs] = dict(total_count=1, jobs=[job])
+                env = dict(GITHUB_REPOSITORY="sirkor1/ImageBoard", GITHUB_RUN_ID=run_id,
+                           GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
+                           GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=context["sha"],
+                           GITHUB_RUN_ATTEMPT="1", IB_CANDIDATE=context["candidate"],
+                           IB_APPROVED=plan, IB_ENVIRONMENT="staging")
+                entries[status_trial.PREFIX+url] = dict(status_trial.run_record(context, "create-release"),
+                                                       id=int(run_id))
+                until = approval.authorize(lambda path: entries[status_trial.PREFIX+path], env, int(time.time()))
+                with patch.dict(os.environ, IB_PERMIT=str(until)+":"+plan):
+                    args = dict(review=report["review"], release=release)
+                    if index == 0:
+                        with patch.dict(job, conclusion="failure"):
+                            trial.denied(lambda: invoke(plan, context=context, **args), "lock_denied")
+                        assert before == maintenance.state(profile())
+                    change = invoke(plan, context=context, **args)
+                    assert not change["resumed"] and change["result"] == "verified"
+                    if index == 0:
+                        retry = dict(context, attempt="2")
+                        frozen = snapshot()
+                        repeat = invoke(plan, context=retry, **args)
+                        assert repeat["resumed"] and repeat["settlement"] == change["settlement"]
+                        assert frozen == snapshot()
+                        assert invoke(plan, context=retry, release=release, ticket=repeat["settlement"],
+                                      decision="restore")["result"] == "verified"
+                        print("OK отказ без допуска, повтор после Apply без рестарта и возврат", flush=True)
+                assert_revoked()
+                print("OK запуск", run_id, "проверен на трёх узлах", flush=True)
+            finally:
+                location.write_text(original)
+    after = maintenance.state(profile())
+    reconcile.preserved(before, after, [dict(node=APP, service="ib-telemetry")])
+    assert before[APP]["units"] == after[APP]["units"]
+    pristine()
+
+
 def monitoring_inputs():
     """Проверяется реальный HTTP API потребителей, профиль Infrastructure ничего не публикует."""
     assert ROOT.is_relative_to(Path("/tmp"))
@@ -368,7 +431,7 @@ def exercise():
     assert ROOT.is_relative_to(Path("/tmp"))
     from lab import delivery_trial, status_trial
     for phase in (prepare, pristine, denied, drift, stale, busy, interrupted, apply, rollback, release_failure,
-                  monitoring_inputs, delivery_trial.exercise,
+                  release_permit, monitoring_inputs, delivery_trial.exercise,
                   status_trial.exercise, retire, reboot, isolation):
         print("Проверка", phase.__name__, flush=True)
         phase()

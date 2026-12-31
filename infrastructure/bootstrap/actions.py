@@ -154,6 +154,8 @@ class Remote:
 
     def message(self, operation, **args):
         command = dict(self.request, operation=operation, **args)
+        if os.getenv("IB_PERMIT"):
+            command["permit"] = os.environ["IB_PERMIT"]
         return (json.dumps(dict(command, oidc=proof(os.environ, command))) + "\n").encode()
 
     def call(self, operation, **args):
@@ -243,6 +245,44 @@ class Remote:
                 time.sleep(5)
 
 
+def review_plan(plan, facts, inputs, versions):
+    # В квитанции нет адресов, исходного инвентаря, конфигураций и ключей.
+    other = deepcopy(facts)
+    for item in plan["changes"]:
+        host = other[item["node"]]
+        host["units"].pop(item["unit"], None)
+        host["services"].pop(item["service"], None)
+        if item["unit"] == "forward":
+            host.pop("forwarding")
+    return dict(origin=plan["fingerprint"], changes=plan["changes"], anchor=fingerprint([other, inputs, versions]))
+
+
+def completed_apply(review, facts, inputs, versions, plan, approved):
+    require(fingerprint(review) == approved, "stale_plan")
+    if review["origin"] == plan["fingerprint"]:
+        require(review == review_plan(plan, facts, inputs, versions), "stale_plan")
+        return False
+    # При потере ответа после Apply не повторять побочные эффекты. Допускаются только
+    # точная цель, сохранённый исходный план и неизменившиеся соседние ресурсы.
+    original = dict(fingerprint=review["origin"], changes=review["changes"])
+    require(review["changes"] and review == review_plan(original, facts, inputs, versions), "stale_plan")
+    held = []
+    for item in review["changes"]:
+        node, unit = item["node"], item["unit"]
+        if unit == "forward":
+            require(not facts[node]["forwarding"], "stale_forwarding")
+            continue
+        row = facts[node]["units"][unit]
+        require(row["live"] and row["digest"] == item["after"] and row["label"] == item["label"], "stale_plan")
+        if inputs["release"] and unit != "delivery":
+            require(row.get("held") == approved and row["pending"], "stale_checkpoint")
+            held.append((node, unit, item["after"]))
+        else:
+            require(not row["pending"], "stale_checkpoint")
+    require([(r["node"], r["unit"], r.get("after")) for r in plan["changes"]] == held, "stale_plan")
+    return True
+
+
 def release_binding(context, plan):
     # Повтор того же задания после обрыва имеет другой attempt, но тот же run и утверждённый план.
     return fingerprint([plan, {k: v for k, v in context.items() if k != "attempt"}])
@@ -313,7 +353,7 @@ def settle(nodes, demo, before, desired, items, decision, snapshot, guard):
     return final
 
 
-def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", decision="", ticket=None):
+def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", decision="", ticket=None, review=None):
     validate_context(context)
     planning = scope == "infra-plan"
     require((planning and approved == "") or (scope == "infra-apply" and
@@ -382,7 +422,11 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                     "capacity_unknown")
             require(reason == "ok", "capacity_" + reason)
         versions = {n: m.version for n, m in nodes.items()}
-        inputs = dict(context=context, inventory=inventory, access=hosts, revision=fingerprint(files), release=release)
+        identity = {k: v for k, v in context.items() if k != "attempt" or context["workflow"] != "create-release"}
+        inputs = dict(context=identity, inventory=inventory, access=hosts, revision=fingerprint(files), release=release)
+        admitted = os.getenv("IB_PERMIT") and context["workflow"] == "create-release"
+        resumed = False
+        proposed = None
         if decision:
             items = settlement(context, approved, ticket, before, decision)
             check = reconcile.build_plan(desired, before, inputs, versions)["changes"]
@@ -391,13 +435,18 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
             plan = dict(fingerprint=approved, changes=items)
         else:
             require(not release or before[APP]["version"] != release, "release_already_active")
-            require(not any(row.get("held") for host in before.values() for row in host["units"].values()),
+            require(review or not any(row.get("held") for host in before.values() for row in host["units"].values()),
                     "pending_release_configuration")
             plan = reconcile.build_plan(desired, before, inputs, versions)
+            if admitted and planning:
+                proposed = review_plan(plan, before, inputs, versions)
+            elif admitted:
+                require(isinstance(review, dict), "missing_review")
+                resumed = completed_apply(review, before, inputs, versions, plan, approved)
         checkpoint = None
         if not planning:
-            require(approved == plan["fingerprint"] and plan["changes"], "stale_plan")
-            for item in plan["changes"]:
+            require((admitted and not decision) or (approved == plan["fingerprint"] and plan["changes"]), "stale_plan")
+            for item in ([] if resumed else plan["changes"]):
                 remote = nodes[item["node"]]
                 remote.hold_plan = approved if release else ""
                 options = remote.bind(reconcile.change_options(item, before, desired, "apply"))
@@ -410,7 +459,15 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                 return current
 
             with nodes[APP].hold("lock") as guard, rights:
-                if decision:
+                if resumed:
+                    require(refresh() == before and guard.poll() is None, "stale_plan")
+                    Remote.verify_services(nodes, demo, before, any(i["unit"] in ("agent", "collector")
+                                                                  for i in review["changes"]))
+                    require(refresh() == before and guard.poll() is None, "stale_plan")
+                    if release:
+                        held = receipt(context, approved, release, review["changes"], before)
+                        checkpoint = held if held["units"] else None
+                elif decision:
                     final = settle(nodes, demo, before, desired, plan["changes"], decision, refresh, guard)
                     require(not final[DB]["forwarding"], "DB-01:forwarding")
                     if decision == "commit":
@@ -429,7 +486,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                   "agent": ("APP → MON · mTLS и Collector", "вернуть конфигурацию агента"),
                   "nginx": ("APP · API и Web", "вернуть файл и перечитать Nginx"),
                   "delivery": ("APP · проверка команды", "до активации вернуть каталог, затем оставить проверенный")})
-        return dict(fingerprint=plan["fingerprint"], result="planned" if planning else "verified",
+        token = fingerprint(proposed) if proposed else (plan["fingerprint"] if planning else approved)
+        return dict(fingerprint=token, review=proposed, resumed=resumed, result="planned" if planning else "verified",
                     settlement=checkpoint, inputs=fingerprint(expected),
                     checked={node: fingerprint(data) for node, data in expected.items()},
                     changes=[dict({k: item[k] for k in ("node", "service", "action", "before", "after") if k in item},
@@ -442,13 +500,19 @@ def main():
         env = os.environ
         scope = env["IB_SCOPE"]
         require(scope in node_access.SCOPES.values(), "profile")
-        check_environment(scope)
+        if env.get("IB_PERMIT"):
+            require(env["IB_WORKFLOW"] == "create-release", "profile")
+            check_environment("release-plan" if scope == "infra-plan" else "release-apply")
+        else:
+            check_environment(scope)
         context = dict(workflow=env["IB_WORKFLOW"], run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                        sha=env["GITHUB_SHA"], target=env["IB_TARGET"], candidate=env["IB_CANDIDATE"])
         extra = {}
         if env.get("IB_RELEASE"):
             extra = dict(release=env["IB_RELEASE"], decision=env.get("IB_DECISION", ""),
                          ticket=json.loads(env.get("IB_SETTLEMENT") or "null"))
+        if env.get("IB_REVIEW"):
+            extra["review"] = json.loads(env["IB_REVIEW"])
         report = execute(json.loads(env["IB_CONNECTIONS"]), context, scope, env["IB_APPROVED"],
                          env.pop("WIREGUARD_PRIVATE_KEY"), env.pop("DEPLOY_SSH_PRIVATE_KEY"), **extra)
         print(json.dumps(report))

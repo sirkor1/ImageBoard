@@ -15,6 +15,29 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_completed_apply_requires_original_inputs_and_held_service(self):
+        item = dict(node=APP, service="ib-telemetry", unit="agent", before="0"*64,
+                    after="a"*64, label="b"*64)
+        facts = {APP: dict(units=dict(agent={}), services={"api": "1", "ib-telemetry": "2"})}
+        inputs = dict(release="v1.0.1", context=dict(run="11"))
+        plan = dict(fingerprint="1"*64, changes=[item])
+        review = actions.review_plan(plan, facts, inputs, {})
+        key = actions.fingerprint(review)
+        self.assertFalse(actions.completed_apply(review, facts, inputs, {}, plan, key))
+        facts[APP]["services"]["ib-telemetry"] = "3"
+        facts[APP]["units"]["agent"] = dict(held=key, live=True, pending=True,
+                                             digest=item["after"], label=item["label"])
+        retry = dict(plan, fingerprint="2"*64)
+        self.assertTrue(actions.completed_apply(review, facts, inputs, {}, retry, key))
+        for change in (dict(held=""), dict(pending=False), dict(digest="9"*64), dict(live=False)):
+            with patch.dict(facts[APP]["units"]["agent"], change), self.assertRaises(Blocked):
+                actions.completed_apply(review, facts, inputs, {}, retry, key)
+        with self.assertRaises(Blocked):
+            actions.completed_apply(review, facts, dict(inputs, context=dict(run="12")), {}, retry, key)
+        facts[APP]["services"]["api"] = "changed"
+        with self.assertRaises(Blocked):
+            actions.completed_apply(review, facts, inputs, {}, retry, key)
+
     def test_environment_gate_precedes_network_and_errors_do_not_print_inputs(self):
         output = io.StringIO()
         with patch.dict(os.environ, {"IB_SCOPE": "infra-plan"}, clear=True), \

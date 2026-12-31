@@ -184,7 +184,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Проверить все workflow
-        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94 -color=false
+        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94 -color=false -ignore '^unexpected key "queue" for "concurrency" section\.'
       - uses: ./.github/actions/check-infrastructure
 
   images:

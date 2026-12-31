@@ -1,5 +1,7 @@
 """Только чтение локального OCI-архива через HTTPS. Запускается в --network none."""
+from contextlib import ExitStack
 import hashlib
+import re
 import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -55,26 +57,67 @@ def layer(content, path, sql):
     return dict(digest=value, size=len(raw), mediaType=mime)
 
 
+def blob(root, digest):
+    if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+        raise ValueError("OCI digest")
+    source = root / digest[7:]
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("OCI file")
+    return source
+
+
+def candidate_records(root, images):
+    if set(images) != {"api", "web", "migrator"}:
+        raise ValueError("OCI set")
+    for name, ref in images.items():
+        prefix = "ghcr.io/sirkor1/imageboard/" + name + "@"
+        digest = ref.removeprefix(prefix)
+        raw = blob(root, digest).read_bytes()
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("OCI manifest")
+        yield dict(annotations={"io.containerd.image.name": name}, digest=digest,
+                   size=len(raw), mediaType=json.loads(raw)["mediaType"])
+
+
 def serve(content, address, revisions=(), *, sql=None):
     refs = {}
     fixture = Path("/images/schema.tar")
-    with tarfile.open(fixture if sql and fixture.is_file() else "/images/release.tar") as source:
-        for record in json.load(source.extractfile("index.json"))["manifests"]:
+    with ExitStack() as stack:
+        selected = LAB / "candidate.json"
+        if selected.exists() and not sql:
+            root = Path("/candidate")
+            records = candidate_records(root, json.loads(selected.read_text())["images"])
+
+            def stream(digest):
+                return blob(root, digest).open("rb")
+        else:
+            source = stack.enter_context(tarfile.open(fixture if sql and fixture.is_file() else "/images/release.tar"))
+            records = json.load(source.extractfile("index.json"))["manifests"]
+
+            def stream(digest):
+                return source.extractfile("blobs/" + digest.replace(":", "/"))
+
+        for record in records:
             image = record["annotations"]["io.containerd.image.name"].split("/")[-1]
             name = image.split(":")[0].removeprefix("ib-")
             assert name in ("api", "web", "migrator")
             path = "/v2/sirkor1/imageboard/" + name
             digest = record["digest"]
             refs[name] = "ghcr.io" + path[3:] + "@" + digest
-            manifest = json.load(source.extractfile("blobs/" + digest.replace(":", "/")))
+            with stream(digest) as src:
+                manifest = json.load(src)
             for item in [record, manifest["config"], *manifest["layers"]]:
                 value = item["digest"]
                 file = LAB / value
                 if not file.exists():
-                    with file.open("wb") as out:
-                        shutil.copyfileobj(source.extractfile("blobs/" + value.replace(":", "/")), out)
-                with file.open("rb") as stream:
-                    assert value == "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+                    with stream(value) as src, file.open("wb") as out:
+                        shutil.copyfileobj(src, out)
+                assert file.stat().st_size == item["size"]
+                with file.open("rb") as src:
+                    assert value == "sha256:" + hashlib.file_digest(src, "sha256").hexdigest()
+                if selected.exists() and item is manifest["config"]:
+                    labels = json.loads(file.read_bytes())["config"]["Labels"]
+                    assert labels["org.opencontainers.image.revision"] == json.loads(selected.read_text())["sha"]
                 route = "/manifests/" if item is record else "/blobs/"
                 content[path + route + value] = file, item["mediaType"]
             for sha in revisions:
@@ -93,6 +136,14 @@ def serve(content, address, revisions=(), *, sql=None):
     if revisions and not sql:
         # После потери APP чистая ВМ забирает опубликованные digest из исходного зеркала.
         INITIAL_REGISTRY.update(content)
+        if Path("/exchange/ready").is_file():
+            # Второй процесс готовит выпуски, сервер первичной установки обслуживает замену APP.
+            index = LAB / "published-images.json"
+            current = json.loads(index.read_text()) if index.exists() else {}
+            current.update({key: [path.name, mime] for key, (path, mime) in content.items()})
+            tmp = index.with_suffix(".tmp")
+            tmp.write_text(json.dumps(current))
+            tmp.replace(index)
 
     class Registry(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -110,6 +161,11 @@ def serve(content, address, revisions=(), *, sql=None):
                 self.send_response(200)
                 self.end_headers()
                 return
+            extra = LAB / "published-images.json"
+            if self.path not in content and content is INITIAL_REGISTRY and extra.exists():
+                for key, (name, mime) in json.loads(extra.read_text()).items():
+                    assert re.fullmatch("sha256:[0-9a-f]{64}", name)
+                    content[key] = LAB / name, mime
             if self.path not in content:
                 self.send_error(404)
                 return

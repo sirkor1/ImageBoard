@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$BackupOnly, [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
+      [switch]$BackupOnly, [switch]$Matrix, [string]$CandidateZip, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
@@ -11,6 +11,7 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($CandidateZip -and -not $Matrix) { throw 'Комплект Build Candidate используется только с -Matrix.' }
 if ($BackupOnly -and (-not $Install -or $Actions -or $Matrix -or $Schema -or $Replace -or $RestoreDB -or $Reconcile)) {
     throw 'Для проверки расписания укажите только -Install -BackupOnly.'
 }
@@ -47,8 +48,19 @@ foreach ($directory in 'infrastructure','scripts/release','.github/actions','.gi
     $source = Join-Path $root $directory
     $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
 }
+if ($CandidateZip) {
+    $zip = Get-Item -LiteralPath $CandidateZip
+    if ($zip.PSIsContainer -or $zip.LinkType -or $zip.Name -cnotmatch '^[a-f0-9]{40}\.zip$' -or
+        $zip.Directory.LinkType -or $zip.Directory.FullName.Contains(',')) { throw 'Ожидается отдельный каталог с <sha>.zip.' }
+    foreach ($suffix in '.run.json','.artifacts.json') {
+        $meta = Get-Item -LiteralPath (Join-Path $zip.Directory.FullName ($zip.BaseName + $suffix))
+        if ($meta.PSIsContainer -or $meta.LinkType) { throw 'Нужны обычные файлы ответов GitHub.' }
+    }
+    $mounts += @('--mount', "type=bind,source=$($zip.Directory.FullName),target=/candidate,readonly",
+                  '--env', "LAB_CANDIDATE=/candidate/$($zip.Name)")
+}
 $module = 'lab.trial'
-if ($Actions) {
+if ($Actions -or $Matrix) {
     foreach ($directory in 'database/bootstrap','src/Modules') {
         $source = Join-Path $root $directory
         $mounts += @('--mount', "type=bind,source=$source,target=/work/$directory,readonly")
@@ -107,18 +119,20 @@ try {
                 if ($LASTEXITCODE) { throw "Недоступен образ $ref" }
             }
         }
-        $groups['release'] = foreach ($name in 'api','web','migrator') {
-            $ref = "ib-${name}:dvp166"
-            if ($name -eq 'api') { $ref = 'ib-api:dvp183' }
-            # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
-            if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp161' }
-            if ($Cached -and -not (($Schema -or $BackupOnly) -and $name -eq 'migrator')) {
-                docker image inspect $ref --format '{{.Id}}' | Out-Null
-            } else {
-                docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+        if (-not $CandidateZip) {
+            $groups['release'] = foreach ($name in 'api','web','migrator') {
+                $ref = "ib-${name}:dvp166"
+                if ($name -eq 'api') { $ref = 'ib-api:dvp183' }
+                # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
+                if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp161' }
+                if ($Cached -and -not (($Schema -or $BackupOnly) -and $name -eq 'migrator')) {
+                    docker image inspect $ref --format '{{.Id}}' | Out-Null
+                } else {
+                    docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host
+                }
+                if ($LASTEXITCODE) { throw "Ошибка сборки $name" }
+                $ref
             }
-            if ($LASTEXITCODE) { throw "Ошибка сборки $name" }
-            $ref
         }
         foreach ($role in $groups.Keys) {
             $refs = $groups[$role]

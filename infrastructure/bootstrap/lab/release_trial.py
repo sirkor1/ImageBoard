@@ -33,7 +33,7 @@ GIT = "192.0.2.252"
 OCI = "192.0.2.253"
 
 
-def source(app, root=ROOT):
+def source(app, root=ROOT, *, third=False):
     # Отдельный одноразовый Git с одними SQL. В каталог команды APP файлы не попадают.
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as archive:
@@ -63,7 +63,7 @@ for version in A B; do
     git branch "$version"
     git rev-parse HEAD
   fi
-done""", "commits").splitlines()
+done""".replace("in A B;", "in A B C;" if third else "in A B;"), "commits").splitlines()
 
 
 @contextmanager
@@ -185,8 +185,15 @@ nginx -t && systemctl reload nginx
 sleep 1""", "external_https")
 
 
-def release(ssh, nodes, entries, version, previous, run, sha, control, images, *, interrupt=False):
-    plan = candidate(entries, version, previous, run, sha, control, images)
+def release(ssh, nodes, entries, version, previous, run, sha, control, images, *, interrupt=False, selected=None):
+    if selected is None:
+        plan = candidate(entries, version, previous, run, sha, control, images)
+    else:
+        plan, attempt = selected
+        assert plan["manifest"]["version"] == version and plan["manifest"]["images"] == images
+        entries[PREFIX + "releases/latest"] = dict(tag_name=previous)
+        entries[PREFIX + "git/ref/heads/release-candidates/" + version] = dict(object=dict(sha=sha))
+        entries[PREFIX + f"actions/runs/{attempt['id']}/attempts/{attempt['run_attempt']}"] = attempt
     data = plan["manifest"]
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
     from datetime import datetime, timezone
@@ -238,7 +245,15 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     assert proof == invoke(ssh, entries, "proof", run+500, control, version=version, caller="publish-release",
                            workflow="publish-release", checksum="")
     api = Registry()
-    with patch.object(api, "ref", side_effect=lambda name: sha if name.startswith("heads/") else api.tag), \
+    uploads = {}
+    original_upload = api.upload
+
+    def capture(draft, path):
+        original_upload(draft, path)
+        uploads[path.name] = path.read_bytes()
+
+    with patch.object(api, "upload", side_effect=capture), \
+            patch.object(api, "ref", side_effect=lambda name: sha if name.startswith("heads/") else api.tag), \
             patch.object(promote, "latest", return_value=previous):
         try:
             promote.publish_verified(api, proof, digest(plan))
@@ -267,6 +282,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     check_history(nodes[APP], data)
     assert after == snapshot(nodes)
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
+    return api.draft, uploads
 
 
 def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, unavailable=False):

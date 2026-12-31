@@ -22,6 +22,8 @@ function Invoke-Fixture([string]$Case) {
 function Invoke-Scenario([string]$Mode, [string]$Case, [string]$Target = '', [switch]$Plan, [switch]$Owner) {
     $entry = Join-Path $run "clone-$pc/infrastructure/bootstrap/Start.ps1"
     $params = @{ Environment='demo'; Mode=$Mode; ProfileDirectory=(Join-Path $exchange $pc) }
+    if ($Case -eq 'register') { $params.RegisterActions = $true }
+    if ($Case -in 'rotate','rotate-repeat') { $params.Rotate = $true }
     if ($Target) { $params.Node = $Target }
     if ($Plan) { $params.PlanOnly = $true }
     if ($Owner) { $params.RecoveryKey = Join-Path $exchange 'owner.age' }
@@ -60,7 +62,7 @@ function Invoke-Scenario([string]$Mode, [string]$Case, [string]$Target = '', [sw
     $expected = if (-not $Plan) { 'verified' } elseif ($Mode -eq 'Install') { 'partial' } else { 'planned' }
     if ($code -or $report.result -ne $expected -or $report.restores -or
         $report.dispatches -ne [int]($Case -eq 'install')) { throw "Ошибка $Mode $Case." }
-    if ($Case -eq 'repeat' -and ($report.changes.Count -or $report.approvals.Count)) {
+    if ($Case -in 'repeat','rotate-repeat' -and ($report.changes.Count -or $report.approvals.Count)) {
         throw 'Повтор требует изменений или допуска.'
     }
     if ($Case -eq 'drift' -and ($report.changes -join ',') -cne 'APP-01/ib-telemetry/recreate') {
@@ -115,6 +117,17 @@ function Invoke-Matrix {
     Invoke-Scenario Reconcile repeat
     Invoke-Fixture repeat
 
+    Invoke-Fixture enable
+    Invoke-Scenario Reconcile register -Plan
+    Invoke-Scenario Reconcile register
+    Invoke-Fixture publish
+    Invoke-Scenario Reconcile rotate -Plan
+    Invoke-Scenario Reconcile rotate
+    Invoke-Fixture rotated
+    Invoke-Scenario Reconcile rotate-repeat
+    Invoke-Scenario Reconcile repeat
+    Invoke-Fixture repeat
+
     foreach ($target in 'APP-01','DB-01','MON-01') {
         $database = $target -eq 'DB-01'
         if ($database) {
@@ -136,6 +149,10 @@ function Invoke-Matrix {
     }
     Invoke-Scenario Reconcile repeat
     Invoke-Fixture repeat
+    Invoke-Fixture after-loss
+    Invoke-Scenario Reconcile repeat
+    Invoke-Fixture repeat
+    Invoke-Fixture adopt
     Write-Host 'OK матрица двух рабочих мест и трёх ВМ'
 }
 

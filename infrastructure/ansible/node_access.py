@@ -66,22 +66,24 @@ def wait():
     sys.stdin.buffer.read(1)
 
 
-def grant_deadline(request):
+def grant_deadline(request, approved_until=None):
     start = time.monotonic()
     now = datetime.now(timezone.utc)
     end = now + timedelta(minutes=15)
+    if approved_until is not None:
+        end = min(end, datetime.fromtimestamp(approved_until, timezone.utc))
     if "permit" in request:
         end = min(end, datetime.fromtimestamp(int(request["permit"].split(":")[0]), timezone.utc))
     check(end > now)
     return end.strftime("%Y%m%d%H%M%SZ"), start + (end - now).total_seconds()
 
 
-def grant(request):
+def grant(request, approved_until):
     """Единственный короткоживущий ключ исполнителя, отдельный от статических ключей профилей."""
     RUNTIME.mkdir(mode=0o755, exist_ok=True)
     with (RUNTIME / "lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        expires, until = grant_deadline(request)
+        expires, until = grant_deadline(request, approved_until)
         authorized = RUNTIME / "ib_job"
         permission = PERMISSION
         info = RUNTIME / "grant.json"
@@ -134,7 +136,7 @@ def main():
     cfg = json.loads((HERE / "node.json").read_text())
     request = json.loads(sys.stdin.buffer.readline(32768))
     validate(user, cfg["node"], request)
-    authenticate(SCOPES[user], request, request["workflow"])
+    approved_until = authenticate(SCOPES[user], request, request["workflow"])
     op = request["operation"]
     profile = cfg["profile"]
     check(cfg["node"] != "APP-01" or not Path("/etc/imageboard-release/rotation").exists())
@@ -157,7 +159,7 @@ def main():
         check(not Path("/etc/imageboard-release/rotation").exists())
         wait()
     elif op == "grant":
-        grant(request)
+        grant(request, approved_until)
     else:
         probe(profile, request)
         print("ok")

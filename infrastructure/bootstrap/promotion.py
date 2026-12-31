@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts/release"))
 from candidate import PREFIX, VERSION, next_version
 from images import validate
 from publish import GitHub
-from remote import REPO, REGISTRY, check_policy
+from remote import REPO, REGISTRY, RELEASE_SCOPES, check_policy
 
 WORKFLOW = "actions/workflows/create-release.yml"
 RUN = "actions/runs/"
@@ -186,9 +186,10 @@ class Promotion(GitHub):
 
     def preflight(self, domain, address):
         require({r[4][0] for r in socket.getaddrinfo(domain, 443)} == {address}, "dns_target")
-        for scope in ("staging", "infra-plan", "infra-apply"):
+        for scope in RELEASE_SCOPES:
             path = "environments/" + scope
-            check_policy(self.request(path), self.request(path + "/deployment-branch-policies"))
+            check_policy(self.request(path), self.request(path + "/deployment-branch-policies"),
+                         worker=scope != "approval")
         for key, value in (("DEPLOY_ENABLED", "true"), ("APPROVED_CHANGE", "DVP-138")):
             require(self.request("actions/variables/IMAGEBOARD_" + key)["value"] == value, "deployment_gate")
         require(self.request(WORKFLOW)["state"] == "active", "workflow_disabled")

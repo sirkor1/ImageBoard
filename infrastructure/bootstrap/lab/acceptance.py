@@ -59,7 +59,14 @@ def deliver(app, journal, persist, *, attempt="1"):
         bad = {**message, "oidc": "invalid"}
         rejected = subprocess.run(ssh, input=json.dumps(bad).encode(), capture_output=True, timeout=60)
         assert rejected.returncode not in (0, 255), "Не проверен запрет выпуска без OIDC"
-        subprocess.run(ssh, input=json.dumps(message).encode(), check=True, timeout=1500)
+        from lab import status_trial
+        entries = {}
+        with status_trial.github(entries, app=app):
+            status_trial.decision(entries, message, "create-release", valid=False)
+            refused = subprocess.run(ssh, input=json.dumps(message).encode(), capture_output=True, timeout=90)
+            assert refused.returncode not in (0, 255), "Install не потребовал одобрения"
+            status_trial.decision(entries, message, "create-release")
+            subprocess.run(ssh, input=json.dumps(message).encode(), check=True, timeout=1500)
         journal["dispatch"] = 166
         persist()
         return True

@@ -56,7 +56,40 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(policy["queue"], "max", path.name)
                     groups.append(path.stem)
         self.assertCountEqual(groups, ["check-access", "create-release", "publish-release", "rollback",
-                                       "schema-approval", "infrastructure", "infrastructure"])
+                                       "schema-approval", "infrastructure"])
+
+    def test_exact_profiles_and_single_manual_decision(self):
+        def read(name):
+            return yaml.load((WORKFLOWS / (name + ".yml")).read_text(), Loader=yaml.BaseLoader)["jobs"]
+        expected = {"create-release": {"approve", "install-approval"}, "infrastructure": {"approve", "approve-control"},
+                    "rollback": {"approve"}, "schema-approval": {"approve"}, "publish-release": {"approve"}}
+        for path in WORKFLOWS.glob("*.yml"):
+            jobs = read(path.stem)
+            self.assertEqual({key for key, job in jobs.items() if job.get("environment") == "approval"},
+                             expected.get(path.stem, set()), path.name)
+            for key, job in jobs.items():
+                if job.get("environment") == "approval":
+                    self.assertNotIn("secrets.", str(job))
+                    self.assertNotIn("id-token", job["permissions"])
+                    self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
+                    self.assertIn("approval.py", str(job["steps"]))
+                    self.assertIn("github.ref_protected", job["if"])
+                self.assertNotIn("release-staging", str(job))
+                self.assertNotIn("release-approval", str(job))
+        for flow, job, gate in (("create-release", "install", "install-approval"), ("rollback", "apply", "approve"),
+                                ("schema-approval", "schema", "approve"), ("publish-release", "proof", "approve"),
+                                ("infrastructure", "configure", "approve"), ("infrastructure", "control", "approve-control")):
+            jobs = read(flow)
+            self.assertIn(gate, jobs[job]["needs"])
+            if "uses" not in jobs[job]:
+                self.assertIn("approval.py check-operation", str(jobs[job]["steps"]))
+        infra = read("infrastructure")
+        self.assertIn("needs.inspect.outputs.changed == 'true'", infra["approve"]["if"])
+        self.assertIn("needs.inspect.outputs.fingerprint", infra["configure"]["with"]["approved"])
+        self.assertIn("inputs.checksum == ''", read("publish-release")["approve"]["if"])
+        self.assertIn("needs.approve.result == 'success'", read("publish-release")["proof"]["if"])
+        self.assertIn("approval.py check-operation", str(read("publish-release")["publisher"]))
+        self.assertFalse("production" in (WORKFLOWS / "check-access.yml").read_text())
 
     def test_direct_plan_and_apply_isolated_before_release(self):
         def jobs(name):
@@ -64,8 +97,7 @@ class Workflows(unittest.TestCase):
         direct = jobs("direct-ansible")
         self.assertEqual(set(direct), {"plan", "apply"})
         for name, job in direct.items():
-            self.assertEqual(job["environment"], "${{ inputs.caller == 'create-release' && 'release-"
-                             + name + "' || 'infra-" + name + "' }}")
+            self.assertEqual(job["environment"], "infra-" + name)
             permissions = {"contents": "read", "id-token": "write"}
             if name == "apply":
                 permissions["actions"] = "read"
@@ -74,8 +106,8 @@ class Workflows(unittest.TestCase):
                 self.assertIn(condition, job["if"])
             self.assertNotIn("ib_infra", str(job))
             self.assertIn("secrets.INFRA_CONNECTIONS", str(job))
-        self.assertIn("needs.plan.outputs.changed", direct["apply"]["if"])
-        self.assertIn("needs.plan.outputs.fingerprint", str(direct["apply"]["steps"]))
+        self.assertIn("inputs.approved != ''", direct["apply"]["if"])
+        self.assertIn("approval.py check-operation", str(direct["apply"]["steps"]))
         self.assertNotIn("needs.plan", str(direct["plan"]))
         for name in ("infrastructure", "create-release"):
             job = jobs(name)["configure"]
@@ -99,7 +131,7 @@ class Workflows(unittest.TestCase):
                                      Loader=yaml.BaseLoader)["jobs"] for name in ("create", "publish")]
         self.assertNotIn("build-images", str(create))
         self.assertEqual(create["inspect"]["with"]["apply"], "false")
-        self.assertEqual(create["approve"]["environment"], "release-approval")
+        self.assertEqual(create["approve"]["environment"], "approval")
         self.assertNotIn("secrets.", str(create["approve"]))
         self.assertIn("inspect", create["approve"]["needs"])
         self.assertIn("approve", create["reserve"]["needs"])
@@ -107,7 +139,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("reserve", create["configure"]["needs"])
         for job in (create["reserve"], create["deploy"], publish["proof"], publish["publisher"], publish["finalize"]):
             self.assertIn("approval.py check", str(job["steps"]))
-        self.assertEqual(create["deploy"]["environment"], "release-staging")
+        self.assertEqual(create["deploy"]["environment"], "staging")
         self.assertIn("needs.configure.outputs.verified != 'true'", create["incomplete"]["if"])
         self.assertIn("exit 1", str(create["incomplete"]["steps"]))
         self.assertIn("configuration_only", create["reserve"]["if"])
@@ -137,7 +169,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("inputs.install_id == ''", jobs["plan"]["if"])
         self.assertIn("inputs.install_id != ''", jobs["install"]["if"])
         self.assertEqual(jobs["install"]["environment"], "staging")
-        self.assertEqual(jobs["install"]["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(jobs["install"]["permissions"], {"contents": "read", "actions": "read", "id-token": "write"})
 
     def test_only_manual_jobs_receive_transport(self):
         found = set()

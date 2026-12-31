@@ -33,6 +33,8 @@ on:
         type: string
         default: ''
     outputs:
+      changed:
+        value: ${{ jobs.plan.outputs.changed }}
       combined:
         value: ${{ jobs.plan.outputs.combined }}
       resolution:
@@ -45,12 +47,10 @@ on:
         value: ${{ jobs.apply.outputs.fingerprint || jobs.plan.outputs.fingerprint }}
       verified:
         value: >-
-          ${{ (inputs.caller == 'create-release' && inputs.approved != '' &&
-          jobs.apply.outputs.fingerprint == inputs.approved &&
+          ${{ (inputs.approved != '' && jobs.apply.outputs.fingerprint == inputs.approved &&
           (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != ''))) ||
-          (inputs.caller == 'infrastructure' && jobs.plan.outputs.fingerprint != '' && (jobs.plan.outputs.changed == 'false' ||
-          (jobs.plan.outputs.changed == 'true' && jobs.apply.outputs.fingerprint == jobs.plan.outputs.fingerprint &&
-          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != ''))))) }}
+          (inputs.caller == 'infrastructure' && inputs.approved == '' &&
+          jobs.plan.outputs.fingerprint != '' && jobs.plan.outputs.changed == 'false') }}
 
 permissions:
   contents: read
@@ -58,11 +58,11 @@ permissions:
 jobs:
   plan:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
       inputs.target == 'demo' && inputs.decision == '' && inputs.approved == ''
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.caller == 'create-release' && 'release-plan' || 'infra-plan' }}
+    environment: infra-plan
     timeout-minutes: 10
     permissions:
       contents: read
@@ -95,15 +95,16 @@ jobs:
   apply:
     needs: plan
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
       !cancelled() && inputs.target == 'demo' && inputs.apply &&
-      ((inputs.caller == 'infrastructure' && inputs.decision == '' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true') ||
+      ((inputs.caller == 'infrastructure' && inputs.decision == '' && inputs.approved != '' &&
+        inputs.review == '' && inputs.release == '' && inputs.candidate == '') ||
        (inputs.caller == 'create-release' && inputs.approved != '' && inputs.review != '' && inputs.decision == '') ||
        (inputs.caller == 'create-release' && inputs.release != '' && inputs.approved != '' &&
         inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'resolve')))
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.caller == 'create-release' && 'release-apply' || 'infra-apply' }}
+    environment: infra-apply
     timeout-minutes: 25
     permissions:
       actions: read
@@ -122,6 +123,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
+      - name: Сверить подтверждение операции и срок
+        if: inputs.caller == 'infrastructure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: infra-approved-${{ inputs.approved }}
+        run: python3 -B scripts/release/approval.py check-operation
       - name: Проверить допуск и срок
         if: inputs.caller == 'create-release'
         env:
@@ -141,7 +149,7 @@ jobs:
         env:
           IB_SCOPE: infra-apply
           IB_REVIEW: ${{ inputs.review }}
-          IB_APPROVED: ${{ inputs.approved || needs.plan.outputs.fingerprint }}
+          IB_APPROVED: ${{ inputs.approved }}
           IB_DECISION: ${{ inputs.decision }}
           IB_SETTLEMENT: ${{ inputs.settlement }}
           IB_TARGET: ${{ inputs.target }}

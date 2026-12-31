@@ -1,6 +1,6 @@
 """DVP-157. Реальные OpenSSH, Ansible и WireGuard, синтетический издатель GitHub OIDC."""
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -53,14 +53,33 @@ def prepare():
     print("OK регистрация на трёх узлах без рестартов", flush=True)
 
 
-def invoke(plan="", *, context=CONTEXT, issue=None, **options):
+def invoke(plan="", *, context=CONTEXT, issue=None, approved=True, **options):
     scope, user = ("infra-apply", "ib_apply") if plan else ("infra-plan", "ib_plan")
     cfg = json.loads((STATE / "actions.json").read_text())
 
     def signer(env, message):
         return signing.token(message, scope=issue or scope, workflow=context["workflow"])
 
-    with patch.object(actions, "proof", side_effect=signer):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(actions, "proof", side_effect=signer))
+        if plan and not os.getenv("IB_PERMIT"):
+            from lab import status_trial
+            entries = {}
+            if context["workflow"] == "infrastructure":
+                status_trial.decision(entries, dict(context, operation="lock", plan=plan),
+                                      "infrastructure", valid=approved)
+            else:
+                # Старые испытания отката проверяют исходный план без квитанции review.
+                # Подтверждение добавляем только к подписываемой на стенде команде.
+                permit = status_trial.permit(entries, context, plan, valid=approved)
+                original = actions.Remote.message
+
+                def message(remote, *args, **kwargs):
+                    with patch.dict(os.environ, IB_PERMIT=permit):
+                        return original(remote, *args, **kwargs)
+
+                stack.enter_context(patch.object(actions.Remote, "message", message))
+            stack.enter_context(status_trial.github(entries))
         return actions.execute(cfg, context, scope, plan, (KEYS / (user + ".wg")).read_text(),
                                (KEYS / user).read_text(), **options)
 
@@ -237,9 +256,9 @@ def rollback():
 
 def release_permit():
     """Три последовательных запуска с отдельными разрешениями, повтор без повторного Apply."""
-    from datetime import datetime, timezone
     from lab import status_trial
     import approval
+    import remote
     from identity import combined
     assert ROOT.is_relative_to(Path("/tmp"))
     location = ROOT / "infrastructure/monitoring/agent.yml"
@@ -260,10 +279,9 @@ def release_permit():
                 assert bool(report["changes"]) == (index == 0)
                 url = "actions/runs/" + run_id
                 jobs = url + "/jobs?filter=all&per_page=100"
-                job = dict(name="release-approved-" + combined(context["candidate"], plan),
-                           run_id=int(run_id), head_sha=context["sha"], conclusion="success",
-                           completed_at=datetime.now(timezone.utc).isoformat())
-                entries[status_trial.PREFIX+jobs] = dict(total_count=1, jobs=[job])
+                permit = status_trial.permit(entries, context, plan)
+                job, = entries[status_trial.PREFIX+jobs]["jobs"]
+                assert job["name"] == "release-approved-" + combined(context["candidate"], plan)
                 env = dict(GITHUB_REPOSITORY="sirkor1/ImageBoard", GITHUB_RUN_ID=run_id,
                            GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=context["sha"],
@@ -271,7 +289,18 @@ def release_permit():
                            IB_APPROVED=plan, IB_ENVIRONMENT="staging")
                 entries[status_trial.PREFIX+url] = dict(status_trial.run_record(context, "create-release"),
                                                        id=int(run_id))
-                until = approval.authorize(lambda path: entries[status_trial.PREFIX+path], env, int(time.time()))
+                entries[status_trial.PREFIX+url+"/approvals"] = [
+                    dict(state="approved", environments=[dict(name="approval")])]
+
+                def read(path):
+                    return entries[status_trial.PREFIX+path]
+
+                with patch.object(remote, "public", side_effect=read):
+                    for scope in remote.RELEASE_SCOPES:
+                        remote.check_environment(scope)
+                    approval.approval(read, env)
+                until = approval.authorize(read, env, int(time.time()))
+                assert permit == str(until)+":"+plan
                 with patch.dict(os.environ, IB_PERMIT=str(until)+":"+plan):
                     args = dict(review=report["review"], release=release)
                     if index == 0:
@@ -318,6 +347,7 @@ def monitoring_inputs():
     def apply_changes():
         plan = invoke(context=context)
         assert maintenance.targets(plan) == [(MON, "prometheus", "recreate"), (MON, "grafana", "reload")]
+        trial.denied(lambda: invoke(plan["fingerprint"], context=context, approved=False), "lock_denied")
         assert invoke(plan["fingerprint"], context=context)["result"] == "verified"
         pristine(context=context)
         current = maintenance.state(profile())

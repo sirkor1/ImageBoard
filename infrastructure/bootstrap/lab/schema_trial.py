@@ -186,8 +186,11 @@ def exercise(start="request"):
             plan = trial.candidate(entries, NEW, "v1.2.3", RUN, sha, control, refs[sha], catalog)
             checksum = digest(plan)
 
+            permit = status_trial.permit(entries, dict(sha=control, run=str(RUN), attempt="1",
+                                                       candidate=checksum), "7"*64)
+
             def promote(expected=0):
-                trial.invoke(ssh, entries, "promote", RUN, control, expected=expected, checksum=checksum,
+                trial.invoke(ssh, entries, "promote", RUN, control, expected=expected, checksum=checksum, permit=permit,
                              plan=base64.b64encode(json.dumps(plan).encode()).decode())
 
             def review(action, run, report="", code=0):
@@ -207,7 +210,7 @@ def exercise(start="request"):
                 restore_db.history(app, base, app.inventory["all"]["vars"]["profiles"]["demo"])
                 old = json.loads(json.dumps(plan))
                 del old["manifest"]["build"]["migratorPlan"]
-                trial.invoke(ssh, entries, "promote", RUN, control, expected=10, checksum=digest(old),
+                trial.invoke(ssh, entries, "promote", RUN, control, expected=10, checksum=checksum, permit=permit,
                              plan=base64.b64encode(json.dumps(old).encode()).decode())
                 print("OK история восстановления через Compose и отказ старой сборке до записи", flush=True)
                 promote(18)
@@ -302,7 +305,7 @@ kill -KILL "$pid" """, "disconnect")
             promote()
             assert status()["stage"] == "publication_pending"
             assert trial.invoke(ssh, entries, "proof", RUN, control, version=NEW, caller="create-release",
-                                checksum=checksum)["manifest"] == plan["manifest"]
+                                checksum=checksum, permit=permit)["manifest"] == plan["manifest"]
             assert sql("SELECT count(*) FROM users.goose_db_version WHERE version_id=20310101010101") == "1"
             assert restore_db.stamp(db) == attempt and inspect(mon, f"ls -1 {ARCHIVES}", "one_archive") == name
             print("OK обрыв, блокировка выпуска и отката, отдельная сверка, продолжение без повтора DDL, одна копия")

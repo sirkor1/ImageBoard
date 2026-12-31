@@ -87,7 +87,7 @@ def check_run(msg, run):
         raise ValueError("Нет действующего запуска из main")
 
 
-RELEASE_SCOPES = ("release-plan", "release-approval", "release-apply", "release-staging")
+RELEASE_SCOPES = ("infra-plan", "approval", "infra-apply", "staging")
 
 
 def check_policy(env, branches, *, worker=False):
@@ -97,7 +97,7 @@ def check_policy(env, branches, *, worker=False):
         raise ValueError("Неполный ответ о защите окружения")
     approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
     if worker and approvals:
-        raise ValueError("Повторное подтверждение вне release-approval")
+        raise ValueError("Повторное подтверждение вне approval")
     if not worker and (len(approvals) != 1 or not isinstance(approvals[0], list) or not approvals[0]
                        or not all(isinstance(entry, dict) for entry in approvals[0])):
         raise ValueError("Нужно правило с обязательным подтверждением")
@@ -118,7 +118,7 @@ def public(path):
 def check_environment(scope):
     path = "environments/" + scope
     check_policy(public(path), public(path + "/deployment-branch-policies"),
-                 worker=scope in RELEASE_SCOPES and scope != "release-approval")
+                 worker=scope in RELEASE_SCOPES and scope != "approval")
 
 
 def candidate(folder, msg, reviewed_schema):

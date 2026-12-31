@@ -34,17 +34,43 @@ jobs:
           test "$ENABLED" = true
           test "$DIRECT" = true
           test "$CHANGE" = DVP-138
-  apply:
+  approve:
+    name: rollback-approved-${{ inputs.version }}-${{ inputs.failed_run || '0' }}
     needs: guard
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.environment }}
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: rollback-approved-${{ inputs.version }}-${{ inputs.failed_run || '0' }}
+        run: python3 -B scripts/release/approval.py operation
+
+  apply:
+    needs: approve
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    environment: staging
     timeout-minutes: 30
     permissions:
       id-token: write
+      actions: read
       contents: read
     env:
       TARGET: ${{ inputs.environment }}
@@ -57,6 +83,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Сверить подтверждение операции и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: rollback-approved-${{ inputs.version }}-${{ inputs.failed_run || '0' }}
+        run: python3 -B scripts/release/approval.py check-operation
       - uses: ./.github/actions/wireguard
         with:
           scope: ${{ inputs.environment }}

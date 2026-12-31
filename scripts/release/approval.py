@@ -6,7 +6,7 @@ import sys
 import time
 from urllib.error import HTTPError
 
-from identity import deadline
+from identity import deadline, job_deadline
 from publish import GitHub
 from remote import check_environment
 
@@ -15,13 +15,33 @@ def require(ok, message="План выпуска изменён. Сверьте 
         raise ValueError(message)
 
 
-def context(env):
+def operation_workflow(decision):
+    # Значения приходят через env. В имени задания только тип операции и проверенные идентификаторы.
+    version = r"v[0-9]+\.[0-9]+\.[0-9]+"
+    digest = r"[0-9a-f]{64}"
+    for pattern, workflow in (
+            ("install-approved-" + digest, "create-release"),
+            ("publish-approved-" + version, "publish-release"),
+            ("rollback-approved-" + version + "-(0|[1-9][0-9]{0,19})", "rollback"),
+            ("schema-approved-(approve|hold|cancel|reconcile)-" + version + "-" + digest, "schema-approval"),
+            ("infra-approved-" + digest, "infrastructure"),
+            ("control-approved-(demo|load-test)-(application|database|monitoring)-"
+             "(address|bootstrap|restrict|maintain|database|application|monitoring|backup)-" + digest, "infrastructure")):
+        if re.fullmatch(pattern, decision):
+            return workflow
+    raise ValueError("Неизвестный план операции")
+
+
+def context(env, standalone=False):
     require(env["GITHUB_REPOSITORY"] == "sirkor1/ImageBoard" and env["IB_ENVIRONMENT"] == "staging"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
             and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"])
-            and all(re.fullmatch("[0-9a-f]{64}", env[key]) for key in ("IB_CANDIDATE", "IB_APPROVED"))
             and all(re.fullmatch("[1-9][0-9]{0,19}", env[k]) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")))
+    if standalone:
+        operation_workflow(env["IB_DECISION"])
+    else:
+        require(all(re.fullmatch("[0-9a-f]{64}", env[key]) for key in ("IB_CANDIDATE", "IB_APPROVED")))
     return "actions/runs/" + env["GITHUB_RUN_ID"]
 
 
@@ -40,23 +60,26 @@ def fetch(read, path):
         raise ValueError("Нет ответа GitHub API. Сверьте Release Status перед повтором") from None
 
 
-def approval(read, env):
-    path = context(env)
-    check_environment("release-approval")
+def approval(read, env, *, standalone=False):
+    path = context(env, standalone)
+    check_environment("approval")
     history = fetch(read, path + "/approvals")
-    decisions = [row for row in history if any(item["name"] == "release-approval" for item in row["environments"])]
+    decisions = [row for row in history if any(item["name"] == "approval" for item in row["environments"])]
     require(decisions and all(d["state"] == "approved" for d in decisions),
-            "Нет подтверждения release-approval. Проверьте защиту окружения")
+            "Нет подтверждения approval. Проверьте защиту окружения")
 
 
-def authorize(read, env, now):
-    path = context(env)
+def authorize(read, env, now, *, standalone=False):
+    path = context(env, standalone)
     run = fetch(read, path)
-    required = dict(id=int(env["GITHUB_RUN_ID"]), path=".github/workflows/create-release.yml",
+    workflow = operation_workflow(env["IB_DECISION"]) if standalone else "create-release"
+    required = dict(id=int(env["GITHUB_RUN_ID"]), path=f".github/workflows/{workflow}.yml",
                     event="workflow_dispatch", head_branch="main", head_sha=env["GITHUB_SHA"],
                     run_attempt=int(env["GITHUB_RUN_ATTEMPT"]), status="in_progress")
     require(all(run.get(k) == v for k, v in required.items()))
     batch = fetch(read, path + "/jobs?filter=all&per_page=100")
+    if standalone:
+        return job_deadline(batch, run["id"], run["head_sha"], env["IB_DECISION"], now)
     if env.get("IB_PHASE") == "deploy" and int(env["GITHUB_RUN_ATTEMPT"]) > 1:
         restore = "restore-configuration-" + env["IB_CANDIDATE"]
         require(batch["total_count"] == len(batch["jobs"]) and not any(
@@ -67,9 +90,11 @@ def authorize(read, env, now):
 
 def main(mode, env):
     api = GitHub()
-    if mode == "approve":
-        approval(api.request, env)
-        print("Подтверждён план приложения и узлов. Допуск действует два часа.")
+    if mode in ("approve", "operation"):
+        approval(api.request, env, standalone=mode == "operation")
+        print("План подтверждён. Допуск действует два часа.")
+    elif mode == "check-operation":
+        authorize(api.request, env, int(time.time()), standalone=True)
     elif mode == "check":
         deadline = authorize(api.request, env, int(time.time()))
         with open(env["GITHUB_ENV"], "a") as out:

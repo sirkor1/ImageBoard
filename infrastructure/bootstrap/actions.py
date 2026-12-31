@@ -541,9 +541,7 @@ def main():
         require(scope in node_access.SCOPES.values(), "profile")
         if env.get("IB_PERMIT"):
             require(env["IB_WORKFLOW"] == "create-release", "profile")
-            check_environment("release-plan" if scope == "infra-plan" else "release-apply")
-        else:
-            check_environment(scope)
+        check_environment(scope)
         context = dict(workflow=env["IB_WORKFLOW"], run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                        sha=env["GITHUB_SHA"], target=env["IB_TARGET"], candidate=env["IB_CANDIDATE"])
         extra = {}

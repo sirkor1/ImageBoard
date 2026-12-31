@@ -1,6 +1,7 @@
 """Проверка допуска одноразового исполнителя без привилегий на хосте тестов."""
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,12 @@ class LimitedTests(unittest.TestCase):
         self.request = dict(node="DB-01", plan="1"*64, options=self.body)
         self.context = dict(node="DB-01", plan="1"*64, units={"forward": limited.fingerprint(self.body)},
                             deadline=15, pid=111)
+
+    def test_grant_cannot_outlive_standalone_approval(self):
+        with self.assertRaises(ValueError):
+            node_access.grant_deadline({}, time.time() - 1)
+        _, deadline = node_access.grant_deadline({}, time.time() + 55)
+        self.assertLessEqual(deadline, time.monotonic() + 56)
 
     def test_digest_binds_each_parameter_and_lifetime(self):
         limited.authorize(self.request, self.context, 10)
@@ -40,7 +47,7 @@ class LimitedTests(unittest.TestCase):
                     self.assertTrue((root/"grant.json").is_file())
                     raise InterruptedError()
                 with patch.object(node_access, "wait", side_effect=interrupt), self.assertRaises(InterruptedError):
-                    node_access.grant(dict(self.context, key="test"))
+                    node_access.grant(dict(self.context, key="test"), time.time() + 60)
                 self.assertEqual({"lock", "execute.lock"}, {p.name for p in root.iterdir()})
 
     def test_read_only_plan_and_wrong_compose_target_cannot_stop_a_container(self):

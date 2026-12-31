@@ -282,7 +282,9 @@ def failures(probe):
             layers = {sha: (schema_trial.FILE, schema_trial.SQL), control: (schema_trial.FILE, schema_trial.ADDITION)}
             with trial.mirrors(app, [sha, control], sql=layers) as refs, trial.staging(app) as ssh:
                 plan = trial.candidate(entries, "v1.2.9", "v1.2.7", 1844, sha, control, refs[sha], catalog)
-                trial.invoke(ssh, entries, "promote", 1844, control, expected=18, checksum=digest(plan),
+                permit = status_trial.permit(entries, dict(sha=control, run="1844", attempt="1",
+                                                           candidate=digest(plan)), "7"*64)
+                trial.invoke(ssh, entries, "promote", 1844, control, expected=18, checksum=digest(plan), permit=permit,
                              plan=base64.b64encode(json.dumps(plan).encode()).decode())
                 inspect(app, "cd /srv/imageboard/staging && test ! -e switch.json && "
                         "test ! -e state/schema-request.json && test ! -e state/pending-release.json", "no_hold")

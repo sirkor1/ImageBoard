@@ -129,9 +129,11 @@ def staging(app):
         command("ip", "link", "del", "staging")
 
 
-def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, expected=0, **fields):
+def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, expected=0, approved=True, **fields):
     msg = dict(sha=sha, operation=op, run=str(run), target="staging", attempt="1", **fields)
     entries[PREFIX + "actions/runs/" + str(run)] = run_record(msg, workflow)
+    if workflow in ("publish-release", "schema-approval", "rollback"):
+        status_trial.decision(entries, msg, workflow, valid=approved)
     msg["oidc"] = signing.token(msg, workflow=workflow)
     result = subprocess.run(ssh + ["imageboard"], input=json.dumps(msg).encode(), timeout=1200, capture_output=True)
     assert result.returncode == (10 if fail else expected), (op, result.returncode)
@@ -196,24 +198,14 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
         entries[PREFIX + f"actions/runs/{attempt['id']}/attempts/{attempt['run_attempt']}"] = attempt
     data = plan["manifest"]
     encoded = base64.b64encode(json.dumps(plan).encode()).decode()
-    from datetime import datetime, timezone
-    issued = int(time.time()) - 10
-    from identity import combined
-    infrastructure = "7"*64
-    permit = str(issued+7200)+":"+infrastructure
-    job = dict(name="release-approved-" + combined(digest(plan), infrastructure),
-               run_id=run, head_sha=control, conclusion="success",
-               completed_at=datetime.fromtimestamp(issued, timezone.utc).isoformat())
-    entries[PREFIX+f"actions/runs/{run}/jobs?filter=all&per_page=100"] = dict(total_count=1, jobs=[job])
-    entries[PREFIX+"environments/release-staging"] = dict(entries[PREFIX+"environments/staging"],
-                                                          protection_rules=[])
-    entries[PREFIX+"environments/release-staging/deployment-branch-policies"] = entries[
-        PREFIX+"environments/staging/deployment-branch-policies"]
+    permit = status_trial.permit(entries, dict(sha=control, run=str(run), attempt="1",
+                                               candidate=digest(plan)), "7"*64)
     before = snapshot(nodes)
-    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, fail=True)
+    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum=digest(plan), expected=11)
+    invoke(ssh, entries, "promote", run, control, plan=encoded, checksum="0"*64, permit=permit, expected=11)
     other = dict(plan, manifest=dict(data, delivery="0"*64))
     invoke(ssh, entries, "promote", run, control, plan=base64.b64encode(json.dumps(other).encode()).decode(),
-           checksum=digest(other), fail=True)
+           checksum=digest(plan), permit=permit, fail=True)
     assert before == snapshot(nodes)
     if interrupt:
         app = nodes[APP]
@@ -244,6 +236,8 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan))
     proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
     assert proof["manifest"] == data
+    invoke(ssh, entries, "proof", run+499, control, version=version, caller="publish-release",
+           workflow="publish-release", checksum="", approved=False, expected=11)
     assert proof == invoke(ssh, entries, "proof", run+500, control, version=version, caller="publish-release",
                            workflow="publish-release", checksum="")
     api = Registry()
@@ -293,6 +287,8 @@ def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, 
         images = dict(images, api=images["api"].split("@")[0] + "@sha256:" + "0"*64)
     plan = candidate(entries, version, previous, run, sha, sha, images)
     fields = dict(plan=base64.b64encode(json.dumps(plan).encode()).decode(), checksum=digest(plan))
+    fields["permit"] = status_trial.permit(entries, dict(sha=sha, run=str(run), attempt="1",
+                                                        candidate=digest(plan)), "7"*64)
     recovery = dict(workflow="rollback", version=previous, failed_run=str(run))
     before = snapshot(nodes)
     if unavailable:
@@ -475,6 +471,8 @@ def exercise(base=3, *, standalone=False):
             release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b], interrupt=True)
             if standalone:
                 external(nodes)
+            invoke(ssh, entries, "rollback", 1680+base, b, workflow="rollback", version=first,
+                   approved=False, expected=11)
             invoke(ssh, entries, "rollback", 1690+base, b, workflow="rollback", version=first)
             current = json.loads(inspect(app, "cat /srv/imageboard/staging/state/current.json", "rollback"))
             assert current["images"] == refs[a]

@@ -7,7 +7,7 @@ on:
         options: [demo, load-test]
         required: true
       apply:
-        description: Применить согласованный план трёх узлов после допуска infra-apply
+        description: Применить согласованный план трёх узлов после подтверждения в approval
         type: boolean
         default: false
       role:
@@ -25,6 +25,10 @@ on:
 
 permissions:
   contents: read
+concurrency:
+  group: imageboard-staging
+  queue: max
+
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -51,15 +55,12 @@ jobs:
           fi
       - uses: ./.github/actions/check-infrastructure
 
-  configure:
+  inspect:
     needs: validate
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
       inputs.target == 'demo' && inputs.operation == 'reconcile' && inputs.role == 'all' && inputs.plan == ''
-    concurrency:
-      group: imageboard-staging
-      queue: max
     permissions:
       contents: read
       id-token: write
@@ -68,28 +69,103 @@ jobs:
     with:
       caller: infrastructure
       target: ${{ inputs.target }}
-      apply: ${{ inputs.apply }}
+      apply: false
 
-  control:
+  approve:
+    name: infra-approved-${{ needs.inspect.outputs.fingerprint }}
+    needs: inspect
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.apply &&
+      needs.inspect.outputs.changed == 'true' && needs.inspect.outputs.fingerprint != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: infra-approved-${{ needs.inspect.outputs.fingerprint }}
+        run: python3 -B scripts/release/approval.py operation
+
+  configure:
+    needs: [inspect, approve]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.apply &&
+      needs.inspect.outputs.changed == 'true' && needs.inspect.outputs.fingerprint != ''
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    uses: ./.github/workflows/direct-ansible.yml
+    with:
+      caller: infrastructure
+      target: ${{ inputs.target }}
+      apply: true
+      approved: ${{ needs.inspect.outputs.fingerprint }}
+
+  approve-control:
+    name: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
     needs: validate
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' &&
+      inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply && inputs.plan != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
+        run: python3 -B scripts/release/approval.py operation
+
+  control:
+    needs: [validate, approve-control]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      ((inputs.plan == '' && needs.approve-control.result == 'skipped') ||
+       (inputs.plan != '' && needs.approve-control.result == 'success')) &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' &&
       inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply
-    concurrency:
-      group: imageboard-staging
-      queue: max
     runs-on: ubuntu-24.04
     environment: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
     timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Сверить подтверждение операции и срок
+        if: inputs.plan != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
+        run: python3 -B scripts/release/approval.py check-operation
       - uses: ./.github/actions/wireguard
         with:
           scope: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}

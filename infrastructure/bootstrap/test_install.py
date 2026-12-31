@@ -279,7 +279,8 @@ class InstallTests(unittest.TestCase):
             with patch.object(api, "request", side_effect=[dict(env, can_admins_bypass=True), branches]), \
                     self.assertRaises(ValueError):
                 api.preflight("lab.invalid", "192.0.2.1")
-            with patch.object(api, "request", side_effect=[env, branches] * 3 + [{"value": "false"}]), \
+            with patch.object(api, "request", side_effect=[dict(env, protection_rules=[]), branches, env, branches] +
+                              [dict(env, protection_rules=[]), branches] * 2 + [{"value": "false"}]), \
                     self.assertRaisesRegex(Blocked, "deployment_gate"):
                 api.preflight("lab.invalid", "192.0.2.1")
 

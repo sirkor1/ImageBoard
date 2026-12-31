@@ -53,11 +53,10 @@ class Remote(unittest.TestCase):
                 remote.parse(data["target"], "imageboard", encoded(data))
 
     def test_preflight_covers_release_environments_and_reports_missing_workers(self):
-        names = ["staging", "infra-plan", "infra-apply", "release-plan", "release-approval",
-                 "release-apply", "release-staging"]
+        names = ["infra-plan", "approval", "infra-apply", "staging"]
 
         def check_profile(scope):
-            if scope == "release-plan":
+            if scope == "infra-plan":
                 raise KeyError("missing")
 
         with patch("sys.argv", ["check_environments.py"]), \
@@ -70,13 +69,28 @@ class Remote(unittest.TestCase):
                 self.assertEqual(check_environments.main(), 0)
                 self.assertEqual([call.args[0] for call in check.call_args_list], names + ["production"])
 
+    def test_before_switch_requires_the_four_existing_protections(self):
+        protected = dict(can_admins_bypass=False, protection_rules=[
+            dict(type="required_reviewers", reviewers=[{"type": "User"}])],
+            deployment_branch_policy=dict(custom_branch_policies=True))
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        with patch("sys.argv", ["check_environments.py", "--before-switch"]), \
+                patch.object(remote, "public", side_effect=[protected, branch] * 4):
+            self.assertEqual(check_environments.main(), 0)
+        for missing in range(4):
+            replies = [protected, branch] * 4
+            replies[2 * missing] = dict(protected, protection_rules=[])
+            with patch("sys.argv", ["check_environments.py", "--before-switch"]), \
+                    patch.object(remote, "public", side_effect=replies):
+                self.assertEqual(check_environments.main(), 1)
+
     def test_release_workers_do_not_ask_for_a_second_approval(self):
         env = dict(can_admins_bypass=False, protection_rules=[],
                    deployment_branch_policy={"custom_branch_policies": True})
         branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
         reviewed = dict(env, protection_rules=[dict(type="required_reviewers", reviewers=[{"type": "User"}])])
-        for scope in ("release-plan", "release-apply", "release-staging", "release-approval"):
-            good, bad = (reviewed, env) if scope == "release-approval" else (env, reviewed)
+        for scope in ("infra-plan", "infra-apply", "staging", "approval"):
+            good, bad = (reviewed, env) if scope == "approval" else (env, reviewed)
             with self.subTest(scope=scope), patch.object(remote, "public", side_effect=[good, branch, bad, branch]):
                 remote.check_environment(scope)
                 with self.assertRaises(ValueError):
@@ -98,7 +112,7 @@ class Remote(unittest.TestCase):
                 patch.dict("os.environ", IB_PERMIT="1"*10+":"+"a"*64), \
                 patch.object(check_environments, "check_environment") as check:
             self.assertEqual(check_environments.main(), 0)
-            check.assert_called_once_with("release-staging")
+            check.assert_called_once_with("staging")
 
     def test_runner_checks_only_the_selected_environment_and_fails_closed(self):
         with patch("sys.argv", ["check_environments.py", "--scope", "infra-plan"]), \

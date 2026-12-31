@@ -149,7 +149,8 @@ class Revision(unittest.TestCase):
             return history.copy()
 
         def run_info(path):
-            return dict(head_sha=sha, head_branch="main", event="workflow_dispatch", run_attempt=1,
+            return dict(id=int(path.split("/")[-1]), head_sha=sha, head_branch="main",
+                        event="workflow_dispatch", run_attempt=1,
                         path=f".github/workflows/{remote.WORKFLOWS[msg['operation']]}.yml",
                         status="in_progress")
 

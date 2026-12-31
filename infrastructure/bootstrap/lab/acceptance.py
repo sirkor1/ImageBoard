@@ -66,6 +66,10 @@ def deliver(app, journal, persist, *, attempt="1"):
             refused = subprocess.run(ssh, input=json.dumps(message).encode(), capture_output=True, timeout=90)
             assert refused.returncode not in (0, 255), "Install не потребовал одобрения"
             status_trial.decision(entries, message, "create-release")
+            record = entries[status_trial.PREFIX + "actions/runs/" + message["run"]]
+            with patch.dict(record, status="completed"):
+                stopped = subprocess.run(ssh, input=json.dumps(message).encode(), capture_output=True, timeout=90)
+                assert stopped.returncode not in (0, 255), "Install принял завершённый запуск"
             subprocess.run(ssh, input=json.dumps(message).encode(), check=True, timeout=1500)
         journal["dispatch"] = 166
         persist()
@@ -92,7 +96,7 @@ fi
         return result
 
 
-def retry_failed(profile):
+def retry_failed(profile, *, expired=False):
     """Ответ потерян после успешной проверки APP. Повторяем только упавший install."""
     from install import release
     from operations import Blocked
@@ -104,15 +108,21 @@ def retry_failed(profile):
                   path=".github/workflows/create-release.yml", status="completed", conclusion="failure",
                   display_title=f"Install {journal['manifest']['version']} {journal['request']}")
     posts = []
+    from datetime import datetime, timezone, timedelta
+    issued = datetime.now(timezone.utc) - timedelta(hours=3 if expired else 0)
+    decision = dict(name="install-approved-" + journal["request"], run_id=166, head_sha=journal["main"],
+                    conclusion="success", run_attempt=1, completed_at=issued.isoformat())
 
     def respond(url, method="GET"):
         if method == "POST":
-            assert not posts and url == path + "/rerun-failed-jobs"
+            assert not posts and url == path + ("/rerun" if expired else "/rerun-failed-jobs")
             posts.append(url)
             assert deliver(app, journal, lambda: None, attempt="2")
             return {}
         if url == path:
             return dict(failed, run_attempt=2, conclusion="success") if posts else failed
+        if url == path + "/jobs?filter=all&per_page=100":
+            return dict(total_count=1, jobs=[decision])
         assert url == path + ("/jobs" if posts else "/attempts/1/jobs")
         return {"jobs": [dict(name="install", conclusion="success" if posts else "failure")]}
 
@@ -128,7 +138,7 @@ def retry_failed(profile):
             raise AssertionError("Не обнаружен отказ задания")
         assert release(app, settings, journal, api, lambda: None, retry=1)
     assert len(posts) == 1 and before == (snapshot(profile), keys())
-    print("OK повтор только install того же запуска после потери ответа, без второй записи в истории")
+    print("OK повтор того же запроса без второй записи в истории, обновление допуска", expired)
 
 
 def main(owner_key=None, *, app_cpus=2, first_build=False):

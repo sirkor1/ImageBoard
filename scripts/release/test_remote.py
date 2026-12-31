@@ -84,6 +84,17 @@ class Remote(unittest.TestCase):
                     patch.object(remote, "public", side_effect=replies):
                 self.assertEqual(check_environments.main(), 1)
 
+    def test_cli_reports_redundant_approval_without_dumping_api_data(self):
+        env = dict(can_admins_bypass=False, protection_rules=[dict(
+            type="required_reviewers", reviewers=[dict(type="User", login="sensitive")])],
+            deployment_branch_policy=dict(custom_branch_policies=True))
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        with patch("sys.argv", ["check_environments.py", "--scope", "staging"]), \
+                patch.object(remote, "public", side_effect=[env, branch]), patch("sys.stdout", new=io.StringIO()) as out:
+            self.assertEqual(check_environments.main(), 1)
+            self.assertIn("Повторное подтверждение вне approval", out.getvalue())
+            self.assertNotIn("sensitive", out.getvalue())
+
     def test_release_workers_do_not_ask_for_a_second_approval(self):
         env = dict(can_admins_bypass=False, protection_rules=[],
                    deployment_branch_policy={"custom_branch_policies": True})
@@ -191,7 +202,7 @@ class Remote(unittest.TestCase):
                 remote.parse(scope, "imageboard", encoded(msg))
 
     def test_only_active_main_dispatch_of_the_right_workflow(self):
-        run = dict(head_sha="a"*40, head_branch="main", event="workflow_dispatch",
+        run = dict(id=123, head_sha="a"*40, head_branch="main", event="workflow_dispatch",
                    path=".github/workflows/create-release.yml", run_attempt=1, status="in_progress")
         remote.check_run(request(), run)
         for change in (dict(head_sha="b"*40), dict(head_branch="other"), dict(event="pull_request"),

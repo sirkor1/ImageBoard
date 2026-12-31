@@ -31,6 +31,8 @@ def main():
             continue
         except HTTPError as exc:
             print(scope, "— HTTP", exc.code)
+        except remote.PolicyError as exc:
+            print(scope, "—", exc)
         except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
             print(scope, "—", type(exc).__name__)
         failed = True

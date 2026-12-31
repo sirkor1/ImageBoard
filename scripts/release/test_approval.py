@@ -42,6 +42,27 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 identity.check_permission(dict(msg, operation=op, permit=""), "create-release")
 
+    def test_nodes_reject_cancelled_runs_and_old_attempts_even_with_successful_decision(self):
+        import identity
+        import io
+        for op in ("lock", "grant", "agent", "install"):
+            workflow = "create-release" if op == "install" else "infrastructure"
+            msg = dict(sha=self.run["head_sha"], run="11", attempt="2", operation=op, plan="b"*64, request="c"*64)
+            job = dict(self.job, name=identity.decision_name(msg, workflow), run_attempt=1)
+            run = dict(self.run, path=f".github/workflows/{workflow}.yml")
+
+            def read(url, **kwargs):
+                data = dict(total_count=1, jobs=[job]) if "/jobs?" in url else run
+                return io.BytesIO(json.dumps(data).encode())
+
+            with self.subTest(operation=op), patch("identity.urlopen", side_effect=read), \
+                    patch("identity.time.time", return_value=self.now):
+                self.assertEqual(identity.check_permission(msg, workflow), self.now + 7200)
+                for change in (dict(id=12), dict(run_attempt=1), dict(status="completed"),
+                               dict(head_sha="1"*40), dict(path=".github/workflows/rollback.yml")):
+                    with patch.dict(run, change), self.assertRaises(ValueError):
+                        identity.check_permission(msg, workflow)
+
     def test_separate_commands_need_their_own_decision(self):
         import identity
         cases = [
@@ -59,11 +80,14 @@ class Gate(unittest.TestCase):
             with self.subTest(operation=name), patch("identity.urlopen") as get, \
                     patch("identity.time.time", return_value=self.now):
                 batch = get.return_value.__enter__.return_value
-                command.update(run="11", sha=self.run["head_sha"])
+                command.update(run="11", sha=self.run["head_sha"], attempt="2")
                 for job, valid in ((dict(self.job, name=name), True), (self.job, False),
                                    (dict(self.job, name=name, head_sha="0"*40), False),
                                    (dict(self.job, name=name, conclusion="skipped"), False)):
-                    batch.read.return_value = json.dumps(dict(total_count=1, jobs=[job]))
+                    answers = [json.dumps(dict(total_count=1, jobs=[job]))]
+                    if command["operation"] in ("grant", "install"):
+                        answers.insert(0, json.dumps(dict(self.run, path=f".github/workflows/{workflow}.yml")))
+                    batch.read.side_effect = answers
                     if valid:
                         self.assertEqual(identity.check_permission(command, workflow), self.now + 7200)
                     else:

@@ -38,7 +38,7 @@ docker run --rm --network none -v "$PWD:/work:ro" -w /work ib-backup:139 bash in
 | Окружение | Адрес в VPN | Учётная запись | Операции |
 | --- | --- | --- | --- |
 | staging | 10.20.0.3 | ib_release | Выпуск, повтор публикации и откат demo |
-| production | 10.20.0.4 | ib_release | Закрыт |
+| approval | — | — | Согласование без доступа к узлам |
 | infra-plan | 10.20.0.5 | ib_plan | План Ansible без применения |
 | infra-apply | 10.20.0.6 | ib_apply | Повтор плана и применение с совпавшей контрольной суммой |
 

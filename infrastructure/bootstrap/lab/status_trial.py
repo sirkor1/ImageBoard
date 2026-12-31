@@ -33,6 +33,7 @@ def decision(entries, message, workflow, *, valid=True, issued=None):
     from datetime import datetime, timezone
     from identity import decision_name
     name = decision_name(message, workflow)
+    entries[PREFIX + "actions/runs/" + message["run"]] = run_record(message, workflow)
     job = dict(name=name, run_id=int(message["run"]), head_sha=message["sha"],
                conclusion="success" if valid else "failure", run_attempt=int(message["attempt"]),
                completed_at=datetime.fromtimestamp(issued or time.time()-10, timezone.utc).isoformat())
@@ -90,7 +91,7 @@ fi""", "test_api")
 
 
 def run_record(msg, name):
-    return dict(head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
+    return dict(id=int(msg["run"]), head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
                 path=f".github/workflows/{name}.yml", run_attempt=int(msg["attempt"]), status="in_progress")
 
 

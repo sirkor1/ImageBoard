@@ -1,12 +1,7 @@
 name: Check VPN access
 on:
   workflow_dispatch:
-    inputs:
-      environment:
-        type: choice
-        description: Проверка VPN и ключа SSH без изменения стенда
-        options: [staging, infra-plan, infra-apply]
-        required: true
+
 permissions:
   contents: read
 concurrency:
@@ -14,10 +9,10 @@ concurrency:
   queue: max
 jobs:
   probe:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && (inputs.environment == 'staging' || inputs.environment == 'infra-plan' || inputs.environment == 'infra-apply') && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    environment: ${{ inputs.environment }}
+    environment: staging
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/wireguard
         with:
-          scope: ${{ inputs.environment }}
+          scope: staging
           operation: check
           endpoint: ${{ vars.WG_ENDPOINT }}
           server: ${{ vars.WG_SERVER_PUBLIC_KEY }}

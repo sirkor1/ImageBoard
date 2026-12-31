@@ -312,6 +312,8 @@ def release_permit():
                     if index == 0:
                         retry = dict(context, attempt="2")
                         frozen = snapshot()
+                        entries[status_trial.PREFIX+url]["run_attempt"] = 2
+                        trial.denied(lambda: invoke(plan, context=context, **args), "lock_denied")
                         repeat = invoke(plan, context=retry, **args)
                         assert repeat["resumed"] and repeat["settlement"] == change["settlement"]
                         assert frozen == snapshot()
@@ -348,7 +350,9 @@ def monitoring_inputs():
         plan = invoke(context=context)
         assert maintenance.targets(plan) == [(MON, "prometheus", "recreate"), (MON, "grafana", "reload")]
         trial.denied(lambda: invoke(plan["fingerprint"], context=context, approved=False), "lock_denied")
-        assert invoke(plan["fingerprint"], context=context)["result"] == "verified"
+        retry = dict(context, attempt="2")
+        assert invoke(context=retry)["fingerprint"] == plan["fingerprint"]
+        assert invoke(plan["fingerprint"], context=retry)["result"] == "verified"
         pristine(context=context)
         current = maintenance.state(profile())
         reconcile.preserved(before, current, [dict(node=MON, service="prometheus")])

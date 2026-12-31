@@ -210,8 +210,7 @@ def exercise(start="request"):
                 restore_db.history(app, base, app.inventory["all"]["vars"]["profiles"]["demo"])
                 old = json.loads(json.dumps(plan))
                 del old["manifest"]["build"]["migratorPlan"]
-                trial.invoke(ssh, entries, "promote", RUN, control, expected=10, checksum=checksum, permit=permit,
-                             plan=base64.b64encode(json.dumps(old).encode()).decode())
+                trial.reject_manifest(ssh, entries, RUN, control, old)
                 print("OK история восстановления через Compose и отказ старой сборке до записи", flush=True)
                 promote(18)
                 assert status()["next"] != "hold"

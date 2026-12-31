@@ -130,8 +130,10 @@ def staging(app):
 
 
 def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False, expected=0, approved=True, **fields):
-    msg = dict(sha=sha, operation=op, run=str(run), target="staging", attempt="1", **fields)
-    entries[PREFIX + "actions/runs/" + str(run)] = run_record(msg, workflow)
+    path = PREFIX + "actions/runs/" + str(run)
+    attempt = str(entries.get(path, {}).get("run_attempt", 1))
+    msg = dict(sha=sha, operation=op, run=str(run), target="staging", attempt=attempt, **fields)
+    entries[path] = run_record(msg, workflow)
     if workflow in ("publish-release", "schema-approval", "rollback"):
         status_trial.decision(entries, msg, workflow, valid=approved)
     msg["oidc"] = signing.token(msg, workflow=workflow)
@@ -139,6 +141,15 @@ def invoke(ssh, entries, op, run, sha, *, workflow="create-release", fail=False,
     assert result.returncode == (10 if fail else expected), (op, result.returncode)
     if result.stdout:
         return json.loads(result.stdout)
+
+
+def reject_manifest(ssh, entries, run, sha, plan):
+    # Отдельное решение на точное тело. Отказ должен произойти при проверке манифеста.
+    with patch.dict(entries):
+        context = dict(sha=sha, run=str(run), attempt="1", candidate=digest(plan))
+        permit = status_trial.permit(entries, context, "7"*64)
+        invoke(ssh, entries, "promote", run, sha, expected=10, checksum=digest(plan), permit=permit,
+               plan=base64.b64encode(json.dumps(plan).encode()).decode())
 
 
 def snapshot(nodes):
@@ -206,6 +217,10 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     other = dict(plan, manifest=dict(data, delivery="0"*64))
     invoke(ssh, entries, "promote", run, control, plan=base64.b64encode(json.dumps(other).encode()).decode(),
            checksum=digest(plan), permit=permit, fail=True)
+    reject_manifest(ssh, entries, run, control, other)
+    old = json.loads(json.dumps(plan))
+    del old["manifest"]["build"]["migratorPlan"]
+    reject_manifest(ssh, entries, run, control, old)
     assert before == snapshot(nodes)
     if interrupt:
         app = nodes[APP]
@@ -233,6 +248,7 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
         assert verified == json.loads(inspect(app, f"cat {state}/verified/{version}/verification.json", "proof"))
         print("OK до исправления HTTPS основная пара сохранена, после повтора журнал и квитанция совпадают", flush=True)
     print("OK контейнеры, БД, внешний вход", flush=True)
+    entries[PREFIX + "actions/runs/" + str(run)]["run_attempt"] = 2
     invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan))
     proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
     assert proof["manifest"] == data

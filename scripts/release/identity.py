@@ -50,6 +50,10 @@ def deadline(batch, run, sha, candidate, plan, now):
     return job_deadline(batch, run, sha, "release-approved-" + combined(candidate, plan), now)
 
 
+class ApprovalExpired(ValueError):
+    """Решение найдено и соответствует плану, но его срок закончился."""
+
+
 def job_deadline(batch, run, sha, name, now):
     jobs = latest_jobs(batch, name)
     if (batch["total_count"] != len(batch["jobs"]) or len(jobs) != 1
@@ -57,8 +61,10 @@ def job_deadline(batch, run, sha, name, now):
             or jobs[0]["conclusion"] != "success"):
         raise ValueError("Нет подтверждения общего плана. Откройте Create Release")
     start = int(datetime.fromisoformat(jobs[0]["completed_at"].replace("Z", "+00:00")).timestamp())
-    if not start <= now < start + 7200:
-        raise ValueError("Истёк срок решения. Сверьте Release Status до нового запуска")
+    if start > now:
+        raise ValueError("Время подтверждения ещё не наступило")
+    if now >= start + 7200:
+        raise ApprovalExpired("Истёк срок решения. Сверьте Release Status до нового запуска")
     return start + 7200
 
 
@@ -93,13 +99,25 @@ def decision_name(command, workflow):
     raise ValueError("Операция без правила подтверждения")
 
 
+def check_active_run(command, workflow, run):
+    expected = dict(id=int(command["run"]), head_sha=command["sha"], head_branch="main", event="workflow_dispatch",
+                    path=".github/workflows/" + workflow + ".yml",
+                    run_attempt=int(command["attempt"]), status="in_progress")
+    if any(run.get(k) != value for k, value in expected.items()):
+        raise ValueError("Нет действующего запуска из main")
+
+
 def check_permission(command, workflow):
     name = decision_name(command, workflow)
     if name is None:
         return None
     run = command["run"]
-    with urlopen(f"https://api.github.com/repos/sirkor1/ImageBoard/actions/runs/{run}/jobs?filter=all&per_page=100",
-                 timeout=15) as result:
+    path = f"https://api.github.com/repos/sirkor1/ImageBoard/actions/runs/{run}"
+    # Запросы к node_access и first_install не проходят через remote.dispatch.
+    if command["operation"] in ("lock", "grant", "agent", "install"):
+        with urlopen(path, timeout=15) as result:
+            check_active_run(command, workflow, json.load(result))
+    with urlopen(path + "/jobs?filter=all&per_page=100", timeout=15) as result:
         expires_at = job_deadline(json.load(result), run, command["sha"], name, time.time())
     if "permit" in command and expires_at != int(command["permit"].split(":")[0]):
         raise ValueError("Изменился срок подтверждения")

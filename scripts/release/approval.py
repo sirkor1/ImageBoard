@@ -6,7 +6,7 @@ import sys
 import time
 from urllib.error import HTTPError
 
-from identity import deadline, job_deadline
+from identity import ApprovalExpired, deadline, job_deadline
 from publish import GitHub
 from remote import check_environment
 
@@ -107,7 +107,7 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1], os.environ)
     except Exception as exc:
-        reason = str(exc) if type(exc) is ValueError and not isinstance(exc, json.JSONDecodeError) else ""
+        reason = str(exc) if type(exc) in (ValueError, ApprovalExpired) else ""
         if not reason.startswith(("Обнаружен возврат", "Лимит", "GitHub API", "Нет ответа", "Истёк срок", "Нет подтверждения")):
             reason = "Проверьте защиту окружения, SHA и исходный запуск"
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:

@@ -294,9 +294,13 @@ def completed_apply(review, facts, inputs, versions, plan, approved):
     return True
 
 
+def plan_context(context):
+    # При повторе меняется OIDC попытки, решение относится к плану того же запуска.
+    return {k: v for k, v in context.items() if k != "attempt"}
+
+
 def release_binding(context, plan):
-    # Повтор того же задания после обрыва имеет другой attempt, но тот же run и утверждённый план.
-    return fingerprint([plan, {k: v for k, v in context.items() if k != "attempt"}])
+    return fingerprint([plan, plan_context(context)])
 
 
 def receipt(context, plan, target, changes, facts):
@@ -458,7 +462,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                     "capacity_unknown")
             require(reason == "ok", "capacity_" + reason)
         versions = {n: m.version for n, m in nodes.items()}
-        identity = {k: v for k, v in context.items() if k != "attempt" or context["workflow"] != "create-release"}
+        identity = plan_context(context)
         inputs = dict(context=identity, inventory=inventory, access=hosts, revision=fingerprint(files), release=release)
         admitted = os.getenv("IB_PERMIT") and context["workflow"] == "create-release"
         resumed = False

@@ -89,6 +89,9 @@ class Workflows(unittest.TestCase):
         self.assertIn("inputs.checksum == ''", read("publish-release")["approve"]["if"])
         self.assertIn("needs.approve.result == 'success'", read("publish-release")["proof"]["if"])
         self.assertIn("approval.py check-operation", str(read("publish-release")["publisher"]))
+        check = read("check-access")["probe"]
+        self.assertEqual(check["environment"], "staging")
+        self.assertEqual(check["steps"][-1]["with"]["scope"], "staging")
         self.assertFalse("production" in (WORKFLOWS / "check-access.yml").read_text())
 
     def test_direct_plan_and_apply_isolated_before_release(self):

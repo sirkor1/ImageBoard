@@ -84,9 +84,17 @@ def public_inputs(nodes):
         for name, m in nodes.items()}}
 
 
+def deferred_rules(installed, files):
+    pending = reconcile.review_files(installed, files)
+    # Правила меняет отдельный подтверждённый план Actions. Регистрация их не применяет.
+    require(not pending or pending == [reconcile.RULES], "baseline")
+    return pending
+
+
 def register(machines, state, lock, files, installed, plan_only, approve, *, retire=False):
     nodes = {machine.name: machine for machine in machines}
-    require(set(nodes) == set(ALL) and installed and not reconcile.review_files(installed, files), "baseline")
+    require(set(nodes) == set(ALL) and installed, "baseline")
+    pending = deferred_rules(installed, files)
     journal = json.loads((state / "install.json").read_text())
     require(journal["released"] and journal["prepared"], "incomplete_install")
     inputs = public_inputs(nodes)
@@ -103,7 +111,7 @@ def register(machines, state, lock, files, installed, plan_only, approve, *, ret
         require(json.loads((state / "actions.json").read_text()) == inputs, "register_first")
     stage = "retire_controller" if retire else "register_actions"
     report = dict(mode="Reconcile", target="demo", stage=stage, changes=[APP] if retire else ALL,
-                  staging=settings.get("enable_releases", "unchanged"),
+                  separate_review=pending, staging=settings.get("enable_releases", "unchanged"),
                   fingerprint=fingerprint([stage, files, facts, profile, inputs]))
     if plan_only:
         return dict(report, result="planned")
@@ -415,8 +423,14 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         for unit, name in reconcile.MON_FILES.items():
             desired[MON][unit] = (ROOT / "infrastructure/monitoring" / name).read_text()
 
+        backup = "unknown"
+
         def snapshot():
+            nonlocal backup
             current = reconcile.snapshot(nodes, demo, files, None, lambda m, _: m.observe(files))
+            backup = current[MON].pop("backup_status", "unknown")
+            require(backup in ("unknown", "ok", "missing", "failed", "expired", "risk", "tls", "clock",
+                               "watch_missing", "external_missing", "drift"), "backup_status")
             for node in ALL:
                 mounted = current[node].pop("consumers", {})
                 checked = dict(expected[node])
@@ -513,7 +527,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                   "delivery": ("APP · проверка команды", "до активации вернуть каталог, затем оставить проверенный")})
         token = fingerprint(proposed) if proposed else (plan["fingerprint"] if planning else approved)
         return dict(fingerprint=token, review=proposed, resumed=resumed, result="planned" if planning else "verified",
-                    settlement=checkpoint, resolution=decision, inputs=fingerprint(expected),
+                    settlement=checkpoint, resolution=decision, inputs=fingerprint(expected), backup=backup,
                     checked={node: fingerprint(data) for node, data in expected.items()},
                     changes=[dict({k: item[k] for k in ("node", "service", "action", "before", "after") if k in item},
                                   dependency=routes[item["unit"]][0], recovery=routes[item["unit"]][1])

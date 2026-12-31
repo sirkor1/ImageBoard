@@ -8,7 +8,13 @@ Type=oneshot
 User=ib_archive
 UMask=0077
 TimeoutStartSec=45min
-ExecStart=/usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --keep {{ backup_keep | default(7) }}
+{% if not backup_retry | default(false) %}
+Restart=on-failure
+RestartPreventExitStatus=1 2 SIGKILL SIGTERM SIGABRT
+RestartSec=60s
+{% endif %}
+ExecStart=/usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --keep {{ backup_keep | default(7) }}{{ ' --retry' if backup_retry | default(false) else '' }}
+ExecStopPost=/usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --finalize
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

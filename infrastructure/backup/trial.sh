@@ -49,7 +49,10 @@ visudo -c -q
 systemd-analyze verify imageboard-backup.timer imageboard-backup.service imageboard-dump.service
 schedule=$(sed -n 's/^OnCalendar=//p' /etc/systemd/system/imageboard-backup.timer)
 TZ=UTC systemd-analyze calendar --base-time='2026-01-01 02:01:00 UTC' "$schedule" | grep '2026-01-02 02:00:00 UTC'
-grep -qx 'Persistent=false' /etc/systemd/system/imageboard-backup.timer
+grep -qx 'Persistent=true' /etc/systemd/system/imageboard-backup.timer
+grep -qx 'Restart=on-failure' /etc/systemd/system/imageboard-backup.service
+grep -q '^RestartPreventExitStatus=1 2 ' /etc/systemd/system/imageboard-backup.service
+if grep -q '^Restart' /etc/systemd/system/imageboard-backup-retry.service; then exit 1; fi
 
 # На границе docker exec подставляем подлинный результат dump.sh из PostgreSQL 18.
 # Docker socket не подключается. Остальной конвейер работает без подмен.
@@ -58,6 +61,8 @@ cat >/usr/bin/docker <<'SH'
 set -eu
 if [[ "$*" == "ps -q --filter label=com.docker.compose.project=ib-demo-db --filter label=com.docker.compose.service=database" ]]; then
     echo 012345abcdef
+elif [[ "$*" == "exec -i -u postgres 012345abcdef bash -ec "* ]]; then
+    while read -r line && [[ "$line" == SELECT* ]]; do echo t; done
 else
     test "$*" = "exec -u postgres 012345abcdef bash /opt/ib/dump.sh imageboard_demo"
     cat /run/fixture
@@ -71,7 +76,7 @@ pin() {
 }
 /usr/sbin/sshd -t -f "$cfg/sshd.conf"
 /usr/sbin/sshd -f "$cfg/sshd.conf" -E /run/export.log
-# Одинаковая команда у ручного запуска и таймера.
+# Только штатное задание может запросить новую выгрузку.
 read -ra command < <(sed -n 's/^ExecStart=//p' /etc/systemd/system/imageboard-backup.service)
 copy() {
     runuser -u ib_archive -- "${command[@]}"
@@ -83,7 +88,8 @@ if copy; then exit 1; fi
 test "$first" = "$(cat "$stamp")"
 # Моделируем следующие сутки без смены системного времени.
 next_day() {
-    echo "$(( $(date +%s) - 86400 ))" > "$stamp"
+    echo "$(( $(date +%s) - 86401 ))" > "$stamp"
+    unlink /var/lib/imageboard-outbox/attempt
 }
 for i in 1 2 3; do next_day; copy; done
 test "$(find "$store" -name '*.dump.age' | wc -l)" = 3
@@ -100,12 +106,46 @@ if copy; then exit 1; fi
 test "$before" = "$(ls "$store")"
 pin /etc/ssh/ssh_host_ed25519_key.pub
 # Попытка передать собственную команду всё равно запускает только экспорт.
-runuser -u ib_archive -- ssh -F "$cfg/client.conf" -nT source 'echo unexpected' > /run/forced.age
+if runuser -u ib_archive -- ssh -F "$cfg/client.conf" -nT source 'echo unexpected'; then exit 1; fi
+printf 'scheduled\n' | runuser -u ib_archive -- ssh -F "$cfg/client.conf" -T source > /run/forced.age
 grep -aq '^age-encryption.org/v1' /run/forced.age
-next_day
-copy
+first=$(cat "$stamp")
+runuser -u ib_archive -- "${command[@]}" --retry
+runuser -u ib_archive -- "${command[@]}" --retry
+test "$first" = "$(cat "$stamp")"
 grep -qx 'imageboard_backup_last_run_success 1' "$metrics/backup.prom"
 test "$(ls -A "$store" | wc -l)" = 3
 latest=$(ls "$store" | tail -1)
 python3 -I /usr/local/lib/imageboard-backup.py --verify "$store/$latest"
 age -d -i /run/recovery.agekey "$store/$latest" >&3
+
+# Управляем только часами источника в одноразовом контейнере.
+# На следующие сутки 02:00:00 наступает за пять секунд до разрешённой попытки.
+base=$(date -u -d '2026-12-30 02:00:05' +%s)
+echo "$base" > "$stamp"
+echo "$((base * 1000000000))" > /var/lib/imageboard-outbox/attempt
+echo "$((base + 86400 - 5))" >/run/clock
+cat >/usr/sbin/date <<'SH'
+#!/bin/bash
+if [[ "$*" == +%s%N ]]; then echo "$(cat /run/clock)000000000"; else exec /bin/date "$@"; fi
+SH
+cat >/usr/sbin/sleep <<'SH'
+#!/bin/bash
+if [[ "$1" == 5 ]]; then
+    echo "$(($(cat /run/clock) + 5))" >/run/clock
+else
+    exec /bin/sleep "$@"
+fi
+SH
+chmod 0755 /usr/sbin/date /usr/sbin/sleep
+echo scheduled | /usr/local/sbin/imageboard-dump > /run/shifted
+test "$(cat "$stamp")" = "$((base + 86400))"
+# Сбой после фиксации отметки не открывает новое окно.
+read -r _ id < /run/shifted
+echo "ack $id" | /usr/local/sbin/imageboard-dump | grep -qx OK
+echo "$((base + 172800))" >/run/clock
+touch /run/fail-after-output
+if echo scheduled | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
+if echo retry | /usr/local/sbin/imageboard-dump >/dev/null; then exit 1; fi
+test "$(cat "$stamp")" = "$((base + 172800))"
+echo scheduled | /usr/local/sbin/imageboard-dump >/dev/null && exit 1 || test "$?" = 75

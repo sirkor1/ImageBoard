@@ -392,6 +392,9 @@ def managed(path, entry):
             path.endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml")))
 
 
+RULES = "infrastructure/monitoring/rules.yml"
+
+
 def review_files(installed, files):
     from manifest import compare
     diff = compare(installed, files) if installed else []
@@ -424,6 +427,13 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
     journal = json.loads(path.read_text()) if path.exists() else None
     require(not journal or journal.get("prepared") and journal.get("released"), "incomplete_install")
     separate = review_files(installed, files)
+    if RULES in separate and directory_lock is not None:
+        # После согласованного Apply в Actions сверяем также фактическое монтирование.
+        rules = observe(nodes[MON], demo, "consumers")
+        unit = rules["units"]["rules"]
+        if (unit["live"] and not unit["pending"]
+                and rules["consumers"]["rules.yml"] == unit["digest"] == files[RULES]["sha256"]):
+            separate.remove(RULES)
     desired = desired_files(demo, nodes, files)
     inputs = dict(inventory=inventory, access={name: m.revision for name, m in nodes.items()},
                   revision=fingerprint(files), installed=fingerprint(installed),
@@ -453,7 +463,7 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
     return dict(report, result="verified")
 
 
-def legacy(directory, state, hosts, configs, inventory, profile, files, plan_only, approve, installed):
+def legacy(directory, state, hosts, configs, inventory, profile, files, plan_only, approve, installed, *, backup=None):
     """Действующий операторский VPN и проверенные ключи ib_infra DVP-151."""
     import ipaddress
     from disk import check_space
@@ -481,6 +491,7 @@ def legacy(directory, state, hosts, configs, inventory, profile, files, plan_onl
         machines.append(machine)
     if (directory / "adoption.yml").exists():
         import adoption
-        return adoption.execute(state, machines, files, plan_only, approve)
+        return adoption.execute(state, machines, files, plan_only, approve, backup=backup)
+    require(not backup, "adoption_required")
     require(not (state / "adoption.json").exists(), "adoption_profile")
     return reconcile(machines, state, files, plan_only, approve, installed)

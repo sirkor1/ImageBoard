@@ -66,6 +66,12 @@ func run(ctx context.Context, root, phase string) error {
 	}
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
+	return withDumpGuard(ctx, os.Getenv("IMAGEBOARD_MIGRATOR_DSN"), func(ctx context.Context) error {
+		return applyLocal(ctx, root, phase, db)
+	})
+}
+
+func applyLocal(ctx context.Context, root, phase string, db *sql.DB) error {
 	if err := apply(ctx, root, phase, db); err != nil {
 		return err
 	}

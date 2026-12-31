@@ -16,13 +16,8 @@
   ansible.builtin.shell: age -R /etc/imageboard-backup/recipient </dev/null >/dev/null
   changed_when: false
   when: operation == 'install'
-- name: Установить фиксированную команду выгрузки
-  ansible.builtin.template:
-    src: source.sh.j2
-    dest: /usr/local/sbin/imageboard-dump
-    owner: root
-    mode: '0700'
-    validate: /bin/bash -n %s
+- name: Установить протокол выгрузки
+  ansible.builtin.import_tasks: export.yml
 - name: Разрешить только локальную команду без аргументов
   ansible.builtin.copy:
     src: ib_dump

@@ -3,18 +3,118 @@ set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $# == 0 ]]
+IFS= read -r -t 10 -n 100 request || exit 75
 exec 9>/run/imageboard-dump.lock
-flock -n 9
+flock -n 9 || { echo BUSY; exit 75; }
+store=/var/lib/imageboard-outbox
+install -d -m 0700 "$store"
+stamp=/var/lib/imageboard-last-dump
+cd "$store"
+shopt -s nullglob
+set -- *.dump.age
+(( $# <= 1 )) || exit 1
+pending=${1:-}
+if [[ "$request" =~ ^ack\ ([0-9]{19}-[a-f0-9]{64})$ ]]; then
+    token=${BASH_REMATCH[1]}
+    if [[ "$pending" == "$token.dump.age" ]]; then
+        printf '%s\n' "$token" > acknowledged.tmp
+        mv acknowledged.tmp acknowledged
+        sync -f .
+        unlink "$pending"
+        sync -f .
+    else
+        [[ ! "$pending" && -f acknowledged && $(cat acknowledged) == "$token" ]]
+    fi
+    echo OK
+    exit
+fi
+[[ "$request" == scheduled || "$request" == retry ]] || exit 75
+send_archive() {
+    [[ "$1" =~ ^[0-9]{19}-[a-f0-9]{64}\.dump\.age$ && ! -L "$1" ]]
+    printf 'IB1 %s\n' "${1%.dump.age}"
+    cat "$1"
+    exit
+}
+if [[ "$pending" ]]; then send_archive "$pending"; fi
+if [[ "$request" == retry ]]; then
+    [[ -f acknowledged && -f attempt && -f "$stamp" ]] || exit 75
+    token=$(cat acknowledged)
+    [[ "${token%%-*}" == "$(cat attempt)" && "${token:0:10}" == "$(cat "$stamp")" ]] || exit 75
+    echo "DONE $token"
+    exit
+fi
+
+# Сохраняем совместимость с переносом целых секунд при замене DB.
+# Дополнительная отметка защищает границу в долях секунды и потерю журнала.
+now=$(date +%s%N)
+last=0
+if [[ -f "$stamp" ]]; then
+    previous=$(cat "$stamp")
+    [[ "$previous" =~ ^[1-9][0-9]{9}$ ]] || exit 75
+    last=$(( (previous + 1) * 1000000000 ))
+    if [[ -f attempt ]]; then
+        ns=$(cat attempt)
+        [[ "$ns" =~ ^[1-9][0-9]{18}$ ]] && (( ns / 1000000000 == previous )) || exit 75
+        last=$ns
+    fi
+elif [[ -e attempt || -e acknowledged || -L "$stamp" ]]; then
+    exit 75
+fi
+(( now >= last - 1000000000 )) || exit 75
+left=$(( last + 86400000000000 - now ))
+if (( left > 0 )); then
+    # Для короткого сдвига дожидаемся границы. После позднего запуска таймер
+    # повторит только проверку допуска, без многочасового соединения SSH.
+    if (( left > 90000000000 )); then echo WAIT; exit 75; fi
+    sleep "$(( (left + 999999999) / 1000000000 ))"
+fi
+
+rm -f -- .incoming
+free=$(df --output=avail -B1 . | tail -1)
+limit=$(( free - 10000000000 ))
+(( limit > 1048576 )) || exit 1
+if (( limit > 10000000000 )); then limit=10000000000; fi
 container=$(docker ps -q --filter label=com.docker.compose.project={{ profile.project }}-db --filter label=com.docker.compose.service=database)
 [[ $container =~ ^[0-9a-f]{12}$ ]]
-# Отмечаем начало попытки под той же блокировкой, даже если получатель оборвёт поток.
-stamp=/var/lib/imageboard-last-dump
-now=$(date +%s)
-if [[ -e "$stamp" ]]; then
-  read -r previous < "$stamp"
-  [[ "$previous" =~ ^[0-9]{1,12}$ ]] && (( now - previous >= 86400 )) || exit 75
+
+# psql удерживает отдельную сессию до завершения pg_dump и age.
+coproc GUARD { docker exec -i -u postgres "$container" bash -ec '
+    export PGPASSWORD="$(cat /run/ib/backup)" PGSSLMODE=require
+    exec psql -X -qAt -v ON_ERROR_STOP=1 -w -h 127.0.0.1 -U ib_backup -d "$POSTGRES_DB"'; }
+exec 4>&"${GUARD[1]}" 5<&"${GUARD[0]}"
+probe() {
+    local value
+    printf '%s\n' "$1" >&4 && read -r -t 10 value <&5 && [[ "$value" == t ]]
+}
+if ! probe 'SELECT pg_try_advisory_lock(4962560060);' ||
+   ! probe 'SELECT pg_try_advisory_lock(4962560059);'; then
+    echo BUSY
+    exit 75
 fi
-printf '%s\n' "$now" > "$stamp.tmp"
+now=$(date +%s%N)
+(( now - last >= 86400000000000 )) || exit 75
+printf '%s\n' "$now" > attempt.tmp
+mv attempt.tmp attempt
+printf '%s\n' "$(( now / 1000000000 ))" > "$stamp.tmp"
 mv "$stamp.tmp" "$stamp"
 sync -f "$stamp"
-docker exec -u postgres "$container" bash /opt/ib/dump.sh {{ profile.database }} | age -R /etc/imageboard-backup/recipient
+trap 'rm -f -- .incoming' EXIT
+(
+    ulimit -f "$(( limit / 1024 ))"
+    docker exec -u postgres "$container" bash /opt/ib/dump.sh {{ profile.database }} |
+        age -R /etc/imageboard-backup/recipient > .incoming
+) 4>&- 5<&- &
+worker=$!
+while kill -0 "$worker" 2>/dev/null; do
+    probe 'SELECT true;' || { kill "$worker" || true; wait "$worker" || true; exit 1; }
+    sleep 1
+done
+wait "$worker"
+probe 'SELECT true;'
+printf '\\q\n' >&4
+sum=$(sha256sum .incoming)
+pending="$now-${sum%% *}.dump.age"
+sync .incoming
+mv .incoming "$pending"
+sync -f .
+send_archive "$pending"

@@ -51,10 +51,13 @@ register("replace", [DB, MON], roles + "/backup", "tasks/replace.yml")
 register("replace", [APP], roles + "/application", "tasks/restore.yml")
 register("replace", ALL, roles + "/database", "tasks/recovery.yml")
 register("dump", [DB], roles + "/backup",
-         "tasks/source.yml files/ib_dump files/imageboard-dump.service templates/source.sh.j2 templates/sshd.conf.j2")
+         "tasks/export.yml tasks/source.yml files/ib_dump files/imageboard-dump.service templates/source.sh.j2 templates/sshd.conf.j2")
 register("receiver", [MON], roles + "/backup",
-         "tasks/receiver.yml files/imageboard-backup.timer templates/client.conf.j2 templates/imageboard-backup.service.j2")
-register("receiver", [MON], "infrastructure/backup", "backup.py")
+         "tasks/receiver.yml tasks/jobs.yml files/imageboard-backup-watch.timer templates/imageboard-backup-watch.service.j2 "
+         "files/imageboard-backup.timer templates/client.conf.j2 templates/imageboard-backup.service.j2")
+register("receiver", [MON], "infrastructure/backup", "backup.py watch.py")
+register("controller", [], roles + "/backup", "tasks/maintenance.yml")
+register("application", [APP], roles + "/application", "tasks/certificate.yml")
 register("recovery", [APP, MON], "infrastructure/bootstrap", "vault.py snapshot_files.py")
 register("recovery", [APP, MON], roles + "/backup", "tasks/vault.yml")
 register("recovery", [APP], roles + "/backup", "tasks/send.yml")
@@ -75,7 +78,7 @@ register("pipeline", [], ".github/workflows",
          "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
-         "inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")
+         "backup_tasks.py inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
          "observe.py control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")
@@ -90,7 +93,7 @@ register("controller", [], "infrastructure/bootstrap", "rotation.py rotate_node.
 register("rotation", [APP, DB], roles + "/base", "tasks/rotation.yml")
 
 EXCLUDED = {
-    "infrastructure/bootstrap/lab/preview_trial.py", "infrastructure/bootstrap/lab/continuity.py",
+    "infrastructure/bootstrap/lab/backup_trial.py", "infrastructure/bootstrap/lab/preview_trial.py", "infrastructure/bootstrap/lab/continuity.py",
     "infrastructure/bootstrap/lab/rotation_trial.py",
     "infrastructure/bootstrap/lab/schema_trial.py",
     "infrastructure/bootstrap/lab/release_trial.py",

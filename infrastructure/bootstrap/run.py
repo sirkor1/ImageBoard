@@ -82,8 +82,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
     if trust != "rotate" and not example:
         require(not (STATE / "rotation.json").exists(), "rotation_pending")
     if trust:
-        require(mode == "Reconcile" and not example and trust in ("register", "retire", "rotate")
-                and (INPUT / "access.yml").is_file(), "operator_required")
+        require(mode == "Reconcile" and not example and trust in ("register", "retire", "rotate", "retry", "backup")
+                and ((INPUT / "access.yml").is_file() or
+                     (trust in ("backup", "retry") and (STATE / "adoption.json").is_file())), "operator_required")
     if example and not plan_only:
         raise Blocked("example_read_only")
     inventory = read_yaml((ANSIBLE if example else INPUT) / "inventory.yml")
@@ -120,7 +121,7 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             h["user"] == "ib_infra" for h in hosts.values()):
         from reconcile import legacy
         return legacy(INPUT, STATE, hosts, configs, inventory, profile, files, plan_only,
-                      confirm_reconcile, installed)
+                      confirm_reconcile, installed, backup=trust)
     if not example and (INPUT / "access.yml").exists():
         if domain == "example.org" or domain.endswith(".example.org"):
             raise Blocked("example_domain")
@@ -170,6 +171,9 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             from reconcile import reconcile
 
             def complete(lock, machines, report):
+                if trust in ("retry", "backup"):
+                    from backup_tasks import maintain
+                    return maintain(machines, STATE, files, installed, plan_only, confirm_reconcile, trust, lock)
                 if trust == "rotate":
                     from rotation import rotate
                     return rotate(machines, INPUT, STATE, lock, files, plan_only, confirm_reconcile)
@@ -210,6 +214,8 @@ def main():
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--example", action="store_true")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--retry-backup", dest="trust", action="store_const", const="retry")
+    group.add_argument("--backup-maintenance", dest="trust", action="store_const", const="backup")
     group.add_argument("--rotate", dest="trust", action="store_const", const="rotate")
     group.add_argument("--register-actions", dest="trust", action="store_const", const="register")
     group.add_argument("--retire-controller", dest="trust", action="store_const", const="retire")

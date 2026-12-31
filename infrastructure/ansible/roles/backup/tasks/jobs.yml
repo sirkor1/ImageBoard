@@ -1,0 +1,71 @@
+- name: Установить приёмник
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../backup/backup.py"
+    dest: /usr/local/lib/imageboard-backup.py
+    mode: '0644'
+- name: Разделить запуск по расписанию и повтор передачи
+  ansible.builtin.template:
+    src: imageboard-backup.service.j2
+    dest: "/etc/systemd/system/imageboard-backup{{ '-retry' if item else '' }}.service"
+    mode: '0644'
+  vars:
+    backup_retry: "{{ item }}"
+  loop: [false, true]
+- name: Установить расписание
+  ansible.builtin.copy:
+    src: imageboard-backup.timer
+    dest: /etc/systemd/system/imageboard-backup.timer
+    mode: '0644'
+  register: backup_timer
+- name: Включить расписание
+  tags: [systemd]
+  ansible.builtin.systemd_service:
+    name: imageboard-backup.timer
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if backup_timer.changed else 'started' }}"
+  when: not ansible_check_mode
+- name: Установить проверку состояния без прав на чтение ключей БД
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../backup/watch.py"
+    dest: /usr/local/lib/imageboard-watch.py
+    mode: '0644'
+- name: Проверять таймер, конфигурацию и сертификат
+  ansible.builtin.template:
+    src: imageboard-backup-watch.service.j2
+    dest: /etc/systemd/system/imageboard-backup-watch.service
+    mode: '0644'
+- name: Задать частоту проверки
+  ansible.builtin.copy:
+    src: imageboard-backup-watch.timer
+    dest: /etc/systemd/system/imageboard-backup-watch.timer
+    mode: '0644'
+- name: Передать адрес независимого наблюдателя только на MON
+  ansible.builtin.copy:
+    content: "{{ heartbeat_url }}"
+    dest: /etc/imageboard-backup/heartbeat.url
+    owner: root
+    group: ib_archive
+    mode: '0440'
+  when: heartbeat_url | default('') | length > 0
+  no_log: true
+  diff: false
+- name: Получить отпечаток расписания и клиента
+  ansible.builtin.command: /usr/bin/python3 -I /usr/local/lib/imageboard-watch.py --revision
+  register: backup_revision
+  changed_when: false
+  when: not ansible_check_mode
+- name: Сохранить отпечаток управляемых файлов
+  ansible.builtin.copy:
+    content: "{{ backup_revision.stdout }}"
+    dest: /etc/imageboard-backup/revision
+    mode: '0644'
+  when: not ansible_check_mode
+- name: Включить контроль расписания
+  tags: [systemd]
+  ansible.builtin.systemd_service:
+    name: imageboard-backup-watch.timer
+    enabled: true
+    daemon_reload: true
+    state: started
+  when: not ansible_check_mode

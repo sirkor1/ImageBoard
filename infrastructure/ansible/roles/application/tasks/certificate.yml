@@ -1,0 +1,10 @@
+- name: Определить наличие настроек обновления домена
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/renewal/{{ profile.domain }}.conf"
+  register: certbot_profile
+- name: Проверять Nginx перед reload только после успешного продления
+  ansible.builtin.replace:
+    path: "/etc/letsencrypt/renewal/{{ profile.domain }}.conf"
+    regexp: '^renew_hook[ \t]*=[ \t]*systemctl reload nginx$'
+    replace: 'renew_hook = nginx -t && systemctl reload nginx'
+  when: certbot_profile.stat.isreg | default(false)

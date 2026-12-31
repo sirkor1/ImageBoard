@@ -31,6 +31,11 @@
           - target in ['demo', 'load-test']
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
+    - name: Обслужить задания по отдельному плану владельца без замены ключей
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: maintenance
+      when: operation == 'backup_maintenance'
     - name: Обновить выбранный вход по подтверждённому плану владельца
       ansible.builtin.import_role:
         name: base
@@ -104,6 +109,11 @@
     - role: backup
       when: operation == 'backup' or (operation == 'install' and 'application' not in group_names)
   post_tasks:
+    - name: Проверять Nginx при продлении сертификата demo
+      ansible.builtin.include_role:
+        name: application
+        tasks_from: certificate
+      when: operation == 'install' and inventory_hostname == 'APP-01' and target == 'demo'
     - name: Установить ограниченную передачу ключей и журнала вне APP
       ansible.builtin.import_role:
         name: backup

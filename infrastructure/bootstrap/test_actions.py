@@ -112,6 +112,10 @@ class ActionsTests(unittest.TestCase):
         path = "infrastructure/monitoring/rules.yml"
         before[path]["sha256"] = "2" * 64
         self.assertEqual(reconcile.review_files(before, files), [path])
+        self.assertEqual(actions.deferred_rules(before, files), [path])
+        before["infrastructure/backup/backup.py"]["sha256"] = "3" * 64
+        with self.assertRaisesRegex(Blocked, "baseline"):
+            actions.deferred_rules(before, files)
         before[path]["nodes"] = [APP]
         with self.assertRaises(Blocked):
             reconcile.review_files(before, files)

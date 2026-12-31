@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Install','Reconcile','Replace')][string]$Mode,
     [ValidateSet('APP-01','DB-01','MON-01')][string]$Node,
     [switch]$PlanOnly,
+    [switch]$RetryBackup,
+    [switch]$BackupMaintenance,
     [switch]$Rotate,
     [switch]$RegisterActions,
     [switch]$RetireController,
@@ -14,6 +16,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if (($RetryBackup -or $BackupMaintenance) -and
+    ($Example -or $Mode -ne 'Reconcile' -or $Rotate -or $RegisterActions -or $RetireController -or
+     ($RetryBackup -and $BackupMaintenance))) {
+    throw 'Для обслуживания или повтора передачи выберите одно действие Reconcile.'
+}
 if ($Rotate -and ($Mode -ne 'Reconcile' -or $Example -or $RegisterActions -or $RetireController)) {
     throw 'Ротация доступна только как отдельная операция Reconcile.'
 }
@@ -77,6 +84,9 @@ if (-not $Example) {
               (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'continuity.yml'))) {
         $files += 'continuity.yml'
     }
+    if ($BackupMaintenance -and (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'heartbeat.url'))) {
+        $files += 'heartbeat.url'
+    }
     if ($Rotate) { $files += 'rotation.yml' }
     if ($Rotate -or $replaceHost -or (($Mode -eq 'Install' -or $RegisterActions) -and
                           (Test-Path -LiteralPath (Join-Path $profileDir.FullName 'install.yml')))) {
@@ -110,6 +120,8 @@ if ($LASTEXITCODE -or $image -notmatch '^sha256:[a-f0-9]{64}$') {
 $command = @('python','run.py',$Environment.ToLowerInvariant(),$Mode.ToLowerInvariant())
 if ($Node) { $command += @('--node',$Node.ToUpperInvariant()) }
 if ($PlanOnly) { $command += '--plan-only' }
+if ($RetryBackup) { $command += '--retry-backup' }
+if ($BackupMaintenance) { $command += '--backup-maintenance' }
 if ($Rotate) { $command += '--rotate' }
 if ($RegisterActions) { $command += '--register-actions' }
 if ($RetireController) { $command += '--retire-controller' }

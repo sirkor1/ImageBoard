@@ -15,12 +15,20 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn(f"./dashboards:{provider['options']['path']}:ro", compose["services"]["grafana"]["volumes"])
 
         tasks = yaml.safe_load(Path("roles/monitoring/tasks/main.yml").read_text())
-        env = next(t["environment"] for t in tasks if t.get("register") == "receiver")
+        receiver = next(t for t in tasks if t.get("register") == "receiver")
+        env = receiver["environment"]
         jinja = Environment(undefined=StrictUndefined)
         # Проверяем вход хеша, используя пути вместо содержимого файлов.
         jinja.filters["hash"] = lambda value, algorithm: value
+        import re
+        from jinja2.nativetypes import NativeEnvironment
+        engine = NativeEnvironment(undefined=StrictUndefined)
+        engine.filters.update(basename=lambda f: Path(f).name, regex_replace=lambda s, pat, repl: re.sub(pat, repl, s))
+        paths = engine.from_string(receiver["vars"]["dashboard_sources"]).render(
+            dashboards=list(json.loads(Path("dashboards.json").read_text()).values()), mon_dir="../monitoring")
         inputs = jinja.from_string(env["GRAFANA_REVISION"]).render(
-            lookup=lambda kind, path: path, mon_dir="../monitoring", secret_revision="test", telegram_chat=123)
+            lookup=lambda kind, path: path, query=lambda kind, *args: args, dashboard_sources=paths,
+            mon_dir="../monitoring", secret_revision="test", telegram_chat=123)
         for path in grafana.glob("*.json"):
             self.assertIn(path.as_posix(), inputs)
 

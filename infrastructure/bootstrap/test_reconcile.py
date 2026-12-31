@@ -12,6 +12,24 @@ from manifest import APP, DB, MON
 
 
 class PlanTests(unittest.TestCase):
+    def test_retired_controller_tasks_do_not_mask_unrelated_removals(self):
+        import manifest
+        import reconcile
+        current = manifest.build()
+        old = deepcopy(current)
+        old.pop("infrastructure/ansible/dashboards.json")
+        for task in ("main", "dashboards"):
+            old[f"infrastructure/ansible/roles/monitoring/tasks/{task}.yml"]["sha256"] = "0"*64
+        for role, name in (("base", "configuration"), ("monitoring", "reconcile"), ("application", "reconcile")):
+            path = f"infrastructure/ansible/roles/{role}/tasks/{name}.yml"
+            self.assertNotIn(path, current)
+            unit, nodes = ("nginx", [APP]) if role == "application" else (role, manifest.ALL)
+            old[path] = dict(unit=unit, nodes=nodes, sha256="d"*64)
+        self.assertEqual(reconcile.review_files(old, current), [])
+        old["infrastructure/ansible/roles/base/tasks/other.yml"] = dict(unit="base", nodes=[APP], sha256="e"*64)
+        with self.assertRaisesRegex(Blocked, "review_removed_or_reassigned"):
+            reconcile.review_files(old, current)
+
     def setUp(self):
         self.inputs = {APP: {"agent": "aaa\n", "nginx": "site\n"}, MON: {"collector": "bbb\n"}, DB: {}}
         self.facts = {}

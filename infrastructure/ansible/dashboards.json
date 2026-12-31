@@ -1,0 +1,5 @@
+{
+  "overview": ["overview.json", "ib-overview"],
+  "api_panel": ["ImageBoard/api.json", "ib-api"],
+  "runtime_panel": ["ImageBoard/dotnet-runtime.json", "ib-dotnet-runtime"]
+}

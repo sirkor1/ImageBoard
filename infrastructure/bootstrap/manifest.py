@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP, DB, MON = "APP-01", "DB-01", "MON-01"
 ALL = [APP, DB, MON]
 TELEMETRY = {APP: "agent.yml", MON: "collector.yml"}
+PANELS = json.loads((ROOT / "infrastructure/ansible/dashboards.json").read_text())
+HELPERS = "node_access.py limited.py dashboards.json observe.py signals.py".split()
 
 # Пустой список узлов означает вход сборки, проверки или расчёта плана.
 # Точный список нужен, чтобы новая конфигурация не прошла без определения потребителя.
@@ -34,14 +36,15 @@ register("prometheus", [MON], mon, "prometheus.yml.j2 rules.yml")
 register("blackbox", [MON], mon, "blackbox.yml")
 register("loki", [MON], mon, "loki.yml")
 register("grafana", [MON], mon + "/grafana",
-         "alerts.yml.j2 overview.json api.json dotnet-runtime.json "
-         "provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
+         "alerts.yml.j2 provisioning/dashboards/provider.yml provisioning/datasources/sources.yml")
+for path, uid in PANELS.values():
+    register("grafana", [MON], mon + "/grafana", Path(path).name)
 register("grafana", [MON], roles + "/monitoring", "tasks/dashboards.yml")
 register("external", [], mon, "external.sh")
-register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml tasks/reconcile.yml")
+register("monitoring", ALL, roles + "/monitoring", "tasks/main.yml")
 register("network", ALL, roles + "/network", "handlers/main.yml tasks/main.yml tasks/access.yml templates/access.nft.j2")
-register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml tasks/reconcile.yml tasks/configuration.yml")
-register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2 tasks/reconcile.yml")
+register("base", ALL, roles + "/base", "tasks/main.yml tasks/access.yml tasks/reconcile.yml")
+register("nginx", [APP], roles + "/application", "handlers/main.yml templates/site.conf.j2")
 register("application", [APP], roles + "/application", "tasks/main.yml tasks/first_release.yml templates/config.json.j2 files/route.py")
 register("database", [DB], roles + "/database", "tasks/main.yml")
 register("database", [DB], "infrastructure/database",
@@ -80,14 +83,14 @@ register("pipeline", [], ".github/workflows",
 register("controller", [], "infrastructure/bootstrap",
          "backup_tasks.py inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")
 register("controller", [], "infrastructure/ansible",
-         "observe.py control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
+         "control.py Dockerfile inventory.py inventory.yml load_guard.py render.yml requirements.txt site.yml snapshot.yml")
 register("database", [DB], "infrastructure/ansible", "disk.py")
 register("controller", [], "infrastructure/bootstrap", "actions.py")
 register("controller", [], "infrastructure/ansible", "roles/base/tasks/retire.yml")
 register("release", [APP], "scripts/release", "bundle.py")
 register("controller", [], "infrastructure/ansible", "roles/application/tasks/delivery.yml")
 register("controller", [], "infrastructure/ansible", "roles/application/tasks/staging.yml")
-register("controller", [], "infrastructure/ansible", "signals.py node_access.py limited.py roles/base/tasks/actions.yml")
+register("controller", [], "infrastructure/ansible", " ".join(HELPERS + ["roles/base/tasks/actions.yml"]))
 
 register("controller", [], "infrastructure/bootstrap", "rotation.py rotate_node.py")
 register("rotation", [APP, DB], roles + "/base", "tasks/rotation.yml")

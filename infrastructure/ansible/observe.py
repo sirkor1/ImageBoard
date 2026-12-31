@@ -9,9 +9,6 @@ import subprocess
 import sys
 import time
 
-PANELS = {"overview": ("overview.json", "ib-overview"), "api_panel": ("ImageBoard/api.json", "ib-api"),
-          "runtime_panel": ("ImageBoard/dotnet-runtime.json", "ib-dotnet-runtime")}
-
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
@@ -470,6 +467,8 @@ def collect():
 if __name__ == "__main__":
     node, address, raw, device, *options = sys.argv[1:]
     retry = options[0] if options else None
+    if retry == "consumers":
+        PANELS = json.loads(options[1])
     profile = json.loads(raw)
     app, db = node == "APP-01", node == "DB-01"
     project = profile["project"]

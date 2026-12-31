@@ -15,6 +15,13 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_only_the_operator_can_change_the_installed_bundle(self):
+        state = dict(digest="a"*64, live=True, pending=False)
+        actions.check_delivery(state, state["digest"])
+        for change in (dict(live=False), dict(pending=True), dict(digest="b"*64)):
+            with self.assertRaisesRegex(Blocked, "operator_application"):
+                actions.check_delivery(dict(state, **change), state["digest"])
+
     def test_apply_waits_only_for_a_short_history_read(self):
         import fcntl
         import tempfile
@@ -193,10 +200,12 @@ class ActionsTests(unittest.TestCase):
         path = "infrastructure/monitoring/rules.yml"
         before[path]["sha256"] = "2" * 64
         self.assertEqual(reconcile.review_files(before, files), [path])
-        self.assertEqual(actions.deferred_rules(before, files), [path])
+        dashboard = "infrastructure/monitoring/grafana/api.json"
+        before[dashboard]["sha256"] = "4" * 64
+        self.assertEqual(actions.deferred_monitoring(before, files), [dashboard, path])
         before["infrastructure/backup/backup.py"]["sha256"] = "3" * 64
         with self.assertRaisesRegex(Blocked, "baseline"):
-            actions.deferred_rules(before, files)
+            actions.deferred_monitoring(before, files)
         before[path]["nodes"] = [APP]
         with self.assertRaises(Blocked):
             reconcile.review_files(before, files)

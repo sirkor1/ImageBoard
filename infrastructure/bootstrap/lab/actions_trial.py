@@ -358,6 +358,8 @@ def monitoring_inputs():
         pristine(context=context)
         current = maintenance.state(profile())
         reconcile.preserved(before, current, [dict(node=MON, service="prometheus")])
+        operator = maintenance.execute(profile(), plan=True)
+        assert operator["result"] == "planned" and not operator["changes"]
         assert before[MON]["services"]["prometheus"] != current[MON]["services"]["prometheus"]
         assert_revoked()
 

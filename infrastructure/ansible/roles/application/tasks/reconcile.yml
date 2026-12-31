@@ -1,8 +1,0 @@
----
-- name: Проверить полную конфигурацию прокси перед перечитыванием
-  ansible.builtin.command: nginx -t
-  changed_when: false
-- name: Перечитать только Nginx без перезапуска контейнеров
-  ansible.builtin.systemd_service:
-    name: nginx
-    state: reloaded

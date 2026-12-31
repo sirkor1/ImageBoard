@@ -1,4 +1,4 @@
-"""Установка и возврат файлов команды без входа на VPS."""
+"""Установка и возврат комплекта через операторский Reconcile. Запись из Actions запрещена."""
 import os
 from pathlib import Path
 
@@ -28,10 +28,10 @@ def migrate():
     trial.issuer()
     before = acceptance.snapshot(profile())
     assert trial.operator("register")["result"] == "verified"
-    plan = trial.invoke()
+    plan = maintenance.execute(profile(), plan=True)
     if plan["changes"]:
         assert maintenance.targets(plan) == [(APP, "release-files", "install")]
-        assert trial.invoke(plan["fingerprint"])["result"] == "verified"
+        assert maintenance.execute(profile())["result"] == "verified"
     assert before == acceptance.snapshot(profile())
     check_nodes()
     print("OK доставка роли application без рестартов и смены томов", flush=True)
@@ -49,17 +49,20 @@ def exercise():
     try:
         # Изменённый Compose требует допуска. Неверный документ не должен стать действующим.
         path.write_text("services: [\n")
-        plan = trial.invoke()
+        denied(trial.invoke, "operator_application")
+        plan = maintenance.execute(profile(), plan=True)
         assert maintenance.targets(plan) == [(APP, "release-files", "install")]
-        denied(lambda: trial.invoke(plan["fingerprint"]), "previous_verified")
+        denied(lambda: maintenance.execute(profile()), "previous_verified")
         assert maintenance.state(profile()) == original
         print("OK отказ неверного Compose до смены ссылки", flush=True)
         path.write_text(previous + "\n# compatible\n")
         for value in (path.read_text(), previous):
             path.write_text(value)
-            plan = trial.invoke()
+            denied(trial.invoke, "operator_application")
+            plan = maintenance.execute(profile(), plan=True)
             assert maintenance.targets(plan) == [(APP, "release-files", "install")]
-            assert trial.invoke(plan["fingerprint"])["result"] == "verified"
+            assert maintenance.execute(profile())["result"] == "verified"
+            assert not trial.invoke()["changes"]
             check_nodes()
     finally:
         path.write_text(previous)

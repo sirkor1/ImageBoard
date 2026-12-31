@@ -1,4 +1,4 @@
-"""Первичное подключение. Запись настроек узла выполняют только роли site.yml."""
+"""Первичное подключение и запуск операторских ролей site.yml."""
 import base64
 from contextlib import contextmanager, ExitStack
 import fcntl
@@ -115,6 +115,12 @@ def ssh_config(host, raw):
 
 
 def playbook(name, inventory, root, variables, phase, options):
+    if name == "MON-01" and phase == "install":
+        from limited import PANELS, validate_panel
+        for unit, (path, _) in PANELS.items():
+            validate_panel(unit, (ANSIBLE.parent / "monitoring/grafana" / Path(path).name).read_bytes())
+    if phase == "reconcile" and options.get("change_unit") != "delivery":
+        variables["change_options"] = options
     if name == "APP-01" and ((phase == "install" and options.get("install_id")) or
                              (phase == "reconcile" and options.get("change_unit") == "delivery")):
         import bundle

@@ -1,4 +1,4 @@
-"""Единственная привилегированная команда временного пользователя. Вход привязан к плану OIDC."""
+"""Замена проверенных файлов. Вход ib_job привязан к плану OIDC."""
 import base64
 import fcntl
 import hashlib
@@ -13,13 +13,11 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-if __name__ == "__main__":
-    sys.path.insert(0, str(HERE))  # python -I, только каталог установленной команды
-from observe import PANELS
+PANELS = json.loads((HERE / "dashboards.json").read_text())
 
 RUNTIME = Path("/run/imageboard-ansible")
 STASH = Path("/var/lib/imageboard-reconcile")
-UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", *PANELS}, "DB-01": {"forward"}}
+UNITS = {"APP-01": {"agent", "nginx"}, "MON-01": {"collector", "rules", *PANELS}, "DB-01": {"forward"}}
 
 
 def check(condition):
@@ -93,6 +91,12 @@ def write(file, raw, mode=0o600):
             tmp.unlink(missing_ok=True)
 
 
+def validate_panel(unit, data):
+    board = json.loads(data)
+    check(board["uid"] == PANELS[unit][1] and isinstance(board["panels"], list) and board["panels"]
+          and isinstance(board["title"], str) and board["title"].strip())
+
+
 def configuration(cfg, opts, ensure):
     profile = cfg["profile"]
     unit, phase = opts["change_unit"], opts["change_phase"]
@@ -136,8 +140,7 @@ def configuration(cfg, opts, ensure):
             if nginx:
                 command("nginx", "-t", "-c", candidate)
             elif panel:
-                board = json.loads(data)
-                check(board["uid"] == PANELS[unit][1] and board["panels"] and board["title"])
+                validate_panel(unit, data)
             else:
                 image = opts["telemetry_image"]
                 check(re.fullmatch(r"[a-z0-9][a-zA-Z0-9._:/@-]+", image))
@@ -178,6 +181,16 @@ def configuration(cfg, opts, ensure):
                 "ib-telemetry" if agent else "prometheus" if rules else "collector", env=env, cwd=mon)
 
 
+def change(cfg, opts, ensure):
+    unit, phase = opts["change_unit"], opts["change_phase"]
+    check(unit in UNITS[cfg["node"]] and phase in ("apply", "rollback", "finish"))
+    if unit == "forward":
+        check(phase == "apply")
+        stop(cfg["profile"]["project"], opts["forward_id"], ensure)
+    else:
+        configuration(cfg, opts, ensure)
+
+
 def execute(request):
     check(os.environ.get("SUDO_USER") == "ib_job")
     cfg = json.loads(regular(HERE / "node.json"))
@@ -192,18 +205,7 @@ def execute(request):
             check(live_grant() == grant)
 
         signal.alarm(max(1, min(180, int(grant["deadline"] - time.monotonic()))))
-        phase, unit = opts["change_phase"], opts["change_unit"]
-        if unit == "forward":
-            check(phase == "apply")
-            stop(cfg["profile"]["project"], opts["forward_id"], ensure)
-        elif unit == "delivery":
-            import bundle
-            data = opts["files"]
-            check(bundle.descriptor(data) == opts["proposal"])
-            bundle.change(bundle.BASE, phase, data, digest(opts["proposal"].encode()), opts["expected_digest"],
-                          ensure=ensure)
-        else:
-            configuration(cfg, opts, ensure)
+        change(cfg, opts, ensure)
 
 
 if __name__ == "__main__":

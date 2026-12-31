@@ -32,12 +32,11 @@ from remote import check_environment
 
 
 def baseline_files(files):
-    local = {"infrastructure/ansible/" + name for name in (
-        "node_access.py", "limited.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
+    local = {"infrastructure/ansible/" + name for name in (*manifest.HELPERS, "roles/base/tasks/actions.yml")}
     local.update({"scripts/release/bundle.py", "scripts/release/identity.py"})
     return {path: row for path, row in files.items()
             if path in local or not reconcile.managed(path, row)
-            and path not in {"infrastructure/monitoring/" + p for p in reconcile.MON_FILES.values()}}
+            and path not in reconcile.MON_PATHS}
 
 
 def baseline(files):
@@ -70,7 +69,7 @@ def inventory_id(inventory, name):
 def registration(machine, version):
     files = manifest.build()
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
-    return dict(actions_users=machine.peers, actions_node=dict(
+    return dict(actions_users=machine.peers, actions_helpers=manifest.HELPERS, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
         mon_ip=check_inventory(machine.inventory)[MON]["ansible_host"],
         device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
@@ -84,17 +83,17 @@ def public_inputs(nodes):
         for name, m in nodes.items()}}
 
 
-def deferred_rules(installed, files):
+def deferred_monitoring(installed, files):
     pending = reconcile.review_files(installed, files)
-    # Правила меняет отдельный подтверждённый план Actions. Регистрация их не применяет.
-    require(not pending or pending == [reconcile.RULES], "baseline")
+    # Правила и панели меняет отдельный подтверждённый план Actions. Регистрация их не применяет.
+    require(set(pending) <= reconcile.MON_PATHS.keys(), "baseline")
     return pending
 
 
 def register(machines, state, lock, files, installed, plan_only, approve, *, retire=False):
     nodes = {machine.name: machine for machine in machines}
     require(set(nodes) == set(ALL) and installed, "baseline")
-    pending = deferred_rules(installed, files)
+    pending = deferred_monitoring(installed, files)
     journal = json.loads((state / "install.json").read_text())
     require(journal["released"] and journal["prepared"], "incomplete_install")
     inputs = public_inputs(nodes)
@@ -220,9 +219,6 @@ class Remote:
         require(reply == b"verified", self.name + ":change_unverified")
 
     def bind(self, options):
-        if options["change_unit"] == "delivery":
-            import bundle
-            return dict(options, files=bundle.payload(ROOT))
         bound = dict(options, hold_plan=self.hold_plan)
         if getattr(self, "resolution", ""):
             bound["resolution"] = self.resolution
@@ -256,6 +252,11 @@ class Remote:
                 time.sleep(5)
 
 
+def check_delivery(state, expected):
+    require(state["live"] and not state["pending"] and state["digest"] == expected,
+            "APP-01:operator_application")
+
+
 def review_plan(plan, facts, inputs, versions):
     # В квитанции нет адресов, исходного инвентаря, конфигураций и ключей.
     other = deepcopy(facts)
@@ -286,7 +287,7 @@ def completed_apply(review, facts, inputs, versions, plan, approved):
             continue
         row = facts[node]["units"][unit]
         require(row["live"] and row["digest"] == item["after"] and row["label"] == item["label"], "stale_plan")
-        if inputs["release"] and unit != "delivery":
+        if inputs["release"]:
             require(row.get("held") == approved and row["pending"], "stale_checkpoint")
             held.append((node, unit, item["after"]))
         else:
@@ -307,7 +308,7 @@ def release_binding(context, plan):
 def receipt(context, plan, target, changes, facts):
     items = []
     for item in changes:
-        if item["unit"] in ("delivery", "forward"):
+        if item["unit"] == "forward":
             continue
         actual = facts[item["node"]]["units"][item["unit"]]
         require(actual.get("held") == plan and actual["pending"] and actual["live"] and actual["digest"] == item["after"]
@@ -325,7 +326,7 @@ def resume_confirmation(context, approved, release, review, facts, changes):
             and app.get("release_run") == "https://github.com/sirkor1/ImageBoard/actions/runs/" + context["run"]
             and app.get("verified_plan") == context["candidate"] and review["previous"] != release,
             "settlement_proof")
-    remaining = [i for i in review["changes"] if i["unit"] not in ("delivery", "forward")
+    remaining = [i for i in review["changes"] if i["unit"] != "forward"
                  and facts[i["node"]]["units"][i["unit"]]["pending"]]
 
     def targets(items):
@@ -445,6 +446,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                                                destination=host.get("vpn")))
             nodes[name] = Remote(name, host, inventory, settings[name], user, ssh_key, context, approved, rights)
         desired = reconcile.desired_files(demo, nodes, files)
+        delivery = reconcile.revision(desired[APP].pop("delivery"))
 
         expected = reconcile.consumers(demo, nodes, files)
         for unit, name in reconcile.MON_FILES.items():
@@ -455,6 +457,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         def snapshot():
             nonlocal backup
             current = reconcile.snapshot(nodes, demo, files, None, lambda m, _: m.observe(files))
+            check_delivery(current[APP]["units"]["delivery"], delivery)
             backup = current[MON].pop("backup_status", "unknown")
             require(backup in ("unknown", "ok", "missing", "failed", "expired", "risk", "tls", "clock",
                                "watch_missing", "external_missing", "drift"), "backup_status")
@@ -556,8 +559,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                   "forward": ("DB · экспортёры", "пересылка останется выключенной"),
                   "collector": ("MON · Loki", "вернуть конфигурацию приёмника"),
                   "agent": ("APP → MON · mTLS и Collector", "вернуть конфигурацию агента"),
-                  "nginx": ("APP · API и Web", "вернуть файл и перечитать Nginx"),
-                  "delivery": ("APP · проверка команды", "до активации вернуть каталог, затем оставить проверенный")})
+                  "nginx": ("APP · API и Web", "вернуть файл и перечитать Nginx")})
         token = fingerprint(proposed) if proposed else (plan["fingerprint"] if planning else approved)
         return dict(fingerprint=token, review=proposed, resumed=resumed, result="planned" if planning else "verified",
                     settlement=checkpoint, resolution=decision, inputs=fingerprint(expected), backup=backup,

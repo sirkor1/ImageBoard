@@ -96,10 +96,7 @@ def run_record(msg, name):
 
 
 def update():
-    plan = actions_trial.invoke()
-    if plan["changes"]:
-        assert [(a["node"], a["service"]) for a in plan["changes"]] == [(APP, "release-files")]
-        assert actions_trial.invoke(plan["fingerprint"])["result"] == "verified"
+    assert not actions_trial.invoke()["changes"]
     actions_trial.assert_revoked()
 
 

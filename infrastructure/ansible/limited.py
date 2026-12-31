@@ -109,6 +109,13 @@ def configuration(cfg, opts, ensure):
         check(json.loads(prior).get("held", "") == opts.get("hold_plan", ""))
     if phase == "finish":
         ensure()
+        if opts.get("resolution"):
+            check(prior and digest(prior) == opts["expected_marker"] and opts.get("hold_plan") and
+                  opts["resolution"] in ("commit", "restore"))
+            closed = dict(plan=opts["hold_plan"], checkpoint=digest(prior), decision=opts["resolution"],
+                          raw=digest(regular(path)))
+            write(STASH / (unit + ".closed"), json.dumps(closed).encode())
+            ensure()
         marker.unlink(missing_ok=True)
         backup.unlink(missing_ok=True)
         return

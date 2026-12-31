@@ -150,7 +150,7 @@ class Promotion(GitHub):
             require(base and re.fullmatch("[0-9a-f]{40}", base) and
                     self.request(f"compare/{base}...{sha}")["status"] == "ahead", "build_history")
         names = [entry["ref"].removeprefix("refs/" + prefix)
-                 for prefix in ("heads/" + PREFIX, "tags/")
+                 for prefix in ("heads/" + PREFIX, "heads/release-reservations/", "tags/")
                  for entry in self.request("git/matching-refs/" + prefix)]
         version = next_version(previous, "patch", names)
         build = promote.build_identity(record, artifact)
@@ -163,13 +163,17 @@ class Promotion(GitHub):
     def reserve_install(self, data, *, retry=False):
         import promote
         branch = "heads/" + PREFIX + data["version"]
-        current = self.ref(branch)
+        owner = "heads/release-reservations/" + data["version"]
+        current, receipt = self.ref(branch), self.ref(owner)
         require(not self.ref("tags/" + data["version"]) and
                 promote.latest(self, initial=True) == data["previousRelease"], "reserved_version")
         if retry:
-            require(current == data["sha"], "reserved_version")
+            require(current == data["sha"] and receipt in (None, data["sha"]), "reserved_version")
         else:
-            require(current is None, "reserved_version")
+            require(current is None and receipt is None, "reserved_version")
+            # Общая точка атомарного захвата номера с Create Release.
+            self.request("git/refs", "POST", {"ref": "refs/" + owner, "sha": data["sha"]})
+            require(self.ref(owner) == data["sha"], "reserved_version")
             self.request("git/refs", "POST", {"ref": "refs/" + branch, "sha": data["sha"]})
         require(self.ref(branch) == data["sha"], "reserved_version")
 

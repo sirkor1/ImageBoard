@@ -15,6 +15,29 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_completed_apply_requires_original_inputs_and_held_service(self):
+        item = dict(node=APP, service="ib-telemetry", unit="agent", before="0"*64,
+                    after="a"*64, label="b"*64)
+        facts = {APP: dict(units=dict(agent={}), services={"api": "1", "ib-telemetry": "2"})}
+        inputs = dict(release="v1.0.1", context=dict(run="11"))
+        plan = dict(fingerprint="1"*64, changes=[item])
+        review = actions.review_plan(plan, facts, inputs, {})
+        key = actions.fingerprint(review)
+        self.assertFalse(actions.completed_apply(review, facts, inputs, {}, plan, key))
+        facts[APP]["services"]["ib-telemetry"] = "3"
+        facts[APP]["units"]["agent"] = dict(held=key, live=True, pending=True,
+                                             digest=item["after"], label=item["label"])
+        retry = dict(plan, fingerprint="2"*64)
+        self.assertTrue(actions.completed_apply(review, facts, inputs, {}, retry, key))
+        for change in (dict(held=""), dict(pending=False), dict(digest="9"*64), dict(live=False)):
+            with patch.dict(facts[APP]["units"]["agent"], change), self.assertRaises(Blocked):
+                actions.completed_apply(review, facts, inputs, {}, retry, key)
+        with self.assertRaises(Blocked):
+            actions.completed_apply(review, facts, dict(inputs, context=dict(run="12")), {}, retry, key)
+        facts[APP]["services"]["api"] = "changed"
+        with self.assertRaises(Blocked):
+            actions.completed_apply(review, facts, inputs, {}, retry, key)
+
     def test_environment_gate_precedes_network_and_errors_do_not_print_inputs(self):
         output = io.StringIO()
         with patch.dict(os.environ, {"IB_SCOPE": "infra-plan"}, clear=True), \
@@ -24,6 +47,19 @@ class ActionsTests(unittest.TestCase):
         policy.assert_called_once_with("infra-plan")
         execute.assert_not_called()
         self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": "input_or_io"})
+
+    def test_ephemeral_key_and_sudo_expire_with_the_parent_permit(self):
+        from datetime import datetime, timezone
+        from node_access import grant_deadline
+        now = datetime.fromtimestamp(1800000000, timezone.utc)
+        with patch("node_access.datetime", wraps=datetime) as clock, patch("node_access.time.monotonic", return_value=7):
+            clock.now.return_value = now
+            self.assertEqual(grant_deadline({})[1], 907)
+            expiry, limit = grant_deadline(dict(permit="1800000003:"+"a"*64))
+            self.assertEqual(limit, 10)
+            self.assertEqual(expiry, datetime.fromtimestamp(1800000003, timezone.utc).strftime("%Y%m%d%H%M%SZ"))
+            with self.assertRaises(ValueError):
+                grant_deadline(dict(permit="1800000000:"+"a"*64))
 
     def test_apply_receives_the_reviewed_fingerprint_and_no_reusable_keys_in_child_environment(self):
         env = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",

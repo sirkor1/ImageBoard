@@ -1,0 +1,119 @@
+"""Разрешение GitHub и повтор после потери подтверждения."""
+from datetime import datetime, timezone
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+
+import approval
+from identity import combined
+import promote
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        self.now = 1800000000
+        self.inputs = dict(GITHUB_REPOSITORY="sirkor1/ImageBoard", GITHUB_RUN_ID="11",
+                           GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
+                           GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA="d"*40, GITHUB_RUN_ATTEMPT="2",
+                           IB_CANDIDATE="a"*64, IB_APPROVED="b"*64, IB_ENVIRONMENT="staging")
+        self.job = dict(name="release-approved-"+combined("a"*64, "b"*64), run_id=11, head_sha="d"*40,
+                        conclusion="success", completed_at=datetime.fromtimestamp(self.now, timezone.utc).isoformat())
+        self.run = dict(id=11, path=".github/workflows/create-release.yml", event="workflow_dispatch",
+                        head_branch="main", head_sha="d"*40, run_attempt=2, status="in_progress")
+        self.data = {"actions/runs/11": self.run, "actions/runs/11/jobs?filter=all&per_page=100":
+                     dict(total_count=1, jobs=[self.job])}
+
+    def permit(self, **kw):
+        return approval.authorize(self.data.__getitem__, dict(self.inputs, **kw), self.now)
+
+    def test_retry_uses_the_most_recent_matching_decision(self):
+        batch = self.data["actions/runs/11/jobs?filter=all&per_page=100"]
+        batch.update(total_count=2, jobs=[dict(self.job, run_attempt=1, conclusion="failure"),
+                                          dict(self.job, run_attempt=2)])
+        self.assertGreater(self.permit(), self.now)
+        batch["jobs"].reverse()
+        batch["jobs"][0]["conclusion"] = "failure"
+        batch["jobs"][1]["conclusion"] = "success"
+        with self.assertRaises(ValueError):
+            self.permit()
+
+    def test_only_one_complete_approved_pair_for_this_run_and_stand(self):
+        self.assertGreater(self.permit(), self.now)
+        for key, value in (("IB_ENVIRONMENT", "production"), ("IB_APPROVED", "c"*64),
+                           ("IB_CANDIDATE", "f"*64), ("GITHUB_RUN_ATTEMPT", "1"), ("GITHUB_SHA","a"*40),
+                           ("GITHUB_REF", "refs/heads/topic")):
+            with self.assertRaises(ValueError):
+                self.permit(**{key: value})
+        for key, value in (("run_id", 9), ("conclusion","skipped"), ("head_sha","9"*40)):
+            with patch.dict(self.job, {key: value}), self.assertRaises(ValueError):
+                self.permit()
+        self.now += 7201
+        with self.assertRaisesRegex(ValueError, "срок"):
+            self.permit()
+
+    def test_approval_is_rechecked_against_github_and_prior_return_prevents_deploy(self):
+        rows = [dict(state="approved", environments=[dict(name="release-approval")])]
+        with patch.object(approval, "check_environment") as policy:
+            approval.approval(lambda _: rows, self.inputs)
+            policy.assert_called_once_with("release-approval")
+            rows[0]["state"] = "rejected"
+            with self.assertRaises(ValueError):
+                approval.approval(lambda _: rows, self.inputs)
+        self.data["actions/runs/11/jobs?filter=all&per_page=100"] = dict(total_count=2, jobs=[
+            self.job, dict(name="restore-configuration-"+"a"*64+" / apply", conclusion="success")])
+        with self.assertRaisesRegex(ValueError, "возврат"):
+            self.permit(IB_PHASE="deploy")
+
+    def test_missing_and_limited_api_never_permit_or_leak_details(self):
+        for error in [TimeoutError("secret"), HTTPError("secret", 403, "", {}, None),
+                      HTTPError("secret", 429, "", {}, None)]:
+            with self.assertRaises(ValueError) as problem:
+                approval.authorize(Mock(side_effect=error), self.inputs, self.now)
+            self.assertNotIn("secret", str(problem.exception))
+            self.assertIn("API", str(problem.exception))
+            if isinstance(error, HTTPError):
+                self.assertIn("Лимит" if error.code == 429 else "запретил", str(problem.exception))
+        limited = HTTPError("secret", 403, "", {"X-RateLimit-Remaining":"0"}, None)
+        with self.assertRaisesRegex(ValueError, "Лимит"):
+            approval.authorize(Mock(side_effect=limited), self.inputs, self.now)
+
+    def test_three_staging_workflows_queue_without_eviction(self):
+        folder = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for name in ("create-release", "publish-release", "rollback", "schema-approval", "infrastructure"):
+            lines = (folder/(name+".yml")).read_text().splitlines()
+            for i, line in enumerate(lines):
+                if line.strip().startswith("group:") and "imageboard-" in line:
+                    self.assertEqual(lines[i+1].strip(), "queue: max", name)
+            self.assertIn("queue: max", [s.strip() for s in lines])
+
+    def test_resume_only_original_run_and_digest_after_lost_reply(self):
+        api = Mock()
+        data = dict(version="v0.1.2", sha="a"*40, previousRelease="v0.1.1", run="run-1")
+        refs, commits = {}, {"a"*40: dict(tree=dict(sha="c"*40))}
+        api.ref.side_effect = refs.get
+
+        def request(path, method="GET", body=None):
+            if path == "git/commits":
+                commits["d"*40] = dict(message=body["message"], parents=[dict(sha=data["sha"])],
+                                        tree=dict(sha=body["tree"]))
+                return dict(sha="d"*40)
+            if path.startswith("git/commits/"):
+                return commits[path.split("/")[-1]]
+            if path == "git/refs":
+                name = body["ref"].removeprefix("refs/")
+                self.assertNotIn(name, refs)
+                refs[name] = body["sha"]
+                raise TimeoutError
+            self.fail(path)
+        api.request.side_effect = request
+        with patch.object(promote, "latest", return_value=data["previousRelease"]):
+            for _ in range(2):
+                with self.assertRaises(TimeoutError):
+                    promote.reserve(api, data, "1"*64)
+            promote.reserve(api, data, "1"*64)
+            with self.assertRaises(ValueError):
+                promote.reserve(api, dict(data,run="run-2"), "1"*64)
+            with self.assertRaises(ValueError):
+                promote.reserve(api, data, "2"*64)
+        self.assertEqual(len(refs), 2)

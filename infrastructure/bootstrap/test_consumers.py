@@ -2,6 +2,7 @@
 from copy import deepcopy
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import run
 import actions
@@ -81,6 +82,17 @@ class Consumers(unittest.TestCase):
         self.assertEqual(check(context, "1"*64, ticket, facts, "commit"), ticket["units"])
         with self.assertRaises(Blocked):
             check(context, "1"*64, ticket, facts, "restore")
+        with self.assertRaisesRegex(Blocked, "settlement_proof"):
+            actions.resolve(context, ticket, facts[APP], "resolve")
+        facts[APP]["verified_plan"] = context["candidate"]
+        self.assertEqual(actions.resolve(context, ticket, facts[APP], "resolve"), "commit")
+        done = dict(plan="1"*64, checkpoint=unit["checkpoint"], decision="commit", raw=unit["digest"])
+        with mock.patch.dict(unit, held="", pending=False, checkpoint="", raw=done["raw"],
+                                      closed=actions.fingerprint(done)):
+            self.assertEqual(check(context, "1"*64, ticket, facts, "commit"), [])
+            unit["closed"] = actions.fingerprint(dict(done, decision="restore"))
+            with self.assertRaisesRegex(Blocked, "settlement_targets"):
+                check(context, "1"*64, ticket, facts, "commit")
         unit["checkpoint"] = "9"*64
         with self.assertRaises(Blocked):
             check(context, "1"*64, ticket, facts, "commit")

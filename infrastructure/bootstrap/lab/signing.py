@@ -14,12 +14,12 @@ def encode(data):
 
 
 def token(message, *, scope="staging", workflow="create-release", job=None):
-    from identity import audience, ISSUER
+    from identity import audience, ISSUER, credential_scope
     key = serialization.load_pem_private_key((LAB / "issuer").read_bytes(), password=None)
     now = int(time.time())
     claims = dict(repository="sirkor1/ImageBoard", repository_id="1511668061",
                   workflow_ref=f"sirkor1/ImageBoard/.github/workflows/{workflow}.yml@refs/heads/main",
-                  environment=scope, runner_environment="github-hosted", event_name="workflow_dispatch",
+                  environment=credential_scope(scope, message, workflow), runner_environment="github-hosted", event_name="workflow_dispatch",
                   run_id=message["run"], run_attempt=message["attempt"], ref="refs/heads/main", sha=message["sha"],
                   iat=now - 60, nbf=now - 60, exp=now + 600, aud=audience(message), iss=ISSUER)
     claims["workflow_sha"] = message["sha"]

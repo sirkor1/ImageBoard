@@ -19,7 +19,7 @@ on:
 permissions: {}
 concurrency:
   group: imageboard-${{ inputs.environment }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   guard:

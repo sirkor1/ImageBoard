@@ -42,7 +42,7 @@ permissions:
 
 concurrency:
   group: imageboard-${{ inputs.environment }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   install:
@@ -122,7 +122,7 @@ jobs:
           path: plan.json
           if-no-files-found: error
 
-  configure:
+  inspect:
     needs: plan
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -130,6 +130,7 @@ jobs:
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     permissions:
       contents: read
+      actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
     with:
@@ -137,6 +138,83 @@ jobs:
       target: demo
       candidate: ${{ needs.plan.outputs.checksum }}
       release: ${{ needs.plan.outputs.version }}
+      apply: false
+
+  approve:
+    name: release-approved-${{ needs.inspect.outputs.combined }}
+    needs: [plan, inspect]
+    if: needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != '' && needs.inspect.outputs.combined != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release-approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_CANDIDATE: ${{ needs.plan.outputs.checksum }}
+          IB_APPROVED: ${{ needs.inspect.outputs.fingerprint }}
+        run: python3 -B scripts/release/approval.py approve
+
+  reserve:
+    needs: [plan, inspect, approve]
+    if: >-
+      inputs.configuration_only == false &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Проверить допуск и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_CANDIDATE: ${{ needs.plan.outputs.checksum }}
+          IB_APPROVED: ${{ needs.inspect.outputs.fingerprint }}
+        run: python3 -B scripts/release/approval.py check
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_ID: ${{ needs.plan.outputs.artifact }}
+          EXPECTED: ${{ needs.plan.outputs.checksum }}
+        run: python3 -B scripts/release/promote.py reserve
+
+  configure:
+    needs: [plan, inspect, approve, reserve]
+    if: >-
+      !cancelled() && needs.approve.result == 'success' &&
+      (needs.reserve.result == 'success' || (inputs.configuration_only && needs.reserve.result == 'skipped')) &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/direct-ansible.yml
+    with:
+      caller: create-release
+      target: demo
+      candidate: ${{ needs.plan.outputs.checksum }}
+      release: ${{ needs.plan.outputs.version }}
+      approved: ${{ needs.inspect.outputs.fingerprint }}
+      review: ${{ needs.inspect.outputs.review }}
+      plan_id: ${{ needs.plan.outputs.artifact }}
       apply: true
 
   incomplete:
@@ -151,40 +229,15 @@ jobs:
           echo "::error::Нет подтверждения результата настройки стенда"
           exit 1
 
-  reserve:
-    needs: [plan, configure]
-    if: >-
-      inputs.configuration_only == false && needs.configure.outputs.verified == 'true' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
-      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
-    runs-on: ubuntu-24.04
-    environment: staging
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          PLAN_ID: ${{ needs.plan.outputs.artifact }}
-          EXPECTED: ${{ needs.plan.outputs.checksum }}
-        run: python3 -B scripts/release/promote.py reserve
-
   deploy:
-    needs: [plan, configure, reserve]
+    needs: [plan, inspect, configure, reserve]
     if: >-
       needs.configure.outputs.verified == 'true' && needs.reserve.result == 'success' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     runs-on: ubuntu-24.04
-    environment: staging
+    environment: release-staging
     timeout-minutes: 50
     permissions:
       id-token: write
@@ -196,6 +249,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Проверить допуск и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_PHASE: deploy
+          IB_CANDIDATE: ${{ needs.plan.outputs.checksum }}
+          IB_APPROVED: ${{ needs.inspect.outputs.fingerprint }}
+        run: python3 -B scripts/release/approval.py check
       - env:
           GH_TOKEN: ${{ github.token }}
           PLAN_ID: ${{ needs.plan.outputs.artifact }}
@@ -214,12 +275,14 @@ jobs:
           EXPECTED: ${{ needs.plan.outputs.checksum }}
 
   settle:
+    name: ${{ needs.deploy.result == 'success' && 'commit' || 'restore' }}-configuration-${{ needs.plan.outputs.checksum }}
     needs: [plan, configure, reserve, deploy]
     if: >-
       !cancelled() && needs.configure.result == 'success' &&
       needs.configure.outputs.settlement != '' && inputs.configuration_only == false
     permissions:
       contents: read
+      actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
     with:
@@ -229,15 +292,17 @@ jobs:
       release: ${{ needs.plan.outputs.version }}
       approved: ${{ needs.configure.outputs.fingerprint }}
       settlement: ${{ needs.configure.outputs.settlement }}
-      decision: ${{ needs.deploy.result == 'success' && 'commit' || 'restore' }}
+      decision: ${{ needs.deploy.result == 'success' && 'commit' || 'resolve' }}
       apply: true
 
   confirmed:
     name: configuration-confirmed-${{ needs.plan.outputs.checksum }}
     needs: [plan, configure, deploy, settle]
     if: >-
-      !cancelled() && needs.deploy.result == 'success' &&
-      (needs.configure.outputs.settlement == '' || needs.settle.result == 'success')
+      !cancelled() && needs.configure.outputs.verified == 'true' &&
+      ((needs.configure.outputs.settlement == '' && needs.deploy.result == 'success') ||
+       (needs.configure.outputs.settlement != '' && needs.settle.result == 'success' &&
+        needs.settle.outputs.verified == 'true' && needs.settle.outputs.resolution == 'commit'))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions: {}
@@ -245,7 +310,7 @@ jobs:
       - run: echo 'Приложение и конфигурация подтверждены' >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    needs: [plan, confirmed]
+    needs: [plan, inspect, confirmed]
     if: ${{ !cancelled() && needs.confirmed.result == 'success' }}
     uses: ./.github/workflows/publish-release.yml
     permissions:
@@ -256,3 +321,44 @@ jobs:
       environment: staging
       version: ${{ needs.plan.outputs.version }}
       checksum: ${{ needs.plan.outputs.checksum }}
+      approved: ${{ needs.inspect.outputs.fingerprint }}
+
+  summary:
+    needs: [plan, inspect, approve, reserve, configure, deploy, settle, confirmed, publish]
+    if: always() && inputs.install_id == '' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Состояние выпуска
+        env:
+          PLAN: ${{ needs.plan.result }}
+          INSPECT: ${{ needs.inspect.result }}
+          APPROVE: ${{ needs.approve.result }}
+          RESERVE: ${{ needs.reserve.result }}
+          APPLY: ${{ needs.configure.result }}
+          VERIFIED: ${{ needs.configure.outputs.verified }}
+          DEPLOY: ${{ needs.deploy.result }}
+          SETTLE: ${{ needs.settle.result }}
+          CONFIRM: ${{ needs.confirmed.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          CONFIG: ${{ inputs.configuration_only }}
+        run: |
+          {
+            echo "### Выпуск · $GITHUB_RUN_ID"
+            echo "План $PLAN · узлы $INSPECT · решение $APPROVE · резерв $RESERVE · настройки $APPLY · приложение $DEPLOY · проверка $SETTLE · публикация $PUBLISH"
+            if [[ "$APPROVE" != success ]]; then
+              echo "Нет подтверждённого плана. Сверьте входы и защиту окружения."
+            elif [[ "$CONFIG/$RESERVE" == false/* && "$RESERVE" != success ]]; then
+              echo "Резерв не подтверждён. Повторите неуспешные задания этого запуска в пределах срока допуска."
+            elif [[ "$APPLY" != success || "$VERIFIED" != true ]]; then
+              echo "Нет квитанции настройки. Проверьте причину в Direct Ansible и повторите задание с тем же планом."
+            elif [[ "$CONFIG" == true ]]; then
+              echo "Настройки проверены. Версия не менялась."
+            elif [[ "$CONFIRM" != success ]]; then
+              echo "Нет подтверждения приложения и настроек. Сверьте Release Status и возврат настроек перед продолжением."
+            elif [[ "$PUBLISH" != success ]]; then
+              echo "Публикация не подтверждена. Сверьте Release Status и завершите через Publish Release по версии."
+            else
+              echo "Выпуск завершён."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

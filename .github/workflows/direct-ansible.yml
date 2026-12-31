@@ -23,19 +23,34 @@ on:
       settlement:
         type: string
         default: ''
+      plan_id:
+        type: string
+        default: ''
+      review:
+        type: string
+        default: ''
       approved:
         type: string
         default: ''
     outputs:
+      combined:
+        value: ${{ jobs.plan.outputs.combined }}
+      resolution:
+        value: ${{ jobs.apply.outputs.resolution }}
+      review:
+        value: ${{ jobs.plan.outputs.review }}
       settlement:
         value: ${{ jobs.apply.outputs.settlement }}
       fingerprint:
-        value: ${{ jobs.plan.outputs.fingerprint }}
+        value: ${{ jobs.apply.outputs.fingerprint || jobs.plan.outputs.fingerprint }}
       verified:
         value: >-
-          ${{ jobs.plan.outputs.fingerprint != '' && (jobs.plan.outputs.changed == 'false' ||
+          ${{ (inputs.caller == 'create-release' && inputs.approved != '' &&
+          jobs.apply.outputs.fingerprint == inputs.approved &&
+          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != ''))) ||
+          (inputs.caller == 'infrastructure' && jobs.plan.outputs.fingerprint != '' && (jobs.plan.outputs.changed == 'false' ||
           (jobs.plan.outputs.changed == 'true' && jobs.apply.outputs.fingerprint == jobs.plan.outputs.fingerprint &&
-          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != '')))) }}
+          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != ''))))) }}
 
 permissions:
   contents: read
@@ -45,14 +60,16 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
-      inputs.target == 'demo' && inputs.decision == ''
+      inputs.target == 'demo' && inputs.decision == '' && inputs.approved == ''
     runs-on: ubuntu-24.04
-    environment: infra-plan
+    environment: ${{ inputs.caller == 'create-release' && 'release-plan' || 'infra-plan' }}
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
     outputs:
+      review: ${{ steps.report.outputs.review }}
+      combined: ${{ steps.report.outputs.combined }}
       fingerprint: ${{ steps.report.outputs.fingerprint }}
       changed: ${{ steps.report.outputs.changed }}
     steps:
@@ -64,6 +81,7 @@ jobs:
       - id: report
         env:
           IB_SCOPE: infra-plan
+          IB_PERMIT: ${{ inputs.caller == 'create-release' && 'read' || '' }}
           IB_APPROVED: ''
           IB_TARGET: ${{ inputs.target }}
           IB_WORKFLOW: ${{ inputs.caller }}
@@ -80,16 +98,19 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
       !cancelled() && inputs.target == 'demo' && inputs.apply &&
-      ((inputs.decision == '' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true') ||
+      ((inputs.caller == 'infrastructure' && inputs.decision == '' && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true') ||
+       (inputs.caller == 'create-release' && inputs.approved != '' && inputs.review != '' && inputs.decision == '') ||
        (inputs.caller == 'create-release' && inputs.release != '' && inputs.approved != '' &&
-        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'restore')))
+        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'resolve')))
     runs-on: ubuntu-24.04
-    environment: infra-apply
+    environment: ${{ inputs.caller == 'create-release' && 'release-apply' || 'infra-apply' }}
     timeout-minutes: 25
     permissions:
+      actions: read
       contents: read
       id-token: write
     outputs:
+      resolution: ${{ steps.report.outputs.resolution }}
       held: ${{ steps.report.outputs.held }}
       settlement: ${{ steps.report.outputs.settlement }}
       fingerprint: ${{ steps.report.outputs.fingerprint }}
@@ -99,11 +120,28 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
+      - name: Проверить допуск и срок
+        if: inputs.caller == 'create-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_CANDIDATE: ${{ inputs.candidate }}
+          IB_APPROVED: ${{ inputs.approved }}
+        run: python3 -B scripts/release/approval.py check
+      - name: Сверить резерв и базу перед изменением узлов
+        if: inputs.caller == 'create-release' && inputs.release != '' && inputs.decision == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.candidate }}
+          PLAN_ID: ${{ inputs.plan_id }}
+        run: python3 -B scripts/release/promote.py preapply
       - id: report
         env:
           IB_SCOPE: infra-apply
-          IB_APPROVED: ${{ inputs.decision == '' && needs.plan.outputs.fingerprint || inputs.approved }}
+          IB_REVIEW: ${{ inputs.review }}
+          IB_APPROVED: ${{ inputs.approved || needs.plan.outputs.fingerprint }}
           IB_DECISION: ${{ inputs.decision }}
           IB_SETTLEMENT: ${{ inputs.settlement }}
           IB_TARGET: ${{ inputs.target }}

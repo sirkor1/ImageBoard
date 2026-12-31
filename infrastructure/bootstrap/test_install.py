@@ -137,6 +137,16 @@ class InstallTests(unittest.TestCase):
                   for name in ("api", "web", "migrator")}
         return Source(images, "a"*40, previous=previous)
 
+    def test_release_receipt_without_candidate_blocks_install(self):
+        source = self.source()
+        api = source.api()
+        data, _ = api.bundle("19/2")
+        source.refs["heads/release-reservations/" + data["version"]] = "d"*40
+        self.assertEqual(api.bundle("19/2")[0]["version"], "v0.0.2")
+        with self.assertRaisesRegex(Blocked, "reserved_version"):
+            api.reserve_install(data)
+        self.assertFalse(source.writes)
+
     def test_conflict_cannot_become_own_reservation_on_retry(self):
         from install import reserve
         source = self.source()
@@ -152,7 +162,7 @@ class InstallTests(unittest.TestCase):
         del source.refs[branch]
         reserve(api, state, lambda: None)
         reserve(api, state, lambda: None)
-        self.assertEqual(len(source.writes), 1)
+        self.assertEqual(len(source.writes), 2)
         del source.refs[branch]
         with self.assertRaisesRegex(Blocked, "reserved_version"):
             reserve(api, state, lambda: None)
@@ -206,11 +216,11 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(data["build"]["digest"], source.artifacts[0]["digest"])
         self.assertFalse(source.writes)
         api.reserve_install(data)
-        self.assertEqual(len(source.writes), 1)
+        self.assertEqual(len(source.writes), 2)
         with self.assertRaises(Blocked):
             api.reserve_install(data)
         api.reserve_install(data, retry=True)
-        self.assertEqual(len(source.writes), 1)
+        self.assertEqual(len(source.writes), 2)
         source.refs["heads/release-candidates/v0.0.1"] = "b" * 40
         with self.assertRaises(Blocked):
             api.reserve_install(data, retry=True)

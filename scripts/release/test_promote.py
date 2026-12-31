@@ -68,19 +68,14 @@ class PromotionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             promote.unpack(meta, raw + b"bad", run)
 
-    def test_reserve_once_no_overwrite_no_stale_base(self):
+    def test_never_take_an_existing_number_without_a_receipt_or_on_stale_base(self):
         data = dict(version="v0.1.2", sha="a"*40, previousRelease="v0.1.1")
         api = Mock()
-        api.ref.return_value = None
-        with patch.object(promote, "latest", return_value="v0.1.1"):
-            promote.reserve(api, data)
-            api.request.assert_called_once()
-            api.ref.return_value = data["sha"]
-            with self.assertRaises(ValueError):
-                promote.reserve(api, data)
-        with patch.object(promote, "latest", return_value="v0.1.2"), self.assertRaises(ValueError):
-            promote.reserve(api, data)
-        api.request.assert_called_once()
+        api.ref.side_effect = lambda name: data["sha"] if name.startswith("heads/release-candidates/") else None
+        for base in ("v0.1.1", "v0.1.2"):
+            with patch.object(promote, "latest", return_value=base), self.assertRaises(ValueError):
+                promote.reserve(api, data, "1"*64)
+        api.request.assert_not_called()
 
     def test_breaking_or_deleted_migration_cannot_be_promoted(self):
         base = {"a": {"risk": "initial"}}

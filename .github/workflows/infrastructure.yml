@@ -59,10 +59,11 @@ jobs:
       inputs.target == 'demo' && inputs.operation == 'reconcile' && inputs.role == 'all' && inputs.plan == ''
     concurrency:
       group: imageboard-staging
-      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write
+      actions: read
     uses: ./.github/workflows/direct-ansible.yml
     with:
       caller: infrastructure
@@ -77,7 +78,7 @@ jobs:
       inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply
     concurrency:
       group: imageboard-staging
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     environment: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
     timeout-minutes: 45

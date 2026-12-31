@@ -6,7 +6,7 @@ trap 'rm -f "$report"' EXIT
 if ! docker run --rm --read-only --tmpfs /tmp:mode=1777 -e HOME=/tmp --cap-add NET_ADMIN \
     --mount "type=bind,source=$PWD,target=/work,readonly" -w /work/infrastructure/bootstrap \
     -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e GITHUB_SHA -e IB_WORKFLOW -e IB_SCOPE \
-    -e IB_TARGET -e IB_CANDIDATE -e IB_APPROVED -e IB_CONNECTIONS -e IB_RELEASE -e IB_DECISION -e IB_SETTLEMENT \
+    -e IB_PERMIT -e IB_REVIEW -e IB_TARGET -e IB_CANDIDATE -e IB_APPROVED -e IB_CONNECTIONS -e IB_RELEASE -e IB_DECISION -e IB_SETTLEMENT \
     -e WIREGUARD_PRIVATE_KEY -e DEPLOY_SSH_PRIVATE_KEY \
     -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
     ib-ansible:157 python -B actions.py >"$report"; then
@@ -29,6 +29,14 @@ jq -e --arg expected "$IB_APPROVED" '
   (if $expected == "" then .result == "planned" else .result == "verified" and .fingerprint == $expected end)
 ' "$report" >/dev/null
 jq -r '"fingerprint=\(.fingerprint)\nchanged=\(.changes | length > 0)\nheld=\(.settlement != null)"' "$report" >>"$GITHUB_OUTPUT"
+if [[ "$IB_WORKFLOW" == create-release && "$IB_SCOPE" == infra-plan ]]; then
+    fingerprint=$(jq -er .fingerprint "$report")
+    combined=$(printf 'staging:%s:%s' "$IB_CANDIDATE" "$fingerprint" | sha256sum | cut -d' ' -f1)
+    echo "combined=$combined" >> "$GITHUB_OUTPUT"
+    echo "Общий план staging · $combined" >> "$GITHUB_STEP_SUMMARY"
+fi
+jq -cr 'if .review then "review=" + (.review|tojson) else "review=" end' "$report" >>"$GITHUB_OUTPUT"
+jq -r '"resolution=" + .resolution' "$report" >>"$GITHUB_OUTPUT"
 jq -cr 'if .settlement then "settlement=" + (.settlement|tojson) else "settlement=" end' "$report" >>"$GITHUB_OUTPUT"
 jq -r '"### demo · \(.result)\n\nПлан " + .fingerprint + "\nЦелевые входы " + .inputs + "\n\nИзменений \(.changes|length)",
        (.checked | to_entries[] | "- \(.key) · целевая ревизия · \(.value)"),

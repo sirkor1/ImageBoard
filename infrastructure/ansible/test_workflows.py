@@ -45,14 +45,31 @@ class Workflows(unittest.TestCase):
             p = subprocess.run(["bash", "-ec", guard], env={**os.environ, **base, **overrides})
             self.assertEqual(p.returncode == 0, not overrides)
 
+    def test_queue_is_validated_for_every_workflow_until_actionlint_knows_the_key(self):
+        groups = []
+        for path in WORKFLOWS.glob("*.yml"):
+            workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+            for entry in [workflow, *workflow["jobs"].values()]:
+                policy = entry.get("concurrency")
+                if isinstance(policy, dict) and ("queue" in policy or "imageboard-" in policy["group"]):
+                    self.assertEqual(set(policy), {"group", "queue"}, path.name)
+                    self.assertEqual(policy["queue"], "max", path.name)
+                    groups.append(path.stem)
+        self.assertCountEqual(groups, ["check-access", "create-release", "publish-release", "rollback",
+                                       "schema-approval", "infrastructure", "infrastructure"])
+
     def test_direct_plan_and_apply_isolated_before_release(self):
         def jobs(name):
             return yaml.load((WORKFLOWS / (name + ".yml")).read_text(), Loader=yaml.BaseLoader)["jobs"]
         direct = jobs("direct-ansible")
         self.assertEqual(set(direct), {"plan", "apply"})
         for name, job in direct.items():
-            self.assertEqual(job["environment"], "infra-" + name)
-            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+            self.assertEqual(job["environment"], "${{ inputs.caller == 'create-release' && 'release-"
+                             + name + "' || 'infra-" + name + "' }}")
+            permissions = {"contents": "read", "id-token": "write"}
+            if name == "apply":
+                permissions["actions"] = "read"
+            self.assertEqual(job["permissions"], permissions)
             for condition in ("workflow_dispatch", "refs/heads/main", "IMAGEBOARD_APPROVED_CHANGE"):
                 self.assertIn(condition, job["if"])
             self.assertNotIn("ib_infra", str(job))
@@ -64,6 +81,15 @@ class Workflows(unittest.TestCase):
             job = jobs(name)["configure"]
             self.assertEqual(job["uses"], "./.github/workflows/direct-ansible.yml")
             self.assertNotIn("secrets", job)
+        levels = {"none": 0, "read": 1, "write": 2}
+        for parent in ("infrastructure", "create-release"):
+            for name, caller in jobs(parent).items():
+                if caller.get("uses") != "./.github/workflows/direct-ansible.yml":
+                    continue
+                for target in direct.values():
+                    for field, mode in target["permissions"].items():
+                        self.assertGreaterEqual(levels[caller["permissions"].get(field, "none")],
+                                                levels[mode], (parent, name, field))
         deploy = jobs("create-release")["deploy"]
         self.assertIn("configure", deploy["needs"])
         self.assertIn("needs.configure.outputs.verified", deploy["if"])
@@ -72,7 +98,16 @@ class Workflows(unittest.TestCase):
         create, publish = [yaml.load((WORKFLOWS / (name + "-release.yml")).read_text(),
                                      Loader=yaml.BaseLoader)["jobs"] for name in ("create", "publish")]
         self.assertNotIn("build-images", str(create))
-        self.assertIn("needs.configure.outputs.verified", create["reserve"]["if"])
+        self.assertEqual(create["inspect"]["with"]["apply"], "false")
+        self.assertEqual(create["approve"]["environment"], "release-approval")
+        self.assertNotIn("secrets.", str(create["approve"]))
+        self.assertIn("inspect", create["approve"]["needs"])
+        self.assertIn("approve", create["reserve"]["needs"])
+        self.assertIn("approve", create["configure"]["needs"])
+        self.assertIn("reserve", create["configure"]["needs"])
+        for job in (create["reserve"], create["deploy"], publish["proof"], publish["publisher"], publish["finalize"]):
+            self.assertIn("approval.py check", str(job["steps"]))
+        self.assertEqual(create["deploy"]["environment"], "release-staging")
         self.assertIn("needs.configure.outputs.verified != 'true'", create["incomplete"]["if"])
         self.assertIn("exit 1", str(create["incomplete"]["steps"]))
         self.assertIn("configuration_only", create["reserve"]["if"])

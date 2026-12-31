@@ -67,6 +67,8 @@ class Source:
                     if name.startswith(path.removeprefix("git/matching-refs/"))]
         if path.startswith("compare/"):
             return dict(status="ahead")
+        if path == "releases/latest":
+            return next(row for row in reversed(self.releases) if not row["draft"] and not row["prerelease"])
         if path.startswith("releases/tags/"):
             return next(item for item in self.releases if item["tag_name"] == path.split("/")[-1])
         return {"actions/runs/19": self.run, "actions/runs/19/attempts/2": self.run,

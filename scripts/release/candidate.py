@@ -44,9 +44,10 @@ def plan(repo, level):
     pages = json.loads(subprocess.check_output(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"]))
     published = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
-    latest = max(published, key=lambda r: r["published_at"], default=None)
+    latest = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"])) if published else None
     previous = latest["tag_name"] if latest else None
-    reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX)
+    reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX,
+                   "refs/remotes/origin/release-reservations/")
     occupied = set(reserved.splitlines() + git("tag", "--list").splitlines())
     version = next_version(previous, level, occupied)
     if previous:

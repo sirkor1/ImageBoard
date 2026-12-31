@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import bundle
 from build_record import REPO, WORKFLOW, manifest, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
+from identity import latest_jobs
 from publish import GitHub, publish
 from revision import read_catalog
 from schema import ONLINE, digest, read, save
@@ -101,27 +102,46 @@ def select(api, run_id, attempt, *, fetch=None):
 
 
 def latest(api, *, initial=False):
-    releases = []
-    page = 1
-    while True:
-        batch = api.request(f"releases?per_page=100&page={page}")
-        releases.extend(r for r in batch if not r["draft"] and not r["prerelease"])
-        if len(batch) < 100:
-            break
-        page += 1
-    if initial and not releases:
-        return None
-    require(releases, "Для первой установки требуется Install")
-    version = max(releases, key=lambda x: x["published_at"])["tag_name"]
-    require(re.fullmatch(VERSION, version, re.ASCII))
+    if initial:
+        page = 1
+        while True:
+            batch = api.request(f"releases?per_page=100&page={page}")
+            if any(not item["draft"] and not item["prerelease"] for item in batch):
+                break
+            if len(batch) < 100:
+                return None
+            page += 1
+    current = api.request("releases/latest")
+    version = current["tag_name"]
+    require(not current["draft"] and not current["prerelease"] and re.fullmatch(VERSION, version, re.ASCII))
     return version
 
 
-def reserve(api, data):
+def reserve(api, data, expected, *, resume_only=False):
     require(latest(api) == data["previousRelease"], "База выпуска изменилась")
-    name = "heads/" + PREFIX + data["version"]
-    require(api.ref(name) is None and api.ref("tags/" + data["version"]) is None, "Номер занят")
-    api.request("git/refs", "POST", {"ref": "refs/" + name, "sha": data["sha"]})
+    version, sha = data["version"], data["sha"]
+    require(re.fullmatch(VERSION, version, re.ASCII) and re.fullmatch("[a-f0-9]{64}", expected))
+    name, owner = "heads/" + PREFIX + version, "heads/release-reservations/" + version
+    require(api.ref("tags/" + version) is None, "Номер занят")
+    current, receipt = api.ref(name), api.ref(owner)
+    require(current is None or (receipt and current == sha), "Резерв другого плана")
+    message = json.dumps(dict(run=data["run"], plan=expected, version=version), sort_keys=True)
+    tree = api.request("git/commits/" + sha)["tree"]["sha"]
+    if not receipt:
+        require(not resume_only, "Нет квитанции резерва")
+        # Создание ссылки атомарно. Потеря ответа после POST не требует удаления или перезаписи.
+        commit = api.request("git/commits", "POST", dict(message=message, parents=[sha], tree=tree))
+        api.request("git/refs", "POST", dict(ref="refs/" + owner, sha=commit["sha"]))
+        receipt = api.ref(owner)
+    require(receipt, "Резерв не подтверждён")
+    record = api.request("git/commits/" + receipt)
+    require(record["message"] == message and record["tree"]["sha"] == tree
+            and [parent["sha"] for parent in record["parents"]] == [sha], "Резерв другого плана")
+    if current is None:
+        require(not resume_only, "Нет резерва версии")
+        api.request("git/refs", "POST", dict(ref="refs/" + name, sha=sha))
+    require(api.ref(name) == sha and api.ref(owner) == receipt and api.ref("tags/" + version) is None,
+            "Резерв изменился")
 
 
 def plan(api, env):
@@ -137,7 +157,8 @@ def plan(api, env):
     require(record["schema"] == schema, "Неверный каталог SQL")
     old = read_catalog(".", base)
     compatibility(old, schema, policies)
-    reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX)
+    reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX,
+                   "refs/remotes/origin/release-reservations/")
     version = next_version(previous, env["LEVEL"], reserved.splitlines() + git("tag", "--list").splitlines())
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
     run = f"https://github.com/{REPO}/actions/runs/{number(env['GITHUB_RUN_ID'])}"
@@ -212,8 +233,8 @@ def confirmed(api, run, checksum):
     match = re.fullmatch(r"https://github\.com/sirkor1/ImageBoard/actions/runs/([1-9][0-9]{0,19})", run)
     require(match and re.fullmatch("[a-f0-9]{64}", checksum))
     origin = number(match[1])
-    response = api.request(f"actions/runs/{origin}/jobs?filter=latest&per_page=100")
-    jobs = [job for job in response["jobs"] if job["name"] == "configuration-confirmed-" + checksum]
+    response = api.request(f"actions/runs/{origin}/jobs?filter=all&per_page=100")
+    jobs = latest_jobs(response, "configuration-confirmed-" + checksum)
     require(response["total_count"] == len(response["jobs"]) and len(jobs) == 1
             and jobs[0]["run_id"] == origin and jobs[0]["conclusion"] == "success",
             "Нет подтверждения настроек исходного выпуска. Проверьте Create Release")
@@ -237,9 +258,12 @@ def main(mode, env):
     if mode == "plan":
         plan(api, env)
     elif mode == "reserve":
-        reserve(api, approved(api, env)["manifest"])
-    elif mode == "prepare":
-        save(Path("plan.json"), approved(api, env))
+        reserve(api, approved(api, env)["manifest"], env["EXPECTED"])
+    elif mode in ("prepare", "preapply"):
+        value = approved(api, env)
+        reserve(api, value["manifest"], env["EXPECTED"], resume_only=True)
+        if mode == "prepare":
+            save(Path("plan.json"), value)
     elif mode == "publish":
         meta = api.request("actions/artifacts/" + str(number(env["PROOF_ID"])))
         require(not meta["expired"] and meta["workflow_run"]["id"] == number(env["GITHUB_RUN_ID"]))

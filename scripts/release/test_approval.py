@@ -145,6 +145,16 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.permit()
 
+    def test_partial_retry_copy_with_new_job_id_does_not_extend_approval(self):
+        # При повторе одного задания GitHub также возвращает копии успешных зависимостей.
+        batch = self.data["actions/runs/11/jobs?filter=all&per_page=100"]
+        batch.update(total_count=2, jobs=[self.job, dict(self.job, id=102, run_attempt=2)])
+        self.now += 7199
+        self.assertEqual(self.permit(), self.now + 1)
+        self.now += 1
+        with self.assertRaisesRegex(ValueError, "срок"):
+            self.permit()
+
     def test_attempt_cannot_be_missing_invalid_or_in_the_future(self):
         for attempt in (0, True, "1", 3, None):
             with patch.dict(self.job, run_attempt=attempt), self.assertRaises(ValueError):

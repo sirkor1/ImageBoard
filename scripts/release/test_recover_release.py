@@ -173,6 +173,16 @@ class Recovery(unittest.TestCase):
             self.assertFalse(self.pending.exists())
             self.replace.assert_called_once()
 
+    def test_legacy_manifest_cannot_prove_compose_compatibility(self):
+        self.fail_release(after=True)
+        previous = dict(self.live)
+        del previous["delivery"]
+        save(self.state / "published/v1.0.0.json", previous)
+        with self.assertRaises(ValueError):
+            self.recover()
+        self.assertTrue(self.pending.exists())
+        self.replace.assert_not_called()
+
     def test_different_attempt_or_delivery_cannot_replace_the_pair(self):
         self.fail_release(after=True)
         with self.assertRaises(ValueError):

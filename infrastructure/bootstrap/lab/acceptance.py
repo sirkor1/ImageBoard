@@ -151,10 +151,13 @@ def main(owner_key=None, *, app_cpus=2, first_build=False):
         profile["release"] = "19/2"
         (PROFILE / "profile.yml").write_text(yaml.safe_dump(profile))
     else:
+        import bundle
         import hashlib
+        from manifest import ROOT
         version = profile["release"]
         source.refs["tags/" + version] = SHA
         data = dict(version=version, sha=SHA, images=images, run="local",
+                    delivery=bundle.revision(bundle.payload(ROOT)),
                     schema=json.loads(Path("../release/migrations.json").read_text()))
         proof = dict(result="verified", actualVersion=version, target=version, run=data["run"],
                      operation="release", environment="staging",

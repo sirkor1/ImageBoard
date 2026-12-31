@@ -65,21 +65,39 @@ class InstallTests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
         api = Promotion("test")
-        manifest = dict(version="v1.0.0", sha="a"*40, images={
+        manifest = dict(version="v1.0.0", run="run", sha="a"*40, images={
             name: f"ghcr.io/sirkor1/imageboard/{name}@sha256:" + "b"*64
             for name in ("api", "web", "migrator")},
             schema=json.loads(Path("../release/migrations.json").read_text()))
-        proof = dict(result="verified", actualVersion=manifest["version"])
+        proof = dict(result="verified", actualVersion=manifest["version"], run="run", operation="release",
+                     target=manifest["version"], environment="staging",
+                     actual={k: dict(ref=manifest["images"][k], status="running") for k in ("api", "web")})
         raw = [json.dumps(d).encode() for d in (manifest, proof)]
         assets = [dict(name=name, id=i+1, digest="sha256:" + hashlib.sha256(raw[i]).hexdigest())
                   for i, name in enumerate(("manifest.json", "verification.json"))]
         with patch.object(api, "ref", return_value=manifest["sha"]), \
-                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, assets=assets)), \
+                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, prerelease=False, assets=assets)), \
                 patch.object(api, "download", side_effect=raw + [b"corrupt"]):
+            assets.append(assets[0])
+            with self.assertRaisesRegex(Blocked, "published_assets"):
+                api.bundle("v1.0.0")
+            assets.pop()
             self.assertEqual(api.bundle("v1.0.0"), (manifest, None))
             with self.assertRaisesRegex(Blocked, "asset_digest"):
                 api.bundle("v1.0.0")
 
+
+        for change in (dict(run="other"), dict(sha="0"*40), dict(actual={}), dict(images={}),
+                       dict(actual={"api": proof["actual"]["api"],
+                                    "web": dict(ref="different", status="running")})):
+            bad = json.dumps(dict(proof, **change)).encode()
+            assets[1]["digest"] = "sha256:" + hashlib.sha256(bad).hexdigest()
+            release = dict(tag_name="v1.0.0", draft=False, prerelease=False, assets=assets)
+            with self.subTest(field=next(iter(change))), patch.object(api, "ref", return_value=manifest["sha"]), \
+                    patch.object(api, "request", return_value=release), \
+                    patch.object(api, "download", side_effect=[raw[0], bad]), \
+                    self.assertRaisesRegex(Blocked, "published_proof"):
+                api.bundle("v1.0.0")
 
     def test_only_restore_can_accept_an_older_release_on_a_reviewed_expansion(self):
         import hashlib
@@ -90,15 +108,17 @@ class InstallTests(unittest.TestCase):
         api = Promotion("test")
         base = {"bootstrap/1": {"risk": "initial"}}
         expanded = base | {"users/2": {"risk": "expand"}}
-        manifest = dict(version="v1.0.0", sha="a"*40, images={
+        manifest = dict(version="v1.0.0", run="run", sha="a"*40, images={
             name: f"ghcr.io/sirkor1/imageboard/{name}@sha256:" + "b"*64
             for name in ("api", "web", "migrator")}, schema=base)
-        proof = dict(result="verified", actualVersion=manifest["version"])
+        from schema import digest
+        proof = dict(result="verified", actualVersion=manifest["version"], run="run", environment="staging",
+                     sha=manifest["sha"], schema=digest(base), images=manifest["images"], plan="a"*64)
         raw = [json.dumps(d).encode() for d in (manifest, proof)]
         assets = [dict(name=name, id=i+1, digest="sha256:" + hashlib.sha256(raw[i]).hexdigest())
                   for i, name in enumerate(("manifest.json", "verification.json"))]
         with patch.object(api, "ref", return_value=manifest["sha"]), \
-                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, assets=assets)), \
+                patch.object(api, "request", return_value=dict(tag_name="v1.0.0", draft=False, prerelease=False, assets=assets)), \
                 patch.object(api, "download", side_effect=raw * 4), \
                 patch.object(Path, "read_text", return_value=json.dumps(expanded)):
             with self.assertRaisesRegex(Blocked, "schema_review"):

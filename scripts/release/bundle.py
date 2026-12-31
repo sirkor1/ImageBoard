@@ -134,19 +134,21 @@ def observe(base):
                 checkpoint=hashlib.sha256(marker.read_bytes()).hexdigest() if pending else "")
 
 
-def switch(base, target):
+def switch(base, target, ensure=lambda: None):
     link = base / "current"
     if target == EMPTY:
+        ensure()
         link.unlink(missing_ok=True)
         return
     verify_previous(base / target, base.stat().st_uid)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         staged = Path(tmp) / "current"
         staged.symlink_to(target)
+        ensure()
         staged.replace(link)
 
 
-def change(base, phase, data, target, expected=EMPTY):
+def change(base, phase, data, target, expected=EMPTY, *, ensure=lambda: None):
     check(re.fullmatch("[a-f0-9]{64}", target))
     marker = base / ".pending"
     active = current(base)
@@ -156,9 +158,10 @@ def change(base, phase, data, target, expected=EMPTY):
         before, after = marker.read_text().split()
         check(after == target and active in (before, after) and re.fullmatch("[a-f0-9]{40}(?:[a-f0-9]{24})?", before))
         if phase == "rollback" and active != before:
-            switch(base, before)
+            switch(base, before, ensure)
         if phase == "finish":
             check(active == target)
+        ensure()
         marker.unlink()
         return
     check(phase in ("install", "apply") and revision(data) == target)
@@ -182,6 +185,7 @@ def change(base, phase, data, target, expected=EMPTY):
             for path in [root, *root.rglob("*")]:
                 if path.is_dir():
                     path.chmod(0o755)
+            ensure()
             root.rename(folder)
     verify(folder, base.stat().st_uid)
     smoke(folder)
@@ -189,8 +193,9 @@ def change(base, phase, data, target, expected=EMPTY):
         with tempfile.TemporaryDirectory(dir=base) as tmp:
             prepared = Path(tmp) / "marker"
             prepared.write_text(f"{active} {target}")
+            ensure()
             prepared.replace(marker)
-    switch(base, target)
+    switch(base, target, ensure)
 
 
 if __name__ == "__main__":

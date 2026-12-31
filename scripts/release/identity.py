@@ -17,9 +17,17 @@ def verify(token, key, scope, command, workflow):
                     workflow_ref=f"sirkor1/ImageBoard/.github/workflows/{workflow}.yml@refs/heads/main",
                     environment=scope, runner_environment="github-hosted", event_name="workflow_dispatch",
                     run_id=command["run"], run_attempt=command["attempt"], ref="refs/heads/main",
-                    sha=command["sha"])
+                    sha=command["sha"], workflow_sha=command["sha"])
     claims = jwt.decode(token, key, algorithms=["RS256"], issuer=ISSUER, audience=audience(command),
                         options={"require": ["exp", "iat", "nbf", "aud", "iss"]})
+    called = None
+    if scope in ("infra-plan", "infra-apply") and command.get("node"):
+        called = "direct-ansible"
+    elif workflow == "create-release" and command.get("operation") in ("proof", "finalize"):
+        called = "publish-release"
+    if called or "job_workflow_ref" in claims or "job_workflow_sha" in claims:
+        expected["job_workflow_ref"] = f"sirkor1/ImageBoard/.github/workflows/{called or workflow}.yml@refs/heads/main"
+        expected["job_workflow_sha"] = command["sha"]
     if any(claims.get(k) != v for k, v in expected.items()):
         raise ValueError("Неверное задание GitHub Actions")
 

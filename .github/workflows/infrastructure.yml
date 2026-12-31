@@ -1,11 +1,5 @@
 name: Infrastructure
 on:
-  pull_request:
-    paths:
-      - 'infrastructure/**'
-      - '.github/actions/**'
-      - '.github/workflows/**'
-      - 'scripts/release/**'
   workflow_dispatch:
     inputs:
       target:

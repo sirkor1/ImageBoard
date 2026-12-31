@@ -57,6 +57,17 @@ class ActionsTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             actions.check_receipt(APP, {"node": MON, "facts": {}, "version": "r"})
 
+    def test_upgrade_from_previous_access_does_not_treat_oidc_tests_as_node_configuration(self):
+        files = build()
+        before = deepcopy(files)
+        del before["infrastructure/ansible/limited.py"]
+        before["infrastructure/access/verify_identity.py"]["sha256"] = "0"*64
+        before["scripts/release/identity.py"]["sha256"] = "1"*64
+        self.assertEqual(reconcile.review_files(before, files), [])
+        self.assertNotEqual(actions.baseline(files), actions.baseline(before))
+        before["infrastructure/access/access.py"]["sha256"] = "2"*64
+        self.assertEqual(reconcile.review_files(before, files), ["infrastructure/access/access.py"])
+
     def test_baseline_rejects_unsupported_changes(self):
         files = build()
         before = deepcopy(files)
@@ -80,7 +91,7 @@ class ActionsTests(unittest.TestCase):
     def test_only_apply_can_request_an_exact_target_and_key(self):
         from node_access import validate
         request = dict(workflow="infrastructure", run="1", attempt="1", sha="a" * 40, target="demo",
-                       candidate="", node=APP, operation="grant", plan="d" * 64, units=["agent"],
+                       candidate="", node=APP, operation="grant", plan="d" * 64, units={"agent": "5" * 64},
                        key="invalid", oidc="")
         key = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"a" * 32).decode()
         request["key"] = "ssh-ed25519 " + key

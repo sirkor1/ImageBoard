@@ -84,7 +84,7 @@ def trust(node, version, files):
     operator = raw.public_key().public_bytes(serialization.Encoding.OpenSSH,
                                              serialization.PublicFormat.OpenSSH).decode()
     require(operator not in {p["ssh"] for p in node.peers.values()}, "shared_identity")
-    paths = ["infrastructure/ansible/" + p for p in ("node_access.py", "observe.py", "signals.py")]
+    paths = ["infrastructure/ansible/" + p for p in ("node_access.py", "limited.py", "observe.py", "signals.py")]
     paths.append("scripts/release/identity.py")
     if node.name == APP:
         paths.append("scripts/release/bundle.py")

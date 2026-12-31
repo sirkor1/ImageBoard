@@ -63,15 +63,42 @@ def invoke(plan="", *, context=CONTEXT, issue=None):
                                (KEYS / user).read_text())
 
 
+def snapshot():
+    # Долгий прогон может пересечь плановое копирование в 02:00 UTC.
+    with connected() as nodes:
+        return {name: inspect(node, r"""
+docker ps -aq --no-trunc | sort | xargs docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}'
+docker volume ls -q | sort | xargs -r docker volume inspect -f '{{.Name}} {{.CreatedAt}}'
+for file in /var/lib/imageboard-last-dump /srv/imageboard/staging/state/events.jsonl; do
+    if test -f "$file"; then sha256sum "$file"; fi
+done
+if test -d /var/lib/imageboard-backup; then
+    find /var/lib/imageboard-backup -type f -printf '%p %T@ %s\n' | sort
+fi
+""", "action_snapshot") for name, node in nodes.items()}
+
+
 def pristine(*, context=CONTEXT):
-    before = acceptance.snapshot(profile())
+    before = snapshot()
     result = invoke(context=context)
     assert result["result"] == "planned" and not result["changes"]
-    assert before == acceptance.snapshot(profile())
+    assert before == snapshot()
     print("OK 3/3, пустой план без изменений, выдачи прав и перезапусков", flush=True)
 
 
+def wrong_job(*, context=CONTEXT):
+    token = signing.token
+    for change in (dict(workflow="rollback"), dict(job="publish-release")):
+        def foreign(message, **kwargs):
+            return token(message, **(kwargs | change))
+
+        with patch.object(signing, "token", foreign):
+            trial.denied(lambda: invoke(context=context), "observe")
+    print("OK отказ чужому вызывающему и вызываемому workflow", flush=True)
+
+
 def denied():
+    wrong_job()
     trial.denied(lambda: invoke(context=dict(CONTEXT, target="load-test")), "release_context")
     trial.denied(lambda: invoke(issue="infra-apply"), "observe")
     trial.denied(lambda: invoke("0" * 64), "stale_plan")
@@ -88,7 +115,10 @@ def assert_revoked():
     with connected() as nodes:
         for m in nodes.values():
             inspect(m, """test ! -e /run/imageboard-ansible/ib_job
+test ! -e /run/imageboard-ansible/grant.json
 test ! -e /etc/sudoers.d/imageboard-job
+test "$(id -nG ib_job)" = ib_job
+if runuser -u ib_job -- test -w /var/run/docker.sock; then exit 1; fi
 for account in ib_job ib_plan ib_apply; do
     if runuser -u "$account" -- sudo -n true 2>/dev/null; then exit 1; fi
 done""", "revoked")
@@ -99,7 +129,7 @@ def drift():
     with connected() as nodes:
         inspect(nodes[APP], "echo '# drift' >>/srv/imageboard/staging/monitoring/agent.yml", "drift")
         inspect(nodes[MON], "echo '# drift' >>/srv/imageboard/staging/monitoring/collector.yml", "drift")
-        inspect(nodes[DB], """docker run -d --network none --read-only --name obsolete-telemetry \
+        inspect(nodes[DB], """docker run -d --network none --read-only --tmpfs /var/lib/postgresql --name obsolete-telemetry \
 --label com.docker.compose.project=ib-demo-host --label com.docker.compose.service=ib-telemetry \
 --entrypoint sleep postgres:18 infinity""", "forward")
     print("OK внесены три отклонения только на ВМ", flush=True)
@@ -123,6 +153,38 @@ def stale():
         inspect(nodes[MON], "echo '# changed again' >>/srv/imageboard/staging/monitoring/collector.yml", "stale")
     trial.denied(lambda: invoke(reviewed["fingerprint"]), "stale_plan")
     print("OK другой кандидат и устаревший снимок не получили доступ", flush=True)
+
+
+def interrupted(*, context=CONTEXT):
+    """Отозвать действующий допуск при разрыве управляющего SSH до изменения первой цели."""
+    plan = invoke(context=context)
+    assert maintenance.targets(plan)[0] == (DB, "ib-telemetry", "stop")
+
+    def disconnect(remote, phase, **options):
+        assert remote.name == DB and phase == "reconcile" and options["change_unit"] == "forward"
+        with remote.authorized() as (folder, guard):
+            def attempt(data):
+                return subprocess.run(["ssh", "-T", "-F", folder / "ssh", DB, "sudo -n docker ps"],
+                                      input=data + b"\n", capture_output=True, timeout=15)
+
+            forged = dict(node=DB, plan=plan["fingerprint"], options=dict(options, forward_id="e"*64))
+            for data in (b"", base64.b64encode(json.dumps(forged).encode())):
+                result = attempt(data)
+                assert result.returncode == 1 and b"change_rejected" in result.stderr and not result.stdout
+            guard.kill()
+            guard.wait(timeout=10)
+            for _ in range(10):
+                if attempt(b"").returncode == 255:
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError("grant_not_revoked")
+
+    with patch.object(actions.Remote, "apply_role", disconnect):
+        trial.denied(lambda: invoke(plan["fingerprint"], context=context), "grant_lost")
+    assert_revoked()
+    assert invoke(context=context)["fingerprint"] == plan["fingerprint"]
+    print("OK отказ произвольной команде и чужому контейнеру, отзыв при обрыве, план сохранён", flush=True)
 
 
 def busy():
@@ -192,7 +254,7 @@ def reboot():
 def exercise():
     assert ROOT.is_relative_to(Path("/tmp"))
     from lab import delivery_trial, status_trial
-    for phase in (prepare, pristine, denied, drift, stale, busy, apply, rollback, delivery_trial.exercise,
+    for phase in (prepare, pristine, denied, drift, stale, busy, interrupted, apply, rollback, delivery_trial.exercise,
                   status_trial.exercise, retire, reboot, isolation):
         print("Проверка", phase.__name__, flush=True)
         phase()
@@ -219,5 +281,5 @@ if __name__ == "__main__":
         release_trial.exercise()
     else:
         for name in sys.argv[1:]:
-            {phase.__name__: phase for phase in (prepare, pristine, denied, drift, stale, busy, apply, retire,
+            {phase.__name__: phase for phase in (prepare, pristine, denied, drift, stale, busy, interrupted, apply, retire,
                                                   reboot, isolation, exercise, copied)}[name]()

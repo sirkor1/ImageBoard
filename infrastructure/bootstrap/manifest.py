@@ -66,7 +66,7 @@ register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",
          "candidate.py deploy.py identity.py images.py postgres.py preview.py publish.py remote.py revision.py rollback.py schema.py stand.py traffic.py")
-register("pipeline", [], "scripts/release", "check_environments.py reports.py build_record.py promote.py recovery_proof.py")
+register("pipeline", [], "scripts/release", "pr_gate.py check_environments.py reports.py build_record.py promote.py recovery_proof.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
 register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")
@@ -84,7 +84,7 @@ register("controller", [], "infrastructure/ansible", "roles/base/tasks/retire.ym
 register("release", [APP], "scripts/release", "bundle.py")
 register("controller", [], "infrastructure/ansible", "roles/application/tasks/delivery.yml")
 register("controller", [], "infrastructure/ansible", "roles/application/tasks/staging.yml")
-register("controller", [], "infrastructure/ansible", "signals.py node_access.py roles/base/tasks/actions.yml")
+register("controller", [], "infrastructure/ansible", "signals.py node_access.py limited.py roles/base/tasks/actions.yml")
 
 register("controller", [], "infrastructure/bootstrap", "rotation.py rotate_node.py")
 register("rotation", [APP, DB], roles + "/base", "tasks/rotation.yml")

@@ -103,7 +103,7 @@
     owner: root
     group: root
     mode: '0644'
-  loop: [node_access.py, observe.py, signals.py, ../../scripts/release/identity.py]
+  loop: [node_access.py, limited.py, observe.py, signals.py, ../../scripts/release/identity.py]
 - name: Установить проверку файлов выпуска только на APP
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../scripts/release/bundle.py"

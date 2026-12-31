@@ -73,20 +73,34 @@ def publish(api, folder):
     notes = (folder / "notes.md").read_text(encoding="utf-8").strip()
     notes += f"\n\nПроверки API и Web пройдены. [Прогон]({data['run']})."
     release = api.release(version) or api.create(data, notes)
-    if (release.get("body") or "").replace("\r\n", "\n").strip() != notes:
-        raise ValueError("Конфликт заметок")
-    assets = {asset["name"]: asset for asset in release["assets"]}
-    for name in ("manifest.json", "verification.json"):
-        path = folder / name
-        asset = assets.get(name)
-        if not asset and release["draft"]:
-            asset = api.upload(release, path)
-        if not asset or asset.get("digest") != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest():
-            raise ValueError("Конфликт файла " + name)
-    if api.ref("tags/" + version) != sha:
-        raise ValueError("Тег изменился")
+    paths = {name: folder / name for name in ("manifest.json", "verification.json")}
+    expected = {name: "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
+
+    def check(current, *, complete):
+        if (not current or current["id"] != release["id"] or current["tag_name"] != version
+                or current["prerelease"] or (current.get("body") or "").replace("\r\n", "\n").strip() != notes):
+            raise ValueError("Конфликт выпуска")
+        actual = {asset["name"]: asset.get("digest") for asset in current["assets"]}
+        if (len(actual) != len(current["assets"]) or not actual.items() <= expected.items()
+                or (complete and actual != expected)):
+            raise ValueError("Конфликт вложений")
+        if api.ref("tags/" + version) != sha or api.ref("heads/" + PREFIX + version) != sha:
+            raise ValueError("Тег или резерв изменился")
+        return actual
+
+    present = check(release, complete=not release["draft"])
     if release["draft"]:
-        api.finish(release)
+        for name, path in paths.items():
+            if name not in present:
+                api.upload(release, path)
+        draft = api.release(version)
+        check(draft, complete=True)
+        if draft["draft"]:
+            api.finish(draft)
+        published = api.release(version)
+        check(published, complete=True)
+        if published["draft"]:
+            raise ValueError("Публикация не подтверждена")
     return data
 
 

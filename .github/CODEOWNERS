@@ -1,0 +1,5 @@
+# Ответственный за исходники поставки и права доступа.
+/.github/ @sirkor1
+/infrastructure/ @sirkor1
+/scripts/release/ @sirkor1
+/database/migrator/ @sirkor1

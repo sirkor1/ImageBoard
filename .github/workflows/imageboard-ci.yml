@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   verify:
+    name: Backend
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'verify'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -173,3 +174,45 @@ jobs:
           if-no-files-found: error
       - id: complete
         run: echo "receipt=web:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  infrastructure:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Проверить все workflow
+        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94 -color=false
+      - uses: ./.github/actions/check-infrastructure
+
+  images:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Собрать без публикации и доступа к GHCR
+        run: |
+          for image in api web migrator; do
+            docker build --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -f "infrastructure/release/$image.Dockerfile" -t "local/$image:pr" .
+          done
+
+  required:
+    name: verify
+    if: always() && github.event_name == 'pull_request'
+    needs: [verify, sql, docs, web, infrastructure, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Отклонить пропущенные и незавершённые проверки
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 -IB scripts/release/pr_gate.py <<< "$RESULTS"

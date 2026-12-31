@@ -95,19 +95,19 @@ def trust(node, version, files):
                               "adoption_trust"))
 
 
-def execute(state, machines, files, plan_only, approve):
+def execute(state, machines, files, plan_only, approve, *, backup=None):
     fd = os.open(state, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         try:
             fcntl.flock(fd, (fcntl.LOCK_SH if plan_only else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Blocked("operation_busy") from None
-        return locked(state, fd, {m.name: m for m in machines}, files, plan_only, approve)
+        return locked(state, fd, {m.name: m for m in machines}, files, plan_only, approve, backup)
     finally:
         os.close(fd)
 
 
-def locked(state, fd, nodes, files, plan_only, approve):
+def locked(state, fd, nodes, files, plan_only, approve, backup=None):
     require(set(nodes) == set(ALL) and all(read(state / path) is None for path in
             ("install.json", "installed.json")), "use_install_profile")
     profile = reconcile.profile_revision(state, nodes)
@@ -147,6 +147,10 @@ def locked(state, fd, nodes, files, plan_only, approve):
     binding = dict(volumes=volumes(facts), trust=fingerprint([public, pins, nodes[APP].peers,
                    {n: nodes[n].revision for n in nodes}]))
     check_binding(receipt, binding)
+    if backup:
+        from backup_tasks import maintain
+        require(receipt and connections, "adoption_required")
+        return maintain(nodes.values(), state, files, None, plan_only, approve, backup)
     plan = reconcile.build_plan(desired, facts, inputs, versions)
     changes = [dict(node=n, service="actions", action="register") for n in pending] + plan["changes"]
     if receipt is None or connections is None:

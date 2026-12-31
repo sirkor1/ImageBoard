@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +57,20 @@ class Recovery(unittest.TestCase):
                 schema.request(self.root, data, plan)
         self.assertFalse((self.state / "pending-release.json").exists())
         self.assertFalse((self.state / "uncertain.json").exists())
+
+    def test_backup_busy_before_ddl_is_retryable_but_ambiguous_failure_is_not(self):
+        (self.state / "schema.json").unlink()
+        old = dict(self.data, schema=self.old)
+        self.old["users/1"]["file"] = "initial.sql"
+        for code, output, deferred in ((75, b"IB_BACKUP_DEFERRED_V1\n", True), (75, b"", False),
+                                       (1, b"IB_BACKUP_DEFERRED_V1\n", False)):
+            error = subprocess.CalledProcessError(code, ["compose"], output=output)
+            marker = self.state / "uncertain.json"
+            with patch("schema.migrator", side_effect=[[], error, []]), self.assertRaises(
+                    BlockingIOError if deferred else subprocess.CalledProcessError):
+                schema.migrate(self.root, old, reviewed_schema=self.old, first_install=True)
+            self.assertEqual(marker.exists(), not deferred)
+            marker.unlink(missing_ok=True)
 
     def test_initial_path_refuses_existing_history(self):
         with patch("schema.migrator", return_value=self.plan) as run, self.assertRaisesRegex(ValueError, "пустая"):

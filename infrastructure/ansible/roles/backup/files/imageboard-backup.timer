@@ -3,7 +3,7 @@ Description=Nightly PostgreSQL backup
 
 [Timer]
 OnCalendar=*-*-* 02:00:00 UTC
-Persistent=false
+Persistent=true
 AccuracySec=1s
 
 [Install]

@@ -416,7 +416,18 @@ def migrate(root, data, *, reviewed_schema=None, first_install=False):
     save(marker, incident)
     if proof:
         save(path, incident)
-    migrator(root, image, "release")
+    try:
+        migrator(root, image, "release")
+    except subprocess.CalledProcessError as error:
+        # Только Migrator до первого GRANT/Up сообщает эту пару. Таймаут, обрыв
+        # Compose и любой неоднозначный ответ оставляют обязательную сверку.
+        if error.returncode != 75 or error.stdout != b"IB_BACKUP_DEFERRED_V1\n":
+            raise
+        compare(known, known, migrator(root, image, "history"))
+        if proof:
+            save(path, job)
+        marker.unlink()
+        raise BlockingIOError("Окно копирования, повторите выпуск после выгрузки") from None
     if proof:
         match_state(root, incident, proof, "after")
     else:

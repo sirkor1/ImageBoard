@@ -7,6 +7,7 @@ import pwd
 import re
 import subprocess
 import sys
+import time
 
 
 def digest(value):
@@ -279,6 +280,39 @@ def failed_request(history, previous, request):
     return None
 
 
+def backup_status(files):
+    def metrics(name):
+        path = Path("/var/lib/imageboard-text") / name
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > 2048:
+            return {}
+        return {key: int(value) for key, value in re.findall(
+            r"^imageboard_backup_(\w+) ([0-9]{1,12})$", path.read_text(), re.M)}
+
+    run = metrics("backup.prom")
+    watch = metrics("watch.prom")
+    now = int(time.time())
+    if not 0 <= now - watch.get("watch_seconds", 0) <= 180:
+        return "watch_missing"
+    if not watch.get("configuration") or not watch.get("timer"):
+        return "drift"
+    if run.get("last_run_success") == 0:
+        return "failed"
+    if not files or not re.fullmatch(r"[0-9]{19}-[a-f0-9]{64}\.dump\.age", files[-1].name):
+        return "missing"
+    age = now - int(files[-1].name[:19]) // 10**9
+    if age < -30:
+        return "clock"
+    if age > 86400:
+        return "expired"
+    if age >= 82800:
+        return "risk"
+    if not watch.get("external"):
+        return "external_missing"
+    if watch.get("tls_seconds", 0) < 1209600:
+        return "tls"
+    return "ok"
+
+
 def collect():
     expected_owner = "ib_release" if app else "root"
     check(owner(root) == expected_owner and root.resolve() == root and owner(root / "state") == expected_owner,
@@ -426,6 +460,8 @@ def collect():
         check(owner(archive) == "ib_archive" and archive.resolve() == archive, "archive_owner")
         files = sorted(archive.glob("*.dump.age"))
         check(all(owner(f) == "ib_archive" and f.is_file() for f in files), "archive_file")
+        if retry == "consumers":
+            result["backup_status"] = backup_status(files)
         result["archives"] = len(files)
         result["store"] = digest(str([(p.name, p.stat().st_size, p.stat().st_ino) for p in files]).encode())
     return result

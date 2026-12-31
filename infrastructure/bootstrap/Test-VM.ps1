@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
+      [switch]$BackupOnly, [switch]$Matrix, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
@@ -11,6 +11,9 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
     throw 'Для испытаний нужен локальный Docker.'
 }
 
+if ($BackupOnly -and (-not $Install -or $Actions -or $Matrix -or $Schema -or $Replace -or $RestoreDB -or $Reconcile)) {
+    throw 'Для проверки расписания укажите только -Install -BackupOnly.'
+}
 if ($ContinuityOnly -and (-not $Actions -or $RotateOnly -or $ReleaseOnly -or $Schema -or $PreviewOnly)) {
     throw 'Для непрерывной нагрузки укажите только -Actions -ContinuityOnly.'
 }
@@ -81,6 +84,7 @@ try {
     $mounts += @('--mount', "type=bind,source=$($disks.FullName),target=/vm-disks")
     if ($Actions -or $Matrix -or $Install -or $Reconcile -or $Replace -or $RestoreDB) {
         $module = if ($Actions) { 'lab.actions_trial' } elseif ($RestoreDB) { 'lab.restore' } elseif ($Replace) { 'lab.replacement' } elseif ($Reconcile) { 'lab.maintenance' } else { 'lab.acceptance' }
+        if ($BackupOnly) { $module = 'lab.backup_trial' }
         if ($PreviewOnly) { $module = 'lab.preview_trial' }
         if ($ContinuityOnly) { $module = 'lab.continuity' }
         if ($RotateOnly) { $module = 'lab.rotation_trial' }
@@ -107,8 +111,8 @@ try {
             $ref = "ib-${name}:dvp166"
             if ($name -eq 'api') { $ref = 'ib-api:dvp183' }
             # Для испытания DDL независимо от кэша пересобираем Migrator из рабочей копии.
-            if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp186' }
-            if ($Cached -and -not ($Schema -and $name -eq 'migrator')) {
+            if ($name -eq 'migrator') { $ref = 'ib-migrator:dvp161' }
+            if ($Cached -and -not (($Schema -or $BackupOnly) -and $name -eq 'migrator')) {
                 docker image inspect $ref --format '{{.Id}}' | Out-Null
             } else {
                 docker build --quiet --provenance=false --label org.opencontainers.image.revision=1111111111111111111111111111111111111111 -t $ref -f "$root/infrastructure/release/$name.Dockerfile" $root | Out-Host

@@ -81,7 +81,7 @@ tests:
       - series: imageboard_backup_last_run_success
         values: '0+0x6 1+0x6'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 30s
         alertname: BackupFailed
         exp_alerts:
           - exp_labels: {}
@@ -95,15 +95,44 @@ tests:
   - interval: 1m
     input_series:
       - series: imageboard_backup_last_success_seconds
-        values: '0+0x1580 94860+0x3'
+        values: '0+0x1441 86520+0x3'
     alert_rule_test:
-      - eval_time: 26h
+      - eval_time: 23h
+        alertname: BackupAtRisk
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 24h
         alertname: BackupExpired
         exp_alerts: []
-      - eval_time: 26h16m
+      - eval_time: 24h1m
         alertname: BackupExpired
         exp_alerts:
           - exp_labels: {}
-      - eval_time: 26h22m
+      - eval_time: 24h3m
         alertname: BackupExpired
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: imageboard_backup_configuration
+        values: '0 1 1 1'
+      - series: imageboard_backup_watch_seconds
+        values: '0+60x3'
+      - series: imageboard_backup_timer
+        values: '1+0x3'
+      - series: imageboard_backup_tls_seconds
+        values: '200 1500000 1500000'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: BackupMonitor
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 1m
+        alertname: BackupMonitor
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: CertificateExpiry
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 1m
+        alertname: CertificateExpiry
         exp_alerts: []

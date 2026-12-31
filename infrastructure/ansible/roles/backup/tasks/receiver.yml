@@ -26,27 +26,5 @@
     src: client.conf.j2
     dest: /etc/imageboard-backup/client.conf
     mode: '0644'
-- name: Установить приёмник
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../backup/backup.py"
-    dest: /usr/local/lib/imageboard-backup.py
-    mode: '0644'
-- name: Установить общее задание для таймера и ручного запуска
-  ansible.builtin.template:
-    src: imageboard-backup.service.j2
-    dest: /etc/systemd/system/imageboard-backup.service
-    mode: '0644'
-- name: Установить расписание
-  ansible.builtin.copy:
-    src: imageboard-backup.timer
-    dest: /etc/systemd/system/imageboard-backup.timer
-    mode: '0644'
-  register: backup_timer
-- name: Включить расписание
-  tags: [systemd]
-  ansible.builtin.systemd_service:
-    name: imageboard-backup.timer
-    enabled: true
-    daemon_reload: true
-    state: "{{ 'restarted' if backup_timer.changed else 'started' }}"
-  when: not ansible_check_mode
+- name: Настроить приём и контроль
+  ansible.builtin.import_tasks: jobs.yml

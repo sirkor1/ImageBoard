@@ -38,6 +38,6 @@ fi
 jq -cr 'if .review then "review=" + (.review|tojson) else "review=" end' "$report" >>"$GITHUB_OUTPUT"
 jq -r '"resolution=" + .resolution' "$report" >>"$GITHUB_OUTPUT"
 jq -cr 'if .settlement then "settlement=" + (.settlement|tojson) else "settlement=" end' "$report" >>"$GITHUB_OUTPUT"
-jq -r '"### demo · \(.result)\n\nПлан " + .fingerprint + "\nЦелевые входы " + .inputs + "\n\nИзменений \(.changes|length)",
+jq -r '"### demo · \(.result)\n\nКопирование PostgreSQL · \(.backup)\n\nПлан " + .fingerprint + "\nЦелевые входы " + .inputs + "\n\nИзменений \(.changes|length)",
        (.checked | to_entries[] | "- \(.key) · целевая ревизия · \(.value)"),
        (.changes[] | "- \(.node) · \(.service) · \(.action) · \(.before // "running") → \(.after // "stopped") · \(.dependency) · \(.recovery)")' "$report" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,7 @@
+- name: Установить фиксированную команду выгрузки
+  ansible.builtin.template:
+    src: source.sh.j2
+    dest: /usr/local/sbin/imageboard-dump
+    owner: root
+    mode: '0700'
+    validate: /bin/bash -n %s

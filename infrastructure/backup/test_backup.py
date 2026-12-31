@@ -1,4 +1,6 @@
 import fcntl
+import hashlib
+import time
 import os
 from pathlib import Path
 import sys
@@ -12,8 +14,18 @@ import backup
 STREAM = b"age-encryption.org/v1\n" + b"x" * 512
 
 
-def sender(data=STREAM, code=0):
-    return [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({data!r});sys.exit({code})"]
+def sender(data=STREAM, code=0, stamp=None, ack=0, digest=None):
+    token = f"{stamp or time.time_ns()}-{digest or hashlib.sha256(data).hexdigest()}"
+    return [sys.executable, "-c", f"""
+import sys
+request = sys.stdin.readline().strip()
+if request == 'ack {token}':
+    print("OK")
+    sys.exit({ack})
+assert request.startswith('scheduled ') or request == 'retry'
+sys.stdout.buffer.write(b'IB1 {token}\\n' + {data!r})
+sys.exit({code})
+"""]
 
 
 class BackupTests(unittest.TestCase):
@@ -56,6 +68,48 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(backup.Rejected):
             self.run_copy()
         self.assertEqual(backup.archives(self.root), [good])
+
+    def test_ack_loss_replays_original_without_rotation(self):
+        stamp = time.time_ns() - 3_600_000_000_000
+        with self.assertRaisesRegex(backup.Rejected, "ack_failed"):
+            self.run_copy(sender(stamp=stamp, ack=1))
+        path, = backup.archives(self.root)
+        prior = path.stat()
+        result = backup.run(self.root, self.metrics, 3, sender(stamp=stamp), retry=True)
+        self.assertEqual(result, path)
+        self.assertEqual(path.stat().st_ino, prior.st_ino)
+        self.assertEqual(path.stat().st_mtime_ns, prior.st_mtime_ns)
+        self.assertIn(f"last_success_seconds {stamp // 10**9}", self.metrics.read_text())
+
+    def test_reject_wrong_checksum_future_and_old_point(self):
+        first = self.run_copy()
+        for cmd in (sender(digest="0" * 64), sender(stamp=time.time_ns() + 10**12),
+                    sender(stamp=time.time_ns() - 10**12)):
+            with self.assertRaises(backup.Rejected):
+                self.run_copy(cmd)
+            self.assertEqual(backup.archives(self.root), [first])
+
+    def test_pending_from_previous_window_before_24_hours_rechecks_schedule(self):
+        day = 20000 * 86400
+        # Вчерашняя попытка началась в 02:10. Сегодня ожидаем ещё десять минут.
+        stamp = (day + 7800) * 10**9
+        with patch("backup.time.time_ns", return_value=(day + 86400 + 7200) * 10**9):
+            with self.assertRaisesRegex(backup.Rejected, "overdue"):
+                self.run_copy(sender(stamp=stamp))
+            self.assertEqual(len(backup.archives(self.root)), 1)
+            backup.run(self.root, self.metrics, 3, sender(stamp=stamp), retry=True)
+
+    def test_protected_recovery_point_survives_rotation(self):
+        original = self.run_copy()
+        pinned = self.root / "keep.archive"
+        pinned.write_text(original.name)
+        with patch("backup.PROTECTED", pinned):
+            others = [self.run_copy() for _ in range(5)]
+            self.assertEqual(backup.archives(self.root), [original, *others[-2:]])
+            pinned.write_text("invalid")
+            with self.assertRaisesRegex(backup.Rejected, "protected_point_missing"):
+                self.run_copy()
+            self.assertTrue(original.exists())
 
     def test_bad_retention_and_busy(self):
         for invalid in (2, 8):

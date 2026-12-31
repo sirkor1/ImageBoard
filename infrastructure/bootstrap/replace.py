@@ -21,6 +21,7 @@ from install import CLEAN_HOST, check_clean, inspect, pack, storage
 import manifest
 from manifest import APP, MON, DB
 import material
+import backup_tasks
 from operations import Blocked, save
 from promotion import Promotion, docker_config, settings_valid
 import reconcile
@@ -180,6 +181,8 @@ def install_node(machine, journal, settings, job, persist, demo, peak, bundle, a
                        secret_revision=journal["id"], telegram_chat=settings["telegram_chat"],
                        acme_email=settings["acme_email"], replacing=True,
                        recovery_enabled="send" in source["files"]["application"])
+        if machine.name == MON:
+            options["heartbeat_url"] = backup_tasks.endpoint(archive_dir.parent / "heartbeat.url")
         if not job.get("started"):
             check_clean([machine])
             job["started"] = True
@@ -206,7 +209,8 @@ def install_node(machine, journal, settings, job, persist, demo, peak, bundle, a
             if not job.get("restored"):
                 restore_app(machine, settings, journal, bundle, folder)
         elif not job.get("restored"):
-            machine.apply_role("restore_archives", archive_names=names, archive_dir=str(archive_dir))
+            machine.apply_role("restore_archives", archive_names=names, archive_dir=str(archive_dir),
+                               preserve_archive=backup_tasks.protected(archive_dir.parent / "keep.archive"))
         job["restored"] = True
         persist()
 
@@ -269,6 +273,10 @@ def unchanged_inputs(directory, state, files, digest, names, new):
 def local_digest(directory, state, new):
     paths = [directory / name for name in ("inventory.yml", "profile.yml", "access.yml", "install.yml", "replace.yml")]
     paths.extend([state / "install.json", state / "installed.json", *sorted(state.glob("access-*.json"))])
+    if new.name in (DB, MON) and (directory / "heartbeat.url").exists():
+        paths.append(directory / "heartbeat.url")
+    if new.name == MON and (directory / "keep.archive").exists():
+        paths.append(directory / "keep.archive")
     if not new.keys:
         paths.append(new.initial)
     if new.name in (APP, DB):
@@ -302,6 +310,9 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
         require(new_host["user"] not in ("ib_infra", "ib_plan", "ib_apply", "ib_release"), "initial_user")
         archive_dir = directory / "archives"
         names = recovery.archives(archive_dir) if target == MON else []
+        if target == MON:
+            keep = backup_tasks.protected(directory / "keep.archive")
+            require(not keep or keep in names, "protected_point_missing")
         activated = journal.get("active", {}).get(target, {}).get("host") == new_host
         path = state / ("replace-" + fingerprint([target, new_host["host_key"]]) + ".json")
         require(not path.is_symlink(), "replacement_link")
@@ -376,6 +387,16 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 expected.append(sha(job["receiver"]["authorized_keys"]))
             require(source_key(nodes[DB]) in expected, "receiver_changed")
         actions = [] if done else ([target, "DB-01:receiver_key"] if target == MON else [target])
+        upgrade = None
+        if target in (MON, DB):
+            heartbeat = backup_tasks.endpoint(directory / "heartbeat.url")
+            try:
+                backup_tasks.check_survivor(nodes, target, demo, files)
+            except Blocked as error:
+                if done or str(error) not in ("DB-01:backup_source", "MON-01:backup_receiver"):
+                    raise
+                upgrade = DB if target == MON else MON
+                actions.insert(0, upgrade + ":backup_protocol")
         vault_enabled = "send" in journal["material"]["files"]["application"]
         if not done and vault_enabled and target in (MON, APP):
             actions.append((APP if target == MON else MON) + ":pin_recovery")
@@ -383,14 +404,15 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                       previous=pin(old_host), replacement=pin(new_host), version=data["version"],
                       endpoint=new_host["address"], archives=len(names), archive_loss=proof.get("archive_loss"),
                       resume=bool(job) and not done, revision=fingerprint(files),
-                      fingerprint=fingerprint([revision, files, before, stamp, digest, status, gate]))
+                      fingerprint=fingerprint([revision, files, before, stamp, digest, status, gate, actions, upgrade]))
         if target == DB:
             report.update(archive=proof["archive"], incident_at=proof["incident_at"],
                           last_write_at=proof["last_write_at"], accept_loss_seconds=proof["accept_loss_seconds"],
                           last_attempt_at=proof["last_attempt_at"], volume=demo["db_volume"],
                           archives=1, **job.get("result", {}))
             if not done:
-                report["changes"] = ["APP-01:hold_api", "DB-01:restore", "MON-01:source_key", "APP-01:resume_api"]
+                report["changes"] = (["MON-01:backup_protocol"] if upgrade else []) + [
+                    "APP-01:hold_api", "DB-01:restore", "MON-01:source_key", "APP-01:resume_api"]
         if plan_only:
             return dict(report, result="planned")
 
@@ -430,6 +452,10 @@ def replace(directory, state, profile, target, hosts, configs, inventory, policy
                 guard(api, nonce)
             job["closed"] = True
             persist()
+            if upgrade:
+                nodes[upgrade].apply_role("backup_maintenance", heartbeat_url=heartbeat if upgrade == MON else "",
+                                          defer_receiver=True)
+            backup_tasks.check_survivor(nodes, target, demo, files)
             if target == DB:
                 restore_db.hold(nodes, before, job)
             if status != "ready":

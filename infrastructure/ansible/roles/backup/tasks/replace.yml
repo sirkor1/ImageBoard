@@ -55,6 +55,11 @@
             os.utime(path, ns=(stamp, stamp))
           - "{{ item }}"
       loop: "{{ archive_names }}"
+    - name: Сохранить защиту проверенной точки
+      ansible.builtin.include_tasks: protect.yml
+      when: preserve_archive | default('') | length > 0
+    - name: Восстановить метрики с исходным временем подтверждённых архивов
+      ansible.builtin.command: runuser -u ib_archive -- /usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --restored
 - name: Проверить аутентификацию без запроса выгрузки и включить таймер
   when: operation == 'enable_receiver'
   block:
@@ -70,7 +75,8 @@
       changed_when: false
     - name: Включить только расписание без немедленной выгрузки
       ansible.builtin.systemd_service:
-        name: imageboard-backup.timer
+        name: "{{ item }}"
         daemon_reload: true
         enabled: true
         state: started
+      loop: [imageboard-backup.timer, imageboard-backup-watch.timer]

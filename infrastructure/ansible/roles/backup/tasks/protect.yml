@@ -1,0 +1,19 @@
+- name: Проверить имя точки восстановления
+  ansible.builtin.assert:
+    that: preserve_archive is match('^[0-9]{19}-[a-f0-9]{64}\.dump\.age$')
+- name: Сверить архив и изменить защиту под блокировкой ротации
+  ansible.builtin.shell: |
+    set -eu
+    cd /var/lib/imageboard-backup
+    exec 9<.
+    flock -n 9
+    runuser -u ib_archive -- /usr/bin/python3 -I /usr/local/lib/imageboard-backup.py --verify '{{ preserve_archive }}'
+    file=/etc/imageboard-backup/keep.archive
+    if test -e "$file" && test "$(cat "$file")" = '{{ preserve_archive }}'; then exit 0; fi
+    printf '%s\n' '{{ preserve_archive }}' > "$file.tmp"
+    chmod 0644 "$file.tmp"
+    mv "$file.tmp" "$file"
+    sync -f "$file"
+    echo saved
+  register: protection
+  changed_when: protection.stdout == 'saved'

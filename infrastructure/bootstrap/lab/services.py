@@ -24,7 +24,9 @@ def prepare_images(node):
                 archive.add(issue("ghcr.io")[0], "etc/docker/certs.d/ghcr.io/ca.crt")
                 archive.add(issue("ghcr.io")[0], "usr/local/share/ca-certificates/registry.crt")
             execute("tar -C / -xf -", data.getvalue())
-            execute("""sh -ec 'echo "127.0.0.1 lab.invalid" >> /etc/hosts
+            execute("""sh -ec 'mkdir -p /etc/letsencrypt/renewal
+echo "renew_hook = systemctl reload nginx" >/etc/letsencrypt/renewal/lab.invalid.conf
+echo "127.0.0.1 lab.invalid" >> /etc/hosts
 echo "192.0.2.1 ghcr.io token.actions.githubusercontent.com" >> /etc/hosts
 update-ca-certificates'""")
         print(node.name, "OK локальный кэш образов", flush=True)

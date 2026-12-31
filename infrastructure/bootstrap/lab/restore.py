@@ -146,9 +146,9 @@ def finish():
             assert inspect(nodes[DB], LATEST, "restored").split("|")[0] == point["checkpoint"]
             assert restore_db.stamp(nodes[DB]) == point["last_attempt_at"]
             inspect(nodes[DB], """read -r previous </var/lib/imageboard-last-dump
-rc=0
-/usr/local/sbin/imageboard-dump >/dev/null || rc=$?
-test "$rc" = 75""", "throttle")
+out=$(echo "scheduled $(date +%s)" | /usr/local/sbin/imageboard-dump) && exit 1 || test "$?" = 75
+test "$out" = WAIT
+test "$previous" = "$(cat /var/lib/imageboard-last-dump)" """, "throttle")
             assert inspect(nodes[MON], f"ls -1 {ARCHIVES}", "archives") == point["archive"]
         login = recovery.login_probe("lab.invalid", yaml.safe_load((PROFILE / "continuity.yml").read_text()))
         assert login["user"] == probe["user"]

@@ -214,10 +214,10 @@ class Remote:
         require(limited.fingerprint(options) == self.units[options["change_unit"]], self.name + ":outside_plan")
         message = dict(node=self.name, plan=self.request["plan"], options=options)
         import base64
-        variables = dict(target="demo", operation="limited_reconcile", change_approved=True, ansible_user="ib_job",
-                         session_config=str(folder / "ssh"),
-                         session_request=base64.b64encode(json.dumps(message).encode()).decode())
-        access.playbook(self.name, self.inventory, folder, variables, "limited_reconcile", {})
+        reply = access.cmd("ssh", "-T", "-F", folder / "ssh", self.name, "imageboard",
+                           data=base64.b64encode(json.dumps(message).encode()) + b"\n",
+                           timeout=210, reason=self.name + ":change_rejected")
+        require(reply == b"verified", self.name + ":change_unverified")
 
     def bind(self, options):
         if options["change_unit"] == "delivery":

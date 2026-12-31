@@ -15,7 +15,6 @@ import time
 HERE = Path(__file__).resolve().parent
 PERMISSION = Path("/etc/sudoers.d/imageboard-job")
 RUNTIME = Path("/run/imageboard-ansible")
-UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", "overview", "api_panel", "runtime_panel"}, "DB-01": {"forward"}}
 SCOPES = {"ib_plan": "infra-plan", "ib_apply": "infra-apply"}
 
 
@@ -33,6 +32,8 @@ def validate_context(data):
 
 
 def validate(user, node, request):
+    from limited import UNITS
+
     validate_context(request)
     check(node == request["node"] and node in UNITS and user in SCOPES)
     op = request["operation"]

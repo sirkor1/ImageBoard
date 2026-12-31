@@ -15,16 +15,15 @@ from control import fingerprint
 from inputs import ANSIBLE, read_yaml, require
 from install import inspect
 from manifest import APP, DB, MON, ROOT, TELEMETRY, build
+from observe import PANELS
 from operations import Blocked
 import signals
 import bundle
 
 # Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
-MON_FILES = {"rules": "rules.yml", "overview": "grafana/overview.json", "api_panel": "grafana/api.json",
-             "runtime_panel": "grafana/dotnet-runtime.json"}
+MON_FILES = {"rules": "rules.yml", **{unit: "grafana/" + Path(path).name for unit, (path, _) in PANELS.items()}}
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
-           (MON, "rules", "prometheus"), (MON, "overview", "grafana"), (MON, "api_panel", "grafana"),
-           (MON, "runtime_panel", "grafana"),
+           (MON, "rules", "prometheus"), *((MON, unit, "grafana") for unit in PANELS),
            (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
 
 
@@ -102,8 +101,7 @@ def consumers(demo, nodes, files):
         common[unit] = revision(host[unit]["image"])
     result = {name: dict(common) for name in nodes}
     receiver = result[MON]
-    for name in ("compose.yml", "loki.yml", "blackbox.yml", "rules.yml", "grafana/overview.json",
-                 "grafana/api.json", "grafana/dotnet-runtime.json", "grafana/provisioning/dashboards/provider.yml",
+    for name in ("compose.yml", "loki.yml", "blackbox.yml", *MON_FILES.values(), "grafana/provisioning/dashboards/provider.yml",
                  "grafana/provisioning/datasources/sources.yml"):
         receiver[Path(name).name] = files["infrastructure/monitoring/" + name]["sha256"]
     for service, cfg in read_yaml(folder / "compose.yml")["services"].items():

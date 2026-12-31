@@ -13,10 +13,12 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    sys.path.insert(0, str(HERE))  # python -I, только каталог установленной команды
+from observe import PANELS
+
 RUNTIME = Path("/run/imageboard-ansible")
 STASH = Path("/var/lib/imageboard-reconcile")
-PANELS = {"overview": ("overview.json", "ib-overview"), "api_panel": ("ImageBoard/api.json", "ib-api"),
-          "runtime_panel": ("ImageBoard/dotnet-runtime.json", "ib-dotnet-runtime")}
 UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", *PANELS}, "DB-01": {"forward"}}
 
 
@@ -195,7 +197,6 @@ def execute(request):
             check(phase == "apply")
             stop(cfg["profile"]["project"], opts["forward_id"], ensure)
         elif unit == "delivery":
-            sys.path.insert(0, str(HERE))
             import bundle
             data = opts["files"]
             check(bundle.descriptor(data) == opts["proposal"])

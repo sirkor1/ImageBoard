@@ -129,8 +129,7 @@ def playbook(name, inventory, root, variables, phase, options):
     (root / "vars.json").write_text(json.dumps(variables))
     # При замене MON включаем таймер только после проверки архивов и нового ключа.
     defer_timer = phase == "install" and name == "MON-01" and options.get("replacing")
-    transport = (f"-F {root}/ssh -o ControlMaster=no" if variables.get("ansible_user") == "ib_job" else
-                 f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s -o ControlPath={root}/socket")
+    transport = f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s -o ControlPath={root}/socket"
     result = subprocess.run(
         ["ansible-playbook", "-i", str(root / "inventory.yml"), "site.yml",
          *(["--skip-tags", "systemd"] if defer_timer else []),

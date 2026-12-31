@@ -7,12 +7,28 @@ from unittest import mock
 import run
 import actions
 import manifest
+import limited
+import observe
 from manifest import APP, DB, MON
 from operations import Blocked
 import reconcile
 
 
 class Consumers(unittest.TestCase):
+    def test_dashboard_files_and_ids_match_the_installation_role(self):
+        import json
+        from pathlib import Path
+        import yaml
+
+        root = manifest.ROOT / "infrastructure"
+        role = yaml.safe_load((root / "ansible/roles/monitoring/tasks/dashboards.yml").read_text())
+        self.assertEqual(role[-1]["loop"], [path for path, _ in observe.PANELS.values()])
+        self.assertEqual(limited.UNITS[MON], {"rules", "collector", *observe.PANELS})
+        for unit, (path, uid) in observe.PANELS.items():
+            source = root / "monitoring" / reconcile.MON_FILES[unit]
+            self.assertEqual(source.name, Path(path).name)
+            self.assertEqual(json.loads(source.read_text())["uid"], uid)
+
     def setUp(self):
         nodes = {name: SimpleNamespace(config={"ansible_host": f"10.0.0.{i}"})
                  for i, name in enumerate(manifest.ALL, 1)}

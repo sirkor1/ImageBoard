@@ -429,6 +429,24 @@ def release_failure():
         config.write_text(original + "\n# approved change\n")
         plan = invoke(release=target)
         assert maintenance.targets(plan) == [(APP, "ib-telemetry", "recreate")]
+        # После реального HTTPS /login один раз имитируем отказ проверки API на APP.
+        original_call = actions.Remote.call
+        probes = []
+
+        def fail_first_probe(remote, operation, **args):
+            if operation == "nginx":
+                probes.append(remote.name)
+                if len(probes) == 1:
+                    raise actions.Blocked("APP-01:api_not_ready")
+            return original_call(remote, operation, **args)
+
+        with patch.object(actions.Remote, "call", fail_first_probe):
+            trial.denied(lambda: invoke(plan["fingerprint"], release=target), "api_not_ready:previous_verified")
+        restored = maintenance.state(profile())
+        assert probes == [APP, APP] and before[APP]["units"] == restored[APP]["units"]
+        reconcile.preserved(before, restored, plan["changes"])
+        print("OK отказ проверки API после /login, возврат параметров и проверка прежней пары", flush=True)
+        plan = invoke(release=target)
         change = invoke(plan["fingerprint"], release=target)
         ticket = change["settlement"]
         assert ticket["previous"] == before[APP]["version"] and ticket["target"] == target

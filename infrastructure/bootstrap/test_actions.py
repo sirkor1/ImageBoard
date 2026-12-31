@@ -5,7 +5,7 @@ import os
 import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import run
 import actions
@@ -15,6 +15,31 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_one_bound_request_goes_directly_to_the_temporary_key(self):
+        from pathlib import Path
+        remote = actions.Remote(APP, dict(host_key="pinned"), {}, {}, "ib_apply", "key", {}, "b"*64, None)
+        guard = Mock()
+        guard.poll.return_value = None
+        remote.job = (Path("/session"), guard)
+        options = dict(change_unit="nginx", change_phase="apply", proposal="checked")
+        remote.units["nginx"] = actions.limited.fingerprint(remote.bind(options))
+        with patch.object(actions.access, "cmd", return_value=b"verified") as ssh, \
+                patch.object(actions.access, "playbook", side_effect=AssertionError("unexpected playbook")):
+            remote.apply_role("reconcile", **options)
+            self.assertEqual(ssh.call_args.args, ("ssh", "-T", "-F", Path("/session/ssh"), APP, "imageboard"))
+            self.assertEqual(json.loads(base64.b64decode(ssh.call_args.kwargs["data"])),
+                             dict(node=APP, plan="b"*64, options=remote.bind(options)))
+            with self.assertRaisesRegex(Blocked, "outside_plan"):
+                remote.apply_role("reconcile", **dict(options, proposal="other"))
+            ssh.assert_called_once()
+            ssh.return_value = b""
+            with self.assertRaises(Blocked):
+                remote.apply_role("reconcile", **options)
+            guard.poll.return_value = 1
+            with self.assertRaisesRegex(Blocked, "permission_expired"):
+                remote.apply_role("reconcile", **options)
+            self.assertEqual(ssh.call_count, 2)
+
     def test_active_api_must_be_ready_even_when_login_and_nginx_are_healthy(self):
         profile = dict(api_port=18080)
         with patch("subprocess.run"), patch("http.client.HTTPConnection") as connect:

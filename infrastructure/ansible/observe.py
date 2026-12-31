@@ -118,7 +118,8 @@ def settings(unit, path, row=None):
         if live:
             active = Path("/proc") / str(row["State"]["Pid"]) / "root" / mount["Destination"][1:]
             live = regular(active).replace(b"\r\n", b"\n") == content and active.samefile(path)
-    return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state)
+    return dict(digest=digest(content), raw=digest(raw), live=live, label=label, pending=bool(state), checkpoint=state,
+                held=json.loads(regular(pending)).get("held", "") if state else "")
 
 
 def generations(folder):
@@ -146,6 +147,129 @@ def generations(folder):
             mac.update(hashlib.sha256(regular(path)).digest() if path.exists() else b"absent")
         result[consumer] = mac.hexdigest()
     return result
+
+
+def running_consumer(services, unit, program):
+    row = services[unit]
+    pid = row["State"]["Pid"]
+    check(pid > 1, "operator_monitoring")
+    import time
+    until = time.monotonic() + 38
+    while True:
+        try:
+            subprocess.run(["nsenter", "-t", str(pid), "-n", "python3", "-I", "-c", program],
+                           stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15)
+            return
+        except (subprocess.SubprocessError, OSError):
+            if time.monotonic() >= until:
+                raise ValueError("operator_" + unit) from None
+            time.sleep(3)
+
+
+def consumer_files(services):
+    """Фиксированные пути и локальные HTTP-проверки. За пределы узла выходят только отпечатки."""
+    def source(name, unit=None, target=None):
+        path = mon / name
+        uid = 472 if name == "provisioning/alerting/alerts.yml" else 0
+        check(path.resolve() == path and path.stat().st_uid == uid, "operator_monitoring")
+        raw = regular(path)
+        if unit:
+            active = Path("/proc") / str(services[unit]["State"]["Pid"]) / "root" / target.lstrip("/")
+            check(active.samefile(path), "operator_mount")
+        return raw.replace(b"\r\n", b"\n")
+
+    result = {"host.yml": digest(source("host.yml"))}
+    for unit in (["node", "containers"] + ([] if app or db else
+                 ["loki", "collector", "blackbox", "prometheus", "grafana"])):
+        row = services[unit]
+        image = row["Config"]["Image"]
+        check(json.loads(docker("image", "inspect", image))[0]["Id"] == row["Image"], "operator_image")
+        result[unit] = digest(image.encode())
+    if app or db:
+        return result
+
+    timer = Path("/etc/systemd/system/imageboard-backup.timer")
+    fields = subprocess.check_output(["systemctl", "show", timer.name, "-p", "NextElapseUSecRealtime",
+        "-p", "UnitFileState", "-p", "ActiveState", "-p", "NeedDaemonReload", "-p", "DropInPaths", "-p", "FragmentPath"],
+        env=dict(PATH="/usr/bin:/bin", TZ="UTC", LC_ALL="C"), text=True, timeout=10)
+    props = dict(line.split("=", 1) for line in fields.splitlines())
+    check(props["ActiveState"] == "active" and props["UnitFileState"] == "enabled"
+          and not props["DropInPaths"] and props["FragmentPath"] == str(timer) and props["NeedDaemonReload"] == "no"
+          and props["NextElapseUSecRealtime"].endswith(" 02:00:00 UTC"), "operator_backup_timer")
+    result["timer"] = digest(regular(timer).replace(b"\r\n", b"\n"))
+    result["compose.yml"] = digest(source("compose.yml"))
+    for unit, name, target in (("loki", "loki.yml", "/etc/loki/config.yml"),
+                               ("blackbox", "blackbox.yml", "/etc/blackbox.yml"),
+                               ("prometheus", "prometheus.yml", "/etc/prometheus/prometheus.yml"),
+                               ("prometheus", "rules.yml", "/etc/prometheus/rules.yml")):
+        result[name] = digest(source(name, unit, target))
+    for file in ("dashboards/overview.json", "dashboards/ImageBoard/api.json",
+                 "dashboards/ImageBoard/dotnet-runtime.json", "provisioning/dashboards/provider.yml",
+                 "provisioning/datasources/sources.yml"):
+        folder, name = file.split("/", 1)
+        destination = "/etc/imageboard/" if folder == "dashboards" else "/etc/grafana/provisioning/"
+        result[Path(file).name] = digest(source(file, "grafana", destination + name))
+
+    alerts = source("provisioning/alerting/alerts.yml", "grafana", "/etc/grafana/provisioning/alerting/alerts.yml")
+    token = json.dumps(regular(root / "secrets/telegram").decode().strip()).encode()
+    check(token in alerts and regular(root / "secrets/grafana") == regular(mon / "grafana-password"),
+          "operator_credentials")
+    masked, count = re.subn(rb'(?m)^          chatid: "-?[0-9]+"$', b'          chatid: "__chat__"',
+                            alerts.replace(token, b'"__bot__"'))
+    check(count == 1, "operator_alerts")
+    result["alerts.yml"] = digest(masked)
+    running_consumer(services, "grafana", """
+import base64, json, sys, urllib.request
+from pathlib import Path
+folder = Path(%r)
+auth = base64.b64encode(b"admin:" + (folder / "grafana-password").read_bytes().strip()).decode()
+def read(path):
+    req = urllib.request.Request("http://127.0.0.1:3000/api/" + path, headers={"Authorization":"Basic " + auth})
+    with urllib.request.urlopen(req, timeout=4) as r:
+        return json.load(r)
+def signature(board):
+    return [(p.get("id"), p["title"], p.get("datasource"),
+             [(t.get("refId"), t.get("expr"), t.get("datasource")) for t in p.get("targets", [])])
+            for p in board["panels"]]
+for file in ("overview.json", "ImageBoard/api.json", "ImageBoard/dotnet-runtime.json"):
+    expected = json.loads((folder/"dashboards"/file).read_bytes())
+    key = expected["uid"]
+    assert key in ("ib-api","ib-overview","ib-dotnet-runtime")
+    current = read("dashboards/uid/" + key)
+    assert current["meta"]["provisioned"] and current["dashboard"]["title"] == expected["title"]
+    assert signature(current["dashboard"]) == signature(expected)
+assert any(r["uid"]=="ib-chat" and r["type"]=="telegram" for r in read("v1/provisioning/contact-points"))
+assert any(r["uid"]=="ib-incident" for r in read("v1/provisioning/alert-rules"))
+""" % str(mon))
+    running_consumer(services, "prometheus", """
+from urllib.request import urlopen
+import json
+with urlopen("http://127.0.0.1:9090/api/v1/rules", timeout=5) as r:
+    rules = [i for g in json.load(r)["data"]["groups"] for i in g["rules"]]
+    assert all(not i.get("lastError") and i["health"] in ("ok", "unknown") for i in rules)
+    actual = sorted(i["name"] for i in rules)
+assert actual and actual == %r
+""" % sorted(re.findall(r"(?m)^\s*- (?:alert|record): (\w+)\s*$", source("rules.yml").decode())))
+    return result
+
+
+def failed_request(history, previous, request):
+    run, target = request["run"], request["version"]
+    record = history / "requests" / (digest(run.encode()) + ".json")
+    if (json.loads(regular(record)) != request or (history / "verified" / target).exists()
+            or (history / "published" / (target + ".json")).exists()):
+        return None
+    with (history / "events.jsonl").open(encoding="utf-8") as log:
+        last = None
+        for line in log:
+            last = line
+    if last and last.endswith("\n"):
+        event = json.loads(last)
+        expected = dict(environment=history.parent.name, operation="release", result="failed",
+                        run=run, target=target, source=previous)
+        if all(event.get(k) == v for k, v in expected.items()):
+            return dict(run=run, version=target, plan=request["plan"])
+    return None
 
 
 def collect():
@@ -181,6 +305,19 @@ def collect():
     result = dict(owner=expected_owner, units={}, forwarding=False,
                   services={k: [r["Id"], r["Image"], r["State"]["StartedAt"], r["State"]["Status"]]
                             for k, r in services.items()})
+    if retry == "consumers":
+        result["consumers"] = consumer_files(services)
+        if app:
+            subprocess.run(["nginx", "-t"], check=True, capture_output=True, timeout=10)
+        if not app and not db:
+            result["rules_image"] = services["prometheus"]["Config"]["Image"]
+            for unit, name in (("rules", "rules.yml"), ("overview", "dashboards/overview.json"),
+                               ("api_panel", "dashboards/ImageBoard/api.json"),
+                               ("runtime_panel", "dashboards/ImageBoard/dotnet-runtime.json")):
+                item = settings(unit, mon / name)
+                if unit == "rules":
+                    item["label"] = services["prometheus"]["Config"]["Labels"]["ib.config"]
+                result["units"][unit] = item
     secret_dir = root / "secrets"
     check(owner(secret_dir) == expected_owner and secret_dir.is_dir(), "secrets_owner")
     files = sorted(secret_dir.iterdir())
@@ -206,7 +343,9 @@ def collect():
         result["lock"] = lock.stat().st_ino
         history = root / "state"
         pending = history / "pending-release.json"
-        check(not (history / "schema-request.json").exists() and (not pending.exists()
+        if retry == "consumers" and pending.exists():
+            result["publishing"] = json.loads(regular(pending))["version"]
+        check(not (history / "schema-request.json").exists() and (not pending.exists() or retry == "consumers"
               or (preview and json.loads(regular(pending))["version"] == preview["version"])), "unfinished_release")
         current = json.loads(regular(history / "current.json"))
         check(not (history / "uncertain.json").exists() and (history / "events.jsonl").stat().st_size > 0
@@ -216,6 +355,12 @@ def collect():
                 continue
             check(current["images"][name] == services[name]["Config"]["Image"], "release_image")
         result["version"] = current["version"]
+        if retry == "consumers":
+            result["application"] = digest(regular(history / "current.json"))
+            result["release_run"] = current.get("run", "")
+            if pending.exists() and not preview and current["version"] != result["publishing"]:
+                result["failed_request"] = failed_request(history, current["version"], json.loads(regular(pending)))
+            check(not (root / "switch.json").exists(), "unfinished_switch")
         result["history"] = digest(regular(history / "current.json") + regular(history / "schema.json"))
         result["events"] = (history / "events.jsonl").stat().st_size
         result["units"]["nginx"] = settings("nginx", Path("/etc/nginx/conf.d") / (project + ".conf"))
@@ -228,6 +373,13 @@ def collect():
                                                 label="", pending=False, checkpoint="")
         elif helper.exists():
             check(owner(helper) == "root" and not helper.stat().st_mode & 0o022, "delivery_owner")
+            if retry == "consumers":
+                sys.path.insert(0, str(helper.parent))
+                import bundle
+                try:
+                    result["contract"] = bundle.installed_contract(link.parent, current.get("delivery", ""))
+                except (KeyError, OSError, TypeError, ValueError):
+                    result["contract"] = ""
             result["units"]["delivery"] = json.loads(subprocess.check_output(
                 ["/usr/bin/python3", "-IB", helper, "observe"], timeout=10, stderr=subprocess.DEVNULL))
         else:

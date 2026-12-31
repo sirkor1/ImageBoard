@@ -136,6 +136,7 @@ jobs:
       caller: create-release
       target: demo
       candidate: ${{ needs.plan.outputs.checksum }}
+      release: ${{ needs.plan.outputs.version }}
       apply: true
 
   incomplete:
@@ -212,8 +213,40 @@ jobs:
         env:
           EXPECTED: ${{ needs.plan.outputs.checksum }}
 
+  settle:
+    needs: [plan, configure, reserve, deploy]
+    if: >-
+      !cancelled() && needs.configure.result == 'success' &&
+      needs.configure.outputs.settlement != '' && inputs.configuration_only == false
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/direct-ansible.yml
+    with:
+      caller: create-release
+      target: demo
+      candidate: ${{ needs.plan.outputs.checksum }}
+      release: ${{ needs.plan.outputs.version }}
+      approved: ${{ needs.configure.outputs.fingerprint }}
+      settlement: ${{ needs.configure.outputs.settlement }}
+      decision: ${{ needs.deploy.result == 'success' && 'commit' || 'restore' }}
+      apply: true
+
+  confirmed:
+    name: configuration-confirmed-${{ needs.plan.outputs.checksum }}
+    needs: [plan, configure, deploy, settle]
+    if: >-
+      !cancelled() && needs.deploy.result == 'success' &&
+      (needs.configure.outputs.settlement == '' || needs.settle.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - run: echo 'Приложение и конфигурация подтверждены' >> "$GITHUB_STEP_SUMMARY"
+
   publish:
-    needs: [plan, deploy]
+    needs: [plan, confirmed]
+    if: ${{ !cancelled() && needs.confirmed.result == 'success' }}
     uses: ./.github/workflows/publish-release.yml
     permissions:
       id-token: write

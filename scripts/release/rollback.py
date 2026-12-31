@@ -26,7 +26,11 @@ def recover(root, data, repository, run, failed_run, delivery):
     require(run != failed and not (state / "uncertain.json").exists()
             and not (state / "schema-request.json").exists())
     version = data["version"]
-    require(read(state / "current.json") == data and data.get("delivery") == delivery and delivery)
+    require(read(state / "current.json") == data and data.get("delivery") and delivery)
+    if data["delivery"] != delivery:
+        import bundle
+        require(bundle.current(bundle.BASE) == delivery and
+                bundle.installed_contract(bundle.BASE, data["delivery"]) == bundle.installed_contract(bundle.BASE, delivery))
     record = deploy.request_path(state, failed)
     require(record.is_file())
     request = read(record)

@@ -54,6 +54,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     outputs:
       artifact: ${{ steps.archive.outputs.artifact-id }}
       digest: ${{ steps.verify.outputs.digest }}
@@ -78,6 +79,7 @@ jobs:
           EXPECTED: ${{ inputs.checksum }}
       - id: verify
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           EXPECTED: ${{ inputs.checksum }}
         run: python3 -B scripts/release/promote.py verify

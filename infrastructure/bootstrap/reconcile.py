@@ -20,7 +20,11 @@ import signals
 import bundle
 
 # Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
+MON_FILES = {"rules": "rules.yml", "overview": "grafana/overview.json", "api_panel": "grafana/api.json",
+             "runtime_panel": "grafana/dotnet-runtime.json"}
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
+           (MON, "rules", "prometheus"), (MON, "overview", "grafana"), (MON, "api_panel", "grafana"),
+           (MON, "runtime_panel", "grafana"),
            (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
 
 
@@ -40,6 +44,8 @@ def verify_volume(volume, name, service, path, expected, *, paired=False):
 
 def build_plan(desired, facts, inputs, secrets):
     require("preview" not in facts[APP], "preview_in_progress")
+    require(not any(row.get("held") for host in facts.values() for row in host["units"].values())
+            or inputs.get("release"), "pending_release_configuration")
     changes = []
     if "delivery" in desired[APP]:
         current = facts[APP]["units"]["delivery"]
@@ -53,6 +59,8 @@ def build_plan(desired, facts, inputs, secrets):
             if facts[node]["forwarding"]:
                 changes.append(dict(node=node, unit=unit, action="stop", service=service))
             continue
+        if unit in MON_FILES and unit not in desired[node]:
+            continue
         item = facts[node]["units"][unit]
         content = desired[node][unit]
         digest = revision(content)
@@ -60,13 +68,63 @@ def build_plan(desired, facts, inputs, secrets):
         labels = {label}
         if unit != "nginx":
             labels.add(revision(content.replace("\n", "\r\n"), secrets[node]))
+        if unit in MON_FILES:
+            # При первом переходе сохраняем метку от роли Install, пока файл и загруженные правила совпадают.
+            label = (item["label"] if item["digest"] == digest else digest) if unit == "rules" else ""
+            labels = {label}
         if item["digest"] != digest or item["label"] not in labels or item["pending"] or not item["live"]:
-            action = "reload" if unit == "nginx" else "recreate"
+            action = "reload" if unit == "nginx" or service == "grafana" else "recreate"
             if unit != "nginx" and item["pending"] and item["live"] and item["digest"] == digest and item["label"] == label:
                 action = "verify"
             changes.append(dict(node=node, unit=unit, action=action, service=service, before=item["digest"],
                                 after=digest, label=label, resume=item["pending"]))
     return {"changes": changes, "fingerprint": fingerprint([inputs, facts, desired, changes, secrets])}
+
+
+def operator_route(path):
+    if any(key in path for key in ("backup", "dump", "receiver", "timer", "recovery")):
+        return "backup"
+    if any(key in path for key in ("network", "access", "wireguard")):
+        return "network"
+    if "database" in path:
+        return "database"
+    if "application" in path:
+        return "application"
+    return "monitoring"
+
+
+def consumers(demo, nodes, files):
+    """Ревизии после рендеринга. Приватные подстановки сверяются только на MON."""
+    folder = ROOT / "infrastructure/monitoring"
+    host = read_yaml(folder / "host.yml")["services"]
+    common = {"host.yml": files["infrastructure/monitoring/host.yml"]["sha256"]}
+    for unit in ("node", "containers"):
+        common[unit] = revision(host[unit]["image"])
+    result = {name: dict(common) for name in nodes}
+    receiver = result[MON]
+    for name in ("compose.yml", "loki.yml", "blackbox.yml", "rules.yml", "grafana/overview.json",
+                 "grafana/api.json", "grafana/dotnet-runtime.json", "grafana/provisioning/dashboards/provider.yml",
+                 "grafana/provisioning/datasources/sources.yml"):
+        receiver[Path(name).name] = files["infrastructure/monitoring/" + name]["sha256"]
+    for service, cfg in read_yaml(folder / "compose.yml")["services"].items():
+        receiver[service] = revision(cfg["image"])
+    env = Environment(undefined=StrictUndefined, keep_trailing_newline=True, trim_blocks=True)
+    env.filters["to_json"] = json.dumps
+    template = env.from_string((folder / "prometheus.yml.j2").read_text())
+    receiver["prometheus.yml"] = revision(template.render(profile=demo, app_ip=nodes[APP].config["ansible_host"],
+                                                          db_ip=nodes[DB].config["ansible_host"]))
+    template = env.from_string((folder / "grafana/alerts.yml.j2").read_text())
+    receiver["alerts.yml"] = revision(template.render(telegram_token="__bot__", telegram_chat="__chat__"))
+    timer = "infrastructure/ansible/roles/backup/files/imageboard-backup.timer"
+    receiver["timer"] = files[timer]["sha256"]
+    return result
+
+
+def check_consumers(name, expected, actual):
+    for key in sorted(expected.keys() | actual.keys()):
+        require(actual.get(key) == expected.get(key), name + ":operator_" + operator_route(key) + ":" +
+                (key if key in expected else "unknown"))
+    return actual
 
 
 def desired_files(demo, nodes, files):
@@ -109,6 +167,7 @@ def require_snapshot(facts, detached=False):
     if detached:
         expected[APP].remove("api")
     require(set(facts) == set(expected), "incomplete_snapshot")
+    extra = set(MON_FILES) if "consumers" in facts[MON] else set()
     for node, required in expected.items():
         row = facts[node]
         fields = {"services", "units", "keys", "owner", "forwarding"}
@@ -121,7 +180,7 @@ def require_snapshot(facts, detached=False):
                 and re.fullmatch("[0-9a-f]{64}", row["keys"])
                 and required | {"node", "containers"} <= row["services"].keys()
                 and all(len(item) == 4 and all(item) for item in row["services"].values())
-                and set(row["units"]) == {APP: {"agent", "nginx", "delivery"}, DB: set(), MON: {"collector"}}[node]
+                and set(row["units"]) == {APP: {"agent", "nginx", "delivery"}, DB: set(), MON: {"collector"} | extra}[node]
                 and type(row["forwarding"]) is bool, node + ":incomplete_snapshot")
         for unit, item in row["units"].items():
             require({"digest", "raw", "label", "live", "pending", "checkpoint"} <= item.keys()
@@ -269,7 +328,8 @@ def change_options(item, before, desired, phase):
     return dict(change_unit=unit, change_phase=phase,
                            expected_marker=old.get("checkpoint", ""), expected_digest=old.get("raw", ""),
                            expected_compose=facts.get("raw_compose", ""), previous_label=old.get("label", ""),
-                           next_label=item.get("label", ""), telemetry_image=facts.get("image", ""),
+                           next_label=item.get("label", ""),
+                           telemetry_image=(facts["rules_image"] if unit == "rules" else facts.get("image", "")),
                            proposal=desired[name].get(unit, ""),
                            forward_id=facts["services"].get("ib-telemetry", [""])[0])
 
@@ -278,7 +338,7 @@ def apply_change(nodes, item, before, desired, phase):
     nodes[item["node"]].apply_role("reconcile", **change_options(item, before, desired, phase))
 
 
-def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_running):
+def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_running, *, defer=False):
     touched = []
     changed = plan["changes"]
     signal = any(item["unit"] in ("collector", "agent") for item in changed)
@@ -319,7 +379,8 @@ def converge(nodes, demo, desired, plan, before, refresh, lock, verify=check_run
         raise
     for item in touched:
         require(lock.poll() is None, "APP-01:lock_lost")
-        apply_change(nodes, item, before, desired, "finish")
+        if not defer or item["unit"] == "delivery":
+            apply_change(nodes, item, before, desired, "finish")
 
 
 def managed(path, entry):
@@ -338,17 +399,20 @@ def review_files(installed, files):
     return [item["file"] for item in diff if not managed(item["file"], item["after"])]
 
 
-def apply_verified(nodes, demo, desired, inputs, secrets, plan, refresh, lock, verify=check_running):
+def apply_verified(nodes, demo, desired, inputs, secrets, plan, refresh, lock, verify=check_running, *, defer=False):
     """Повторная сверка под общей блокировкой до выдачи права на изменение."""
     actual = refresh()
     require(build_plan(desired, actual, inputs, secrets) == plan, "stale_plan")
     if plan["changes"]:
-        converge(nodes, demo, desired, plan, actual, refresh, lock, verify)
+        converge(nodes, demo, desired, plan, actual, refresh, lock, verify, defer=defer)
         final = refresh()
         preserved(actual, final, plan["changes"])
-        require(not build_plan(desired, final, inputs, secrets)["changes"], "not_converged")
-    else:
-        verify(nodes, demo, actual, False)
+        pending = build_plan(desired, final, inputs, secrets)["changes"]
+        allowed = {(i["node"], i["unit"]) for i in plan["changes"] if defer and i["unit"] not in ("forward", "delivery")}
+        require({(i["node"], i["unit"]) for i in pending} == allowed, "not_converged")
+        return final
+    verify(nodes, demo, actual, False)
+    return actual
 
 
 def reconcile(machines, state, files, plan_only, approve, installed, directory_lock=None):

@@ -130,9 +130,10 @@ class ActionsTests(unittest.TestCase):
     def test_trust_baseline_tracks_local_code_and_unsupported_config(self):
         files = build()
         expected = actions.baseline(files)
-        for path in ("infrastructure/ansible/node_access.py", "infrastructure/monitoring/rules.yml"):
+        for path in ("infrastructure/ansible/node_access.py", "infrastructure/monitoring/compose.yml"):
             candidate = deepcopy(files)
             candidate[path]["sha256"] = "0" * 64
             self.assertNotEqual(actions.baseline(candidate), expected)
         files["infrastructure/monitoring/collector.yml"]["sha256"] = "0" * 64
+        files["infrastructure/monitoring/rules.yml"]["sha256"] = "0" * 64
         self.assertEqual(actions.baseline(files), expected)

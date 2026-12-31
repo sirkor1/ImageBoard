@@ -1,5 +1,7 @@
 """DVP-157. Реальные OpenSSH, Ansible и WireGuard, синтетический издатель GitHub OIDC."""
 import base64
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,7 +53,7 @@ def prepare():
     print("OK регистрация на трёх узлах без рестартов", flush=True)
 
 
-def invoke(plan="", *, context=CONTEXT, issue=None):
+def invoke(plan="", *, context=CONTEXT, issue=None, **options):
     scope, user = ("infra-apply", "ib_apply") if plan else ("infra-plan", "ib_plan")
     cfg = json.loads((STATE / "actions.json").read_text())
 
@@ -60,7 +62,7 @@ def invoke(plan="", *, context=CONTEXT, issue=None):
 
     with patch.object(actions, "proof", side_effect=signer):
         return actions.execute(cfg, context, scope, plan, (KEYS / (user + ".wg")).read_text(),
-                               (KEYS / user).read_text())
+                               (KEYS / user).read_text(), **options)
 
 
 def snapshot():
@@ -233,6 +235,117 @@ def rollback():
     pristine()
 
 
+def monitoring_inputs():
+    """Проверяется реальный HTTP API потребителей, профиль Infrastructure ничего не публикует."""
+    assert ROOT.is_relative_to(Path("/tmp"))
+    location = ROOT / "infrastructure/monitoring"
+    context = dict(CONTEXT, workflow="infrastructure", candidate="")
+    rules = location / "rules.yml"
+    board = location / "grafana/overview.json"
+    old_rules, old_board = rules.read_text(), board.read_text()
+    before = maintenance.state(profile())
+
+    def apply_changes():
+        plan = invoke(context=context)
+        assert maintenance.targets(plan) == [(MON, "prometheus", "recreate"), (MON, "grafana", "reload")]
+        assert invoke(plan["fingerprint"], context=context)["result"] == "verified"
+        pristine(context=context)
+        current = maintenance.state(profile())
+        reconcile.preserved(before, current, [dict(node=MON, service="prometheus")])
+        assert before[MON]["services"]["prometheus"] != current[MON]["services"]["prometheus"]
+        assert_revoked()
+
+    for file, reason in ((location / "host.yml", "compose_review"),
+                         (location / "grafana/alerts.yml.j2", "operator_monitoring"),
+                         (ROOT / "infrastructure/database/compose.yml", "DB-01:operator_database"),
+                         (ROOT / "infrastructure/ansible/roles/network/tasks/main.yml", "operator_network"),
+                         (ROOT / "infrastructure/ansible/roles/backup/templates/source.sh.j2", "DB-01:operator_backup"),
+                         (ROOT / "infrastructure/ansible/roles/backup/files/imageboard-backup.timer", "operator_backup")):
+        old = file.read_text()
+        try:
+            file.write_text(old + "\n# administrative change\n")
+            trial.denied(lambda: invoke(context=context), reason)
+        finally:
+            file.write_text(old)
+    print("OK host, шаблон оповещения, сеть, БД, источник копии и таймер требуют отдельного плана", flush=True)
+    try:
+        rules.write_text(old_rules.replace("alert: ApiDown", "alert: ApiDownTrial"))
+        panel = json.loads(old_board)
+        panel["panels"][0]["targets"][0]["expr"] += " + 0"
+        board.write_text(json.dumps(panel))
+        apply_changes()
+        print("OK новые правила и панель загружены, Grafana не перезапускалась", flush=True)
+    finally:
+        rules.write_text(old_rules)
+        board.write_text(old_board)
+    apply_changes()
+    print("OK исходные правила и панель возвращены, повтор не меняет службы", flush=True)
+
+
+@contextmanager
+def failed_attempt(previous, version):
+    """Имитируем зафиксированный отказ между deploy.prepare и публикацией только в стенде QEMU."""
+    assert ROOT.is_relative_to(Path("/tmp"))
+    run = "https://github.com/sirkor1/ImageBoard/actions/runs/" + CONTEXT["run"]
+    pending = dict(run=run, version=version, plan=CONTEXT["candidate"], inputs={})
+    event = dict(environment="staging", operation="release", result="failed", run=run,
+                 source=previous, target=version)
+    record = "requests/" + hashlib.sha256(run.encode()).hexdigest() + ".json"
+    with connected() as nodes:
+        inspect(nodes[APP], f"""
+set -eu
+cd /srv/imageboard/staging/state
+test ! -e pending-release.json && test ! -e {record} && test ! -e events.test || exit 1
+cp -p events.jsonl events.test
+echo '{json.dumps(pending)}' > pending-release.json
+cp pending-release.json {record}
+echo '{json.dumps(event)}' >> events.jsonl
+""", "failed_fixture")
+    try:
+        yield
+    finally:
+        with connected() as nodes:
+            inspect(nodes[APP], f"""
+set -eu
+cd /srv/imageboard/staging/state
+cmp pending-release.json {record}
+mv events.test events.jsonl
+rm pending-release.json {record}
+""", "restore_fixture")
+
+
+def release_failure():
+    """Выпуск не дошёл до подтверждения приложения, настройки возвращаются по квитанции."""
+    assert ROOT.is_relative_to(Path("/tmp"))
+    config = ROOT / "infrastructure/monitoring/agent.yml"
+    original = config.read_text()
+    before = maintenance.state(profile())
+    target = "v99.1.1"
+    try:
+        config.write_text(original + "\n# approved change\n")
+        plan = invoke(release=target)
+        assert maintenance.targets(plan) == [(APP, "ib-telemetry", "recreate")]
+        change = invoke(plan["fingerprint"], release=target)
+        ticket = change["settlement"]
+        assert ticket["previous"] == before[APP]["version"] and ticket["target"] == target
+        print("OK исходная конфигурация сохранена до проверки приложения", flush=True)
+        args = dict(release=target, ticket=ticket)
+        trial.denied(lambda: invoke(plan["fingerprint"], decision="commit", **args), "settlement_version")
+        trial.denied(lambda: invoke(plan["fingerprint"], decision="restore",
+                                    context=dict(CONTEXT, run="991"), **args), "settlement_context")
+        with failed_attempt(ticket["previous"], target):
+            result = invoke(plan["fingerprint"], decision="restore", **args)
+            assert result["result"] == "verified"
+    finally:
+        config.write_text(original)
+    after = maintenance.state(profile())
+    assert before[APP]["units"] == after[APP]["units"]
+    reconcile.preserved(before, after, change["changes"])
+    assert_revoked()
+    pristine()
+    print("OK отказ подтверждения новой версии, отказ чужому запуску, возврат настроек и пустой план", flush=True)
+
+
 def retire():
     with connected() as nodes:
         inspect(nodes[APP], """install -d -o ib_control -g ib_control -m 0700 /home/ib_control/.ssh
@@ -254,7 +367,8 @@ def reboot():
 def exercise():
     assert ROOT.is_relative_to(Path("/tmp"))
     from lab import delivery_trial, status_trial
-    for phase in (prepare, pristine, denied, drift, stale, busy, interrupted, apply, rollback, delivery_trial.exercise,
+    for phase in (prepare, pristine, denied, drift, stale, busy, interrupted, apply, rollback, release_failure,
+                  monitoring_inputs, delivery_trial.exercise,
                   status_trial.exercise, retire, reboot, isolation):
         print("Проверка", phase.__name__, flush=True)
         phase()

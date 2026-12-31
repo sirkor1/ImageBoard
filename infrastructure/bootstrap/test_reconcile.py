@@ -26,6 +26,20 @@ class PlanTests(unittest.TestCase):
     def plan(self):
         return build_plan(self.inputs, self.facts, self.meta, {APP: "r1", MON: "r1"})
 
+    def test_single_monitor_consumer_and_stale_runtime(self):
+        for unit, name in (("rules", "prometheus"), ("overview", "grafana"),
+                           ("api_panel", "grafana"), ("runtime_panel", "grafana")):
+            with self.subTest(unit=unit):
+                self.inputs[MON][unit] = "one"
+                before = dict(digest=revision("before"), label="a"*64, pending=False, live=True)
+                self.facts[MON]["units"][unit] = before
+                item, = self.plan()["changes"]
+                self.assertEqual((MON, name), (item["node"], item["service"]))
+                before.update(digest=revision("one"), label=item["label"])
+                self.assertEqual([], self.plan()["changes"])
+                del self.inputs[MON][unit]
+                del self.facts[MON]["units"][unit]
+
     def test_drift_changes_only_owner_and_never_releases(self):
         self.assertEqual([], self.plan()["changes"])
         for node, unit, name in ((APP, "agent", "ib-telemetry"), (MON, "collector", "collector"),

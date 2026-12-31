@@ -11,7 +11,7 @@ import tempfile
 from zipfile import ZipFile
 
 import bundle
-from build_record import REPO, WORKFLOW, validate_build
+from build_record import REPO, WORKFLOW, manifest, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
 from publish import GitHub, publish
 from revision import read_catalog
@@ -55,6 +55,10 @@ def unpack(meta, raw, run):
             meta["workflow_run"]["id"] == run["id"] and meta["workflow_run"]["head_sha"] == run["head_sha"])
     record = archive(raw, "build.json", meta["digest"])
     validate_build(record, run)
+    # SHA приложения может быть старше HEAD только при одинаковом комплекте управления.
+    # Повторно проверяется при резерве и выдаче манифеста в approved().
+    require(record["infrastructure"]["files"] == manifest.build(),
+            "Сборка несовместима с ревизией управления. Выберите сборку с теми же входами поставки")
     return record
 
 
@@ -150,6 +154,7 @@ def plan(api, env):
         print("version=" + version, file=out)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
         print(f"### {previous} → {version}\n\nПриложение {app} · управление {sha}\n", file=out)
+        print(f"Проверена ревизия инфраструктуры {record['infrastructure']['sha256']} для обоих SHA", file=out)
         print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
         print(f"[Проверки]({record['url']}) · хранение до {expiry} · новых SQL {len(schema)-len(old)}", file=out)
         for key in sorted(set(schema) - set(old)):
@@ -171,7 +176,7 @@ def approved(api, env):
     build = data["build"]
     record, original, _ = select(api, build["id"], build["attempt"])
     require(build.get("migratorPlan") == record["migratorPlan"] == 1)
-    require(original["id"] == build["artifact"] and original["digest"] == build["digest"]
+    require(build_identity(record, original) == build
             and all(record[k] == data[k] for k in ("sha", "schema", "images"))
             and latest(api) == data["previousRelease"])
     base = git("rev-parse", "--verify", "refs/tags/" + data["previousRelease"] + "^{commit}")
@@ -203,6 +208,17 @@ def validate_proof(report, expected):
     require(digest(dict(manifest=data, notes=report["notes"])) == expected)
 
 
+def confirmed(api, run, checksum):
+    match = re.fullmatch(r"https://github\.com/sirkor1/ImageBoard/actions/runs/([1-9][0-9]{0,19})", run)
+    require(match and re.fullmatch("[a-f0-9]{64}", checksum))
+    origin = number(match[1])
+    response = api.request(f"actions/runs/{origin}/jobs?filter=latest&per_page=100")
+    jobs = [job for job in response["jobs"] if job["name"] == "configuration-confirmed-" + checksum]
+    require(response["total_count"] == len(response["jobs"]) and len(jobs) == 1
+            and jobs[0]["run_id"] == origin and jobs[0]["conclusion"] == "success",
+            "Нет подтверждения настроек исходного выпуска. Проверьте Create Release")
+
+
 def main(mode, env):
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true")
@@ -211,6 +227,8 @@ def main(mode, env):
         expected = env["EXPECTED"] or report["proof"]["plan"]
         require(report["manifest"]["version"] == env["VERSION"])
         validate_proof(report, expected)
+        if not env["EXPECTED"]:
+            confirmed(GitHub(), report["manifest"]["run"], expected)
         with open(env["GITHUB_OUTPUT"], "a") as out:
             print("digest=" + digest(report), file=out)
             print("checksum=" + expected, file=out)

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import bundle
 import deploy
 import remote
 from rollback import rollback
@@ -137,6 +138,30 @@ class Recovery(unittest.TestCase):
     def test_failed_attempt_can_be_distinguished_from_a_lost_reply(self):
         self.fail_release()
         self.assertEqual(remote.status(self.root, "11")["stage"], "attempt_failed")
+
+    def test_recover_after_handler_upgrade_requires_verified_compatible_compose(self):
+        new = "e"*64
+        self.new["delivery"] = new
+        self.fail_release(after=True)
+
+        def execute():
+            rollback(self.root, self.live["version"], REPO, PREFIX+"12", failed_run="11", delivery=new)
+
+        original = bundle.payload(Path(__file__).resolve().parents[2])
+        changed = dict(original)
+        changed["scripts/release/remote.py"] += "\n# approved change\n"
+        with patch.object(bundle, "current", return_value=new), patch.object(
+                bundle, "installed_contract", side_effect=lambda _, rev: bundle.contract(
+                    original if rev == self.live["delivery"] else changed)):
+            changed["infrastructure/release/app.yml"] += "\n# different contract\n"
+            with self.assertRaises(ValueError):
+                execute()
+            self.assertTrue(self.pending.exists())
+            self.replace.assert_not_called()
+            changed["infrastructure/release/app.yml"] = original["infrastructure/release/app.yml"]
+            execute()
+            self.assertFalse(self.pending.exists())
+            self.replace.assert_called_once()
 
     def test_different_attempt_or_delivery_cannot_replace_the_pair(self):
         self.fail_release(after=True)

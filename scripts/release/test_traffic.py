@@ -21,6 +21,29 @@ class Switch(unittest.TestCase):
         self.after = dict(self.before, sha="2"*40, version="v1.0.1", run="next")
         save(self.root / "state/current.json", self.before)
 
+    def test_restore_warms_up_even_with_history_then_checks_public_route_once(self):
+        import deploy
+        ids = {"api": "image-a", "web": "image-w"}
+        live = {k: dict(id=v, ref=self.before["images"][k], status="running") for k, v in ids.items()}
+        label = {"Config": {"Labels": {"io.imageboard.switch": "1"}}}
+        steps = []
+        with patch("preview.ROOT", self.root), patch("preview.inspect", return_value=label), \
+                patch("deploy.checked_config", return_value=dict(apiPort=18080, login="https://lab.invalid/login")), \
+                patch("deploy.wait_http"), patch("deploy.actual", return_value=live), \
+                patch.object(traffic, "command", return_value="primary"), \
+                patch.object(traffic, "check_pair", side_effect=lambda *args: steps.append("warm")) as warm, \
+                patch.object(traffic, "public", side_effect=lambda *args: steps.append("public")) as public:
+            self.assertEqual(deploy.confirm(self.root, self.before, ids, restoring=True), live)
+            self.assertEqual(steps, ["warm", "public"])
+            warm.assert_called_once_with(self.root, self.before, ids)
+            public.assert_called_once_with(self.root, self.before, "primary")
+            warm.side_effect = TimeoutError("cold")
+            with self.assertRaises(TimeoutError):
+                deploy.confirm(self.root, self.before, ids, restoring=True)
+            self.assertEqual(public.call_count, 1)
+            deploy.confirm(self.root, self.before, ids)
+            self.assertEqual(steps, ["warm", "public", "public"])
+
     def test_journal_belongs_to_single_operation_and_schema_must_be_known(self):
         traffic.begin(self.root, self.after, "next")
         self.assertEqual(traffic.begin(self.root, self.after, "next")["phase"], "prepare")

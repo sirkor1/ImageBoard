@@ -119,7 +119,16 @@ def pack(directory, journal):
     return str(dest)
 
 
-def release(app, settings, journal, promotion, persist):
+def reserve(api, journal, persist):
+    # Совпадение SHA без квитанции успешного создания ветки не доказывает владение.
+    confirmed = journal.get("reserved") is True
+    api.reserve_install(journal["manifest"], retry=confirmed)
+    if not confirmed:
+        journal["reserved"] = True
+        persist()
+
+
+def release(app, settings, journal, promotion, persist, **options_retry):
     from datetime import datetime, timedelta, timezone
     from promotion import docker_config
     options = dict(install_id=journal["request"], release_peer=settings["release_peer"])
@@ -129,7 +138,7 @@ def release(app, settings, journal, promotion, persist):
             app.apply_role("stage_release", **options, bundle=pack(Path(tmp), journal),
                            expires=expiry.strftime("%Y%m%d%H%M%SZ"), release_ssh=settings["release_ssh"],
                            registry_config=docker_config(settings))
-            return promotion.dispatch(app, journal, persist)
+            return promotion.dispatch(app, journal, persist, **options_retry)
         finally:
             app.apply_role("close_release", **options)
 
@@ -162,12 +171,18 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
         require(journal["identity"] == identity, "different_install_use_reconcile")
         require(journal["request"] == fingerprint([identity, journal["id"], journal["manifest"], journal["main"]]),
                 "install_manifest_changed")
+    if journal["notes"] is not None and not journal.get("released"):
+        require(journal["main"] == main, "approved_main_changed")
+        reserve(api, journal, persist)
     provision(nodes, journal, persist, demo, settings, profile["peak_bytes"])
     result = {**report, "access": "verified", "stage": "release",
               "version": journal["manifest"]["version"]}
     if not journal.get("released"):
         require(journal["main"] == main, "approved_main_changed")
-        if not release(app, settings, journal, api, persist):
+        retry = report.get("retry")
+        if retry:
+            require(retry == {"run": journal["dispatch"], "attempt": journal["failed_attempt"]}, "stale_retry")
+        if not release(app, settings, journal, api, persist, **({"retry": retry["attempt"]} if retry else {})):
             return {**result, "result": "partial", "github": "pending", "run": journal["dispatch"]}
         journal["released"] = True
         persist()
@@ -188,6 +203,7 @@ def install(state, lock, nodes, profile, report, settings, api, main, files, pac
             (folder / "manifest.json").write_text(json.dumps(journal["manifest"], indent=2))
             (folder / "verification.json").write_text(proof)
             (folder / "notes.md").write_text(journal["notes"])
+            api.check_publish(journal["manifest"])
             publish(api, folder)
         journal["published"] = True
         persist()

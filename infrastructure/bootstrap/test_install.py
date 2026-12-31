@@ -111,36 +111,123 @@ class InstallTests(unittest.TestCase):
                 with self.assertRaisesRegex(Blocked, "schema_review"):
                     api.bundle("v1.0.0", restored_schema=incompatible)
 
-    def test_candidate_exact_run_artifact_and_reservation(self):
-        from promotion import Promotion
-        from io import BytesIO
-        import json
-        from pathlib import Path
-        from unittest.mock import patch
-        from zipfile import ZipFile
-        api = Promotion("test")
-        data = dict(version="v1.0.0", sha="a"*40, images={
-            name: f"ghcr.io/sirkor1/imageboard/{name}@sha256:" + "b"*64
-            for name in ("api", "web", "migrator")},
-            run="https://github.com/sirkor1/ImageBoard/actions/runs/19",
-            schema=json.loads(Path("../release/migrations.json").read_text()))
-        raw = BytesIO()
-        with ZipFile(raw, "w") as archive:
-            archive.writestr("manifest.json", json.dumps(data))
-            archive.writestr("notes.md", "Описание")
-        run_data = dict(id=19, head_sha=data["sha"], head_branch="main", event="workflow_dispatch",
-                        path=".github/workflows/create-release.yml", conclusion="success", run_attempt=2)
-        artifact = dict(name="candidate-" + data["sha"] + "-2", id=77, expired=False)
-        with patch.object(api, "download", return_value=raw.getvalue()), \
-                patch.object(api, "request", side_effect=[run_data, {"artifacts": [artifact]}] * 2), \
-                patch.object(api, "ref", side_effect=[data["sha"], None, data["sha"], data["sha"]]):
-            self.assertEqual(api.bundle("19"), (data, "Описание"))
+    def source(self, previous=None):
+        from lab.build_source import Source
+        images = {name: f"ghcr.io/sirkor1/imageboard/{name}@sha256:" + "b"*64
+                  for name in ("api", "web", "migrator")}
+        return Source(images, "a"*40, previous=previous)
+
+    def test_conflict_cannot_become_own_reservation_on_retry(self):
+        from install import reserve
+        source = self.source()
+        api = source.api()
+        data, _ = api.bundle("19/2")
+        branch = "heads/release-candidates/" + data["version"]
+        state = dict(manifest=data)
+        source.refs[branch] = data["sha"]
+        for _ in range(2):
             with self.assertRaisesRegex(Blocked, "reserved_version"):
-                api.bundle("19")
-        for field in (dict(head_branch="x"), dict(conclusion="cancelled"), dict(id=18)):
-            with self.subTest(field=field), patch.object(api, "request", return_value=run_data | field), \
-                    self.assertRaisesRegex(Blocked, "candidate_run"):
-                api.bundle("19")
+                reserve(api, state, lambda: None)
+        self.assertFalse(source.writes)
+        del source.refs[branch]
+        reserve(api, state, lambda: None)
+        reserve(api, state, lambda: None)
+        self.assertEqual(len(source.writes), 1)
+        del source.refs[branch]
+        with self.assertRaisesRegex(Blocked, "reserved_version"):
+            reserve(api, state, lambda: None)
+
+    def test_install_publish_requires_unchanged_base_or_own_tag(self):
+        source = self.source("v1.2.2")
+        api = source.api()
+        data, _ = api.bundle("19")
+        api.reserve_install(data)
+        api.check_publish(data)
+        source.releases.append(dict(tag_name="v1.2.4", draft=False, prerelease=False, published_at="2026"))
+        with self.assertRaisesRegex(Blocked, "release_base_changed"):
+            api.check_publish(data)
+        source.releases[-1]["tag_name"] = data["version"]
+        with self.assertRaisesRegex(Blocked, "release_base_changed"):
+            api.check_publish(data)
+        source.refs["tags/" + data["version"]] = data["sha"]
+        api.check_publish(data)
+
+    def test_failed_install_requires_approved_retry_of_same_run(self):
+        from unittest.mock import patch, Mock
+        api = self.source().api()
+        state = dict(manifest={"version": "v1.0.0"}, main="a" * 40, request="id", dispatch=19)
+        failed = dict(id=19, display_title="Install v1.0.0 id", head_sha=state["main"],
+                      head_branch="main", event="workflow_dispatch", status="completed", conclusion="failure",
+                      run_attempt=1, path=".github/workflows/create-release.yml")
+        with patch.object(api, "request", return_value=failed) as request:
+            with self.assertRaisesRegex(Blocked, "release_failed"):
+                api.dispatch(None, state, Mock())
+            self.assertEqual(state["failed_attempt"], 1)
+            self.assertEqual(request.call_count, 1)
+        with patch.object(api, "request", side_effect=[
+                failed, {"jobs": [{"name": "install", "conclusion": "failure"}]}, {}, failed,
+                dict(failed, run_attempt=2, conclusion="success"),
+                {"jobs": [{"name": "install", "conclusion": "success"}]}]) as request, patch("promotion.time.sleep"):
+            self.assertTrue(api.dispatch(None, state, Mock(), retry=1))
+            self.assertEqual([c.args for c in request.call_args_list if "POST" in c.args],
+                             [("actions/runs/19/rerun-failed-jobs", "POST")])
+        with patch.object(api, "request", return_value=dict(failed, run_attempt=3)) as request:
+            with self.assertRaisesRegex(Blocked, "release_failed"):
+                api.dispatch(None, state, Mock(), retry=1)
+            self.assertEqual(request.call_count, 1)
+
+    def test_first_build_without_release_and_explicit_attempt(self):
+        source = self.source()
+        api = source.api()
+        data, notes = api.bundle("19/2")
+        self.assertEqual(api.bundle("19"), (data, notes))
+        self.assertEqual(data["version"], "v0.0.1")
+        self.assertEqual(data["build"]["attempt"], 2)
+        self.assertEqual(data["build"]["digest"], source.artifacts[0]["digest"])
+        self.assertFalse(source.writes)
+        api.reserve_install(data)
+        self.assertEqual(len(source.writes), 1)
+        with self.assertRaises(Blocked):
+            api.reserve_install(data)
+        api.reserve_install(data, retry=True)
+        self.assertEqual(len(source.writes), 1)
+        source.refs["heads/release-candidates/v0.0.1"] = "b" * 40
+        with self.assertRaises(Blocked):
+            api.reserve_install(data, retry=True)
+
+    def test_check_archive_attempt_and_all_reports_before_any_write(self):
+        for fault in ("wrong", "attempt", "foreign", "expired", "missing", "corrupt", "old", "report"):
+            source = self.source("v1.2.2")
+            if fault == "wrong":
+                source.run["id"] = 20
+            if fault == "attempt":
+                source.run["run_attempt"] = 3
+            if fault == "foreign":
+                source.run["head_repository"]["id"] = 42
+            if fault == "expired":
+                source.artifacts[-1]["expired"] = True
+            if fault == "missing":
+                source.artifacts.pop()
+            if fault == "corrupt":
+                source.files["actions/artifacts/71/zip"] += b"x"
+            if fault == "old":
+                source.run["path"] = ".github/workflows/create-release.yml"
+            if fault == "report":
+                source.artifacts[-1]["workflow_run"]["id"] = 1
+            with self.subTest(fault=fault), self.assertRaises(Blocked):
+                source.api().bundle("19/2")
+            self.assertFalse(source.writes)
+
+    def test_occupied_number_or_changed_base(self):
+        source = self.source("v1.2.2")
+        source.refs["heads/release-candidates/v1.2.3"] = "3"*40
+        api = source.api()
+        data, _ = api.bundle("19")
+        self.assertEqual(data["version"], "v1.2.4")
+        source.releases.clear()
+        with self.assertRaises(Blocked):
+            api.reserve_install(data)
+        self.assertFalse(source.writes)
 
     def test_wrong_dns_stops_before_api_call(self):
         from promotion import Promotion

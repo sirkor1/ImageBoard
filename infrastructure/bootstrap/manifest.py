@@ -96,7 +96,7 @@ EXCLUDED = {
     "infrastructure/bootstrap/lab/release_trial.py",
     "infrastructure/bootstrap/lab/status_trial.py",
     "infrastructure/bootstrap/lab/delivery_trial.py",
-    "infrastructure/bootstrap/lab/build_trial.py",
+    "infrastructure/bootstrap/lab/build_trial.py", "infrastructure/bootstrap/lab/build_source.py",
     "infrastructure/bootstrap/lab/actions_trial.py",
     "infrastructure/bootstrap/lab/matrix.py", "infrastructure/bootstrap/lab/matrix_host.py",
     "infrastructure/bootstrap/lab/matrix_client.py", "infrastructure/bootstrap/lab/Matrix.ps1",

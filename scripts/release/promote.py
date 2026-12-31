@@ -64,7 +64,13 @@ def download(artifact):
                                    timeout=60)
 
 
-def select(api, run_id, attempt):
+def build_identity(record, artifact):
+    return dict(id=record["run"], attempt=record["attempt"], artifact=artifact["id"],
+                migratorPlan=record["migratorPlan"], digest=artifact["digest"],
+                infrastructure=record["infrastructure"]["sha256"])
+
+
+def select(api, run_id, attempt, *, fetch=None):
     if not run_id:
         require(not attempt, "Для номера попытки укажите запуск")
         results = api.request("actions/workflows/build-candidate.yml/runs?event=push&branch=main&status=success&per_page=1")
@@ -81,13 +87,16 @@ def select(api, run_id, attempt):
     suffix = "-" + str(run["run_attempt"])
     names = [name, "stand-" + run["head_sha"] + suffix] + [
         s + "-results" + suffix for s in ("dotnet", "java-http", "web")]
-    require(all(k in items and not items[k]["expired"] and items[k]["size_in_bytes"] > 0 for k in names),
+    require(all(k in items and items[k]["expired"] is False and items[k]["size_in_bytes"] > 0
+                and items[k]["workflow_run"]["id"] == run["id"]
+                and items[k]["workflow_run"]["head_sha"] == run["head_sha"]
+                and re.fullmatch("sha256:[0-9a-f]{64}", items[k]["digest"]) for k in names),
             "Истёк срок хранения или нет обязательного отчёта")
     meta = items[name]
-    return unpack(meta, download(meta["id"]), run), meta, min(items[k]["expires_at"] for k in names)
+    return unpack(meta, (fetch or download)(number(meta["id"])), run), meta, min(items[k]["expires_at"] for k in names)
 
 
-def latest(api):
+def latest(api, *, initial=False):
     releases = []
     page = 1
     while True:
@@ -96,6 +105,8 @@ def latest(api):
         if len(batch) < 100:
             break
         page += 1
+    if initial and not releases:
+        return None
     require(releases, "Для первой установки требуется Install")
     version = max(releases, key=lambda x: x["published_at"])["tag_name"]
     require(re.fullmatch(VERSION, version, re.ASCII))
@@ -130,9 +141,7 @@ def plan(api, env):
     delivery = bundle.revision(bundle.payload(Path(__file__).resolve().parents[2]))
     data = dict(version=version, previousRelease=previous, sha=app, images=record["images"], run=run, delivery=delivery,
                 schema=schema, reports=record["url"], control=sha,
-                build=dict(id=record["run"], attempt=record["attempt"], artifact=artifact["id"],
-                           migratorPlan=record["migratorPlan"],
-                           digest=artifact["digest"], infrastructure=record["infrastructure"]["sha256"]))
+                build=build_identity(record, artifact))
     value = dict(manifest=data, notes=notes.strip() + "\n")
     require(len(json.dumps(value).encode()) < 40000, "Слишком длинные заметки")
     save(Path("plan.json"), value)

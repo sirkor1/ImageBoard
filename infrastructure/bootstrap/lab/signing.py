@@ -20,7 +20,7 @@ def token(message, *, scope="staging", workflow="create-release"):
     claims = dict(repository="sirkor1/ImageBoard", repository_id="1511668061",
                   workflow_ref=f"sirkor1/ImageBoard/.github/workflows/{workflow}.yml@refs/heads/main",
                   environment=scope, runner_environment="github-hosted", event_name="workflow_dispatch",
-                  run_id=message["run"], run_attempt="1", ref="refs/heads/main", sha=message["sha"],
+                  run_id=message["run"], run_attempt=message["attempt"], ref="refs/heads/main", sha=message["sha"],
                   iat=now - 60, nbf=now - 60, exp=now + 600, aud=audience(message), iss=ISSUER)
     signing = encode(b'{"alg":"RS256","kid":"lab"}') + "." + encode(json.dumps(claims).encode())
     signature = key.sign(signing.encode(), padding.PKCS1v15(), hashes.SHA256())

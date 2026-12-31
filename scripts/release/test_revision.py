@@ -88,7 +88,8 @@ class Revision(unittest.TestCase):
 
         items.append(artifact(41, "build-" + self.second + "-1", "build.json", record))
         for name in ("stand-" + self.second, "dotnet-results", "web-results", "java-http-results"):
-            items.append(dict(name=name + "-1", expired=False, size_in_bytes=13, expires_at="later"))
+            items.append(dict(name=name + "-1", expired=False, size_in_bytes=13, expires_at="later",
+                              workflow_run=dict(id=11, head_sha=self.second), digest="sha256:" + "a"*64))
         base = dict(tag_name="v0.1.1", draft=False, prerelease=False, published_at="2026")
         routes = {"actions/runs/11/attempts/1": run, "releases?per_page=100&page=1": [base],
                   "actions/runs/11/artifacts?per_page=100": dict(total_count=5, artifacts=items)}

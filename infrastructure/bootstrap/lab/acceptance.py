@@ -10,6 +10,7 @@ import yaml
 from lab.trial import access, boot, credentials, connected, keys, report, denied, run
 from lab.boot import LAB, PROFILE, KEYS, command, ssh_key
 from lab.registry import issue, registry
+from lab.build_source import Source
 from lab.services import prepare_images
 from lab.signing import token
 from promotion import Promotion
@@ -35,7 +36,7 @@ def setup(owner_key=None):
     return settings
 
 
-def deliver(app, journal, persist):
+def deliver(app, journal, persist, *, attempt="1"):
     # Отдельный клиент staging, без закрытого ключа оператора.
     address = access.VPN[app.name]
     command("ip", "link", "add", "staging", "type", "wireguard")
@@ -52,7 +53,7 @@ def deliver(app, journal, persist):
         ssh = ["ssh", "-T", "-F", "/dev/null", "-b", "10.20.0.3", "-i", KEYS / "release",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={hosts}",
                "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "ib_release@" + address, "imageboard"]
-        message = dict(operation="install", target="staging", run="166", sha=SHA, attempt="1",
+        message = dict(operation="install", target="staging", run="166", sha=SHA, attempt=attempt,
                        request=journal["request"])
         message["oidc"] = token(message)
         bad = {**message, "oidc": "invalid"}
@@ -84,12 +85,67 @@ fi
         return result
 
 
-def main(owner_key=None, *, app_cpus=2):
+def retry_failed(profile):
+    """Ответ потерян после успешной проверки APP. Повторяем только упавший install."""
+    from install import release
+    from operations import Blocked
+    journal = json.loads((PROFILE / "state/install.json").read_text())
+    settings = yaml.safe_load((PROFILE / "install.yml").read_text())
+    api = Promotion("synthetic")
+    path = "actions/runs/166"
+    failed = dict(id=166, run_attempt=1, head_sha=journal["main"], head_branch="main", event="workflow_dispatch",
+                  path=".github/workflows/create-release.yml", status="completed", conclusion="failure",
+                  display_title=f"Install {journal['manifest']['version']} {journal['request']}")
+    posts = []
+
+    def respond(url, method="GET"):
+        if method == "POST":
+            assert not posts and url == path + "/rerun-failed-jobs"
+            posts.append(url)
+            assert deliver(app, journal, lambda: None, attempt="2")
+            return {}
+        if url == path:
+            return dict(failed, run_attempt=2, conclusion="success") if posts else failed
+        assert url == path + ("/jobs" if posts else "/attempts/1/jobs")
+        return {"jobs": [dict(name="install", conclusion="success" if posts else "failure")]}
+
+    before = snapshot(profile), keys()
+    with connected(profile) as machines:
+        app = next(m for m in machines if m.name == "APP-01")
+        api.request = respond
+        try:
+            api.dispatch(app, journal, lambda: None)
+        except Blocked as exc:
+            assert str(exc) == "release_failed" and not posts
+        else:
+            raise AssertionError("Не обнаружен отказ задания")
+        assert release(app, settings, journal, api, lambda: None, retry=1)
+    assert len(posts) == 1 and before == (snapshot(profile), keys())
+    print("OK повтор только install того же запуска после потери ответа, без второй записи в истории")
+
+
+def main(owner_key=None, *, app_cpus=2, first_build=False):
     profile = boot(app_cpus=app_cpus)
     credentials(profile)
     setup(owner_key)
-    data = dict(version="v1.2.3", sha=SHA, images=registry(), run="local",
-                schema=json.loads(Path("../release/migrations.json").read_text()))
+    images = registry()
+    source = Source(images, SHA)
+    if first_build:
+        profile["release"] = "19/2"
+        (PROFILE / "profile.yml").write_text(yaml.safe_dump(profile))
+    else:
+        import hashlib
+        version = profile["release"]
+        source.refs["tags/" + version] = SHA
+        data = dict(version=version, sha=SHA, images=images, run="local",
+                    schema=json.loads(Path("../release/migrations.json").read_text()))
+        files = {"manifest.json": data, "verification.json": dict(result="verified", actualVersion=version)}
+        assets = []
+        for key, (name, value) in enumerate(files.items(), 1):
+            raw = json.dumps(value).encode()
+            source.files[f"releases/assets/{key}"] = raw
+            assets.append(dict(id=key, name=name, digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        source.releases.append(dict(tag_name=version, draft=False, prerelease=False, assets=assets))
     apply = access.Machine.apply_role
 
     def offline(node, phase, **kwargs):
@@ -99,21 +155,33 @@ def main(owner_key=None, *, app_cpus=2):
             prepare_images(node)
 
     with patch.object(Promotion, "preflight", return_value=SHA), \
-            patch.object(Promotion, "bundle", return_value=(data, None)) as bundle, \
+            patch.object(Promotion, "request", side_effect=source.request), \
+            patch.object(Promotion, "download", side_effect=source.files.__getitem__) as download, \
             patch.object(Promotion, "dispatch", side_effect=deliver) as dispatch, \
             patch.object(access.Machine, "apply_role", offline):
-        assert report(profile, True)["result"] == "partial"
+        plan = report(profile, True)
+        assert plan["result"] == "partial" and not source.writes
+        if first_build:
+            assert plan["release"] == "v0.0.1" and plan["build"]["attempt"] == 2
         assert not keys()
         first = report(profile)
         assert first["result"] == "verified" and first["backup"] == "awaiting_first_night"
         print("OK Install", first["version"], first["backup"], flush=True)
+        if first_build:
+            assert source.api().bundle("v0.0.1")[0]["build"] == plan["build"]
+            assert not source.releases[-1]["draft"] and len(source.releases) == 1
+            print("OK Build Candidate, резерв, первый тег и два проверенных вложения", flush=True)
+        calls = download.call_count, source.writes.copy()
         before = snapshot(profile), keys()
         second = report(profile)
         assert second["result"] == "verified" and not second["changes"]
         assert before == (snapshot(profile), keys())
-        assert bundle.call_count == 2 and dispatch.call_count == 1  # План и запуск, затем локальный журнал.
+        assert calls == (download.call_count, source.writes) and dispatch.call_count == 1
         print("OK повтор без перевыпуска, перезапуска, смены томов, ключей и выгрузки")
+
+    if first_build:
+        retry_failed(profile)
 
 
 if __name__ == "__main__":
-    main()
+    main(first_build=True)

@@ -125,6 +125,7 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
         if domain == "example.org" or domain.endswith(".example.org"):
             raise Blocked("example_domain")
         complete = selection = None
+        approve_access = confirm_access
         if mode == "Install" and (INPUT / "install.yml").exists():
             from install import install
             from promotion import Promotion, settings_valid
@@ -140,13 +141,28 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
             require(not journal.is_symlink(), "install_state")
             try:
                 package = None if journal.exists() else api.bundle(str(profile["release"]))
-                data = json.loads(journal.read_text())["manifest"] if package is None else package[0]
+                saved = json.loads(journal.read_text()) if package is None else None
+                data = saved["manifest"] if saved is not None else package[0]
+                if package is not None and package[1] is not None:
+                    require(data["control"] == main, "approved_main_changed")
                 selection = dict(version=data["version"], sha=data["sha"], main=main,
                                  digest=fingerprint(data), peer=settings["release_peer"],
                                  ssh=settings["release_ssh"], recipient=settings["recipient"],
                                  staging=settings.get("enable_releases", False))
+                if not str(profile["release"]).startswith("v") and "build" in data:
+                    selection["build"] = data["build"]
+                if saved and not saved.get("released") and saved.get("failed_attempt") and (
+                        saved["failed_attempt"] != saved.get("rerun_requested")):
+                    selection["retry"] = dict(run=saved["dispatch"], attempt=saved["failed_attempt"])
             except (OSError, KeyError, ValueError):
                 raise Blocked("release_manifest") from None
+
+            def approve_access(report):
+                if not confirm_access(report):
+                    return False
+                if package is not None and package[1] is not None:
+                    require(api.bundle(str(profile["release"])) == package, "stale_install_build")
+                return True
 
             def complete(lock, machines, report):
                 return install(STATE, lock, machines, profile, report, settings, api, main, files, package)
@@ -163,7 +179,7 @@ def run(profile: dict, mode: str, node: str | None, plan_only: bool, *, example=
                                     retire=trust == "retire")
                 return reconcile(machines, STATE, files, plan_only, confirm_reconcile, installed, lock)
         return configure(INPUT, STATE, hosts, configs, inventory, mode, node, profile,
-                         fingerprint(files), plan_only, confirm_access, facts, complete, selection, policy)
+                         fingerprint(files), plan_only, approve_access, facts, complete, selection, policy)
     elif not example:
         facts = inspect_hosts(profile, hosts, configs, domain, mode)
     code = fingerprint(files)

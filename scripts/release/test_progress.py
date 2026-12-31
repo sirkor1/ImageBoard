@@ -26,6 +26,30 @@ class ReleaseProgress(unittest.TestCase):
         save(self.folder / "manifest.json", self.data)
         (self.folder / "notes.md").write_text("private-input")
 
+    def test_initial_retry_after_cold_https_verifies_same_pair_without_new_ddl(self):
+        save(self.state / "attempt.json", self.data)
+        save(self.state / "initial.json", deploy.digest(self.data["schema"]))
+        save(self.state / "schema.json", self.data["schema"])
+        ids = {"api": "first", "web": "second"}
+        observed = {k:dict(ref=self.data["images"][k], id=ids[k], status="running") for k in ids}
+        with patch.object(deploy, "preflight", return_value=ids), \
+                patch.object(deploy, "actual", return_value=observed), \
+                patch.object(deploy, "current", return_value=self.data["schema"]), \
+                patch.object(deploy, "install") as install, patch.object(deploy, "confirm", return_value=observed):
+            for _ in range(2):
+                deploy.finish_install(self.root, self.data, "registry", self.data["schema"])
+            install.assert_not_called()
+            self.assertEqual(deploy.read(self.state / "current.json"), self.data)
+            proof = deploy.read(self.state / "installation.json")
+            self.assertEqual([json.loads(s) for s in (self.state / "events.jsonl").read_text().splitlines()], [proof])
+            save(self.state / "uncertain.json", {})
+            with self.assertRaises(ValueError):
+                deploy.finish_install(self.root, self.data, "registry", self.data["schema"])
+            (self.state / "uncertain.json").unlink()
+            save(self.state / "attempt.json", dict(self.data, version="v0.9.9"))
+            with self.assertRaises(ValueError):
+                deploy.finish_install(self.root, self.data, "registry", self.data["schema"])
+
     def test_strict_read_only_status(self):
         msg = dict(oidc="test", operation="status", target="staging", sha="a"*40, run="7",
                    attempt="1", query="157")

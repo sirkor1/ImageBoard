@@ -135,13 +135,14 @@ function Invoke-Matrix {
             Invoke-Scenario Reconcile repeat
         }
         Invoke-Fixture "lose-$target"
-        Invoke-Scenario Replace before $target -Plan -Owner:$database
+        $ownerKey = $target -in 'APP-01','DB-01'
+        Invoke-Scenario Replace before $target -Plan -Owner:$ownerKey
         if ($database) {
             Invoke-Scenario Replace data-cut $target -Owner
             Invoke-Fixture paused
             Invoke-Scenario Replace resume $target
         } else {
-            Invoke-Scenario Replace apply $target
+            Invoke-Scenario Replace apply $target -Owner:$ownerKey
         }
         Invoke-Fixture $target
         Invoke-Scenario Replace repeat $target

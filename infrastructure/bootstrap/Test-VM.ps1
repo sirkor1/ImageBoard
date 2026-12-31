@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param([switch]$Install, [switch]$Reconcile, [switch]$Replace, [switch]$RestoreDB,
-      [switch]$BackupOnly, [switch]$Matrix, [string]$CandidateZip, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
+      [switch]$BackupOnly, [switch]$Matrix, [ValidateNotNullOrEmpty()][string]$CandidateZip, [switch]$Actions, [switch]$Schema, [switch]$ReleaseOnly, [switch]$RotateOnly, [switch]$PreviewOnly, [switch]$ContinuityOnly, [switch]$Cached,
       [ValidatePattern('^ib-lab:[a-zA-Z0-9._-]+$')][string]$CachedLab = 'ib-lab:166')
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName

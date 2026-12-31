@@ -25,6 +25,14 @@ from manifest import APP, DB, MON
 EXCHANGE = Path("/exchange")
 FIXTURES = EXCHANGE / "fixtures"
 LAST = LAB / "last.json"
+ORIGINAL = LAB / "session.json"
+
+
+def original_probe():
+    probe = replace.read_state(ORIGINAL)
+    assert replace.read_state(PROFILE / "state/recovery.json")["probe"] == probe, "Подмена сессии или курсора"
+    recovery.check_probe("lab.invalid", probe)
+    return probe
 
 
 def serve():
@@ -42,7 +50,8 @@ def serve():
     profile["release"] = source.selection
     (PROFILE / "profile.yml").write_text(yaml.safe_dump(profile))
     (LAB / "published.json").write_text(json.dumps(data))
-    print("OK Build Candidate", source.selection, data["sha"], data["build"]["digest"], flush=True)
+    label = "ZIP GitHub" if "LAB_CANDIDATE" in os.environ else "локальная сборка"
+    print("OK Build Candidate", label, source.selection, data["sha"], data["build"]["digest"], flush=True)
     external = FIXTURES / "external"
     (external / "demo/keys").mkdir(parents=True)
     for name in ("lab.invalid.crt", "lab.invalid.key", "ghcr.io.crt", "issuer",
@@ -159,8 +168,7 @@ def releases(*, after_loss=False):
     from lab import actions_trial, release_trial as trial, status_trial
     actions_trial.issuer()
     entries = {}
-    probe = replace.read_state(PROFILE / "state/recovery.json")["probe"]
-    recovery.check_probe("lab.invalid", probe)
+    probe = original_probe()
     with status_trial.github(entries), connected() as nodes:
         app = nodes[APP]
         commits = trial.source(app, third=after_loss)
@@ -197,7 +205,7 @@ def rotated():
     rotation_trial.login_states(1)
     rotation_trial.refused_login(previous.read_text().splitlines())
     previous.unlink()
-    recovery.check_probe("lab.invalid", replace.read_state(PROFILE / "state/recovery.json")["probe"])
+    original_probe()
     measure("rotation")
     print("OK прежний пароль PostgreSQL отклонён, сохранена сессия", flush=True)
 
@@ -212,7 +220,10 @@ def adopt():
     folder = LAB / "existing"
     (folder / "keys").mkdir(parents=True)
     (folder / "state").mkdir()
-    shutil.copyfile(PROFILE / "inventory.yml", folder / "inventory.yml")
+    journal = replace.read_state(PROFILE / "state/install.json")
+    inventory = replace.read_state(PROFILE / "state/actions.json")["inventory"]
+    assert inventory["all"]["vars"]["profiles"]["demo"]["db_volume"] == journal["db_volume"]
+    (folder / "inventory.yml").write_text(yaml.safe_dump(inventory))
     pins = dict(peers=policy["peers"], nodes={})
     with connected() as nodes:
         for name, machine in nodes.items():
@@ -223,6 +234,13 @@ def adopt():
             key = folder / "keys" / host["key"]
             key.write_text(machine.keys["ssh"])
             key.with_suffix(".sudo").write_text(machine.keys["password"])
+        pins["nodes"][APP]["extra"] = {"10.20.0.3/32": run.read_yaml(PROFILE / "install.yml")["release_peer"]}
+        # У прежнего контроллера DVP-151 идентификаторы хранились отдельно от профиля ПК.
+        import shlex
+        for role in ("application", "monitoring"):
+            target = "/srv/ib-control/secrets/demo/" + role
+            inspect(nodes[APP], f"mkdir -p {target} && echo {shlex.quote(journal['id'])} > {target}/revision",
+                    "legacy_revision")
         for name, value in (("adoption", pins), ("profile", old)):
             (folder / (name + ".yml")).write_text(yaml.safe_dump(value))
         assert maintenance.execute(old, folder, plan=True)["result"] == "planned"
@@ -230,6 +248,7 @@ def adopt():
         result = maintenance.execute(old, folder, consent=lambda _: False)
         assert not result["changes"] and result["result"] == "verified"
         assert {file.name for file in (folder / "state").iterdir()} == {"adoption.json", "actions.json"}
+    original_probe()
     measure("repeat")
     print("OK Reconcile без журнала Install, повтор без изменений", flush=True)
 
@@ -260,8 +279,7 @@ def verify(case):
         replacement.old_receiver_denied((LAB / "old_receiver").read_text())
     if case in ROLES:
         assert (DISKS / (case + ".raw")).is_file()
-        probe = replace.read_state(PROFILE / "state/recovery.json")["probe"]
-        recovery.check_probe("lab.invalid", probe)
+        probe = original_probe()
         if case == DB:
             point = json.loads((LAB / "point.json").read_text())
             with connected() as nodes:
@@ -285,6 +303,9 @@ def exercise(pc, case):
     if case == "handover":
         handover()
     elif case == "enable":
+        with ORIGINAL.open("x") as handle:
+            json.dump(replace.read_state(PROFILE / "state/recovery.json")["probe"], handle)
+        original_probe()
         path = directory / "install.yml"
         path.write_text(yaml.safe_dump(dict(run.read_yaml(path), enable_releases=True)))
     elif case == "publish":
@@ -297,6 +318,8 @@ def exercise(pc, case):
     elif case == "adopt":
         adopt()
     elif case == "checkpoint":
+        probe = original_probe()
+        recovery.request("lab.invalid", "posts", probe["cookie"], dict(communityId=None, text="Перед копией"))
         (LAB / "checkpoint.json").write_text(json.dumps(restore.checkpoint()))
     elif case == "paused":
         assert (FIXTURES / "gate").read_text().startswith("replace-")

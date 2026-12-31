@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from candidate import PREFIX, VERSION
 from deploy import locked, prepare, release, request_path
 from images import validate
-from identity import authenticate, check_active_run, configuration_confirmed, credential_scope
+from identity import OWNER_ID, authenticate, check_active_run, configuration_confirmed, credential_scope
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
@@ -98,9 +98,12 @@ def check_policy(env, branches, *, worker=False):
     approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
     if worker and approvals:
         raise PolicyError("Повторное подтверждение вне approval")
-    if not worker and (len(approvals) != 1 or not isinstance(approvals[0], list) or not approvals[0]
-                       or not all(isinstance(entry, dict) for entry in approvals[0])):
-        raise PolicyError("Нужно правило с обязательным подтверждением")
+    if not worker:
+        match approvals:
+            case [[{"type": "User", "reviewer": {"id": reviewer}}]] if reviewer == OWNER_ID:
+                pass
+            case _:
+                raise PolicyError("Нужно обязательное подтверждение владельца")
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
     if (env.get("can_admins_bypass") is not False

@@ -6,7 +6,7 @@ import sys
 import time
 from urllib.error import HTTPError
 
-from identity import ApprovalExpired, deadline, job_deadline
+from identity import ApprovalExpired, OWNER_ID, check_active_run, combined, job_deadline, job_history
 from publish import GitHub
 from remote import check_environment
 
@@ -65,7 +65,8 @@ def approval(read, env, *, standalone=False):
     check_environment("approval")
     history = fetch(read, path + "/approvals")
     decisions = [row for row in history if any(item["name"] == "approval" for item in row["environments"])]
-    require(decisions and all(d["state"] == "approved" for d in decisions),
+    require(decisions and all(d["state"] == "approved" and d.get("user", {}).get("id") == OWNER_ID
+                              for d in decisions),
             "Нет подтверждения approval. Проверьте защиту окружения")
 
 
@@ -73,19 +74,15 @@ def authorize(read, env, now, *, standalone=False):
     path = context(env, standalone)
     run = fetch(read, path)
     workflow = operation_workflow(env["IB_DECISION"]) if standalone else "create-release"
-    required = dict(id=int(env["GITHUB_RUN_ID"]), path=f".github/workflows/{workflow}.yml",
-                    event="workflow_dispatch", head_branch="main", head_sha=env["GITHUB_SHA"],
-                    run_attempt=int(env["GITHUB_RUN_ATTEMPT"]), status="in_progress")
-    require(all(run.get(k) == v for k, v in required.items()))
-    batch = fetch(read, path + "/jobs?filter=all&per_page=100")
-    if standalone:
-        return job_deadline(batch, run["id"], run["head_sha"], env["IB_DECISION"], now)
-    if env.get("IB_PHASE") == "deploy" and int(env["GITHUB_RUN_ATTEMPT"]) > 1:
+    check_active_run(dict(run=env["GITHUB_RUN_ID"], sha=env["GITHUB_SHA"], attempt=env["GITHUB_RUN_ATTEMPT"]),
+                     workflow, run)
+    history = job_history(lambda p: fetch(read, p), run["id"], run["run_attempt"])
+    if not standalone and env.get("IB_PHASE") == "deploy" and run["run_attempt"] > 1:
         restore = "restore-configuration-" + env["IB_CANDIDATE"]
-        require(batch["total_count"] == len(batch["jobs"]) and not any(
-            row["name"].startswith(restore) and row["conclusion"] != "skipped" for row in batch["jobs"]),
+        require(not any(row["name"].startswith(restore) and row["conclusion"] != "skipped" for row in history),
             "Обнаружен возврат настроек. Сверьте Release Status и согласуйте новый план")
-    return deadline(batch, run["id"], run["head_sha"], env["IB_CANDIDATE"], env["IB_APPROVED"], now)
+    name = env["IB_DECISION"] if standalone else "release-approved-" + combined(env["IB_CANDIDATE"], env["IB_APPROVED"])
+    return job_deadline(history, run["head_sha"], name, now)
 
 
 def main(mode, env):

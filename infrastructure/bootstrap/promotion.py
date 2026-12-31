@@ -16,7 +16,7 @@ from operations import Blocked
 
 sys.path.insert(0, str(ROOT / "scripts/release"))
 from candidate import PREFIX, VERSION, next_version
-from identity import ApprovalExpired, job_deadline
+from identity import ApprovalExpired, job_deadline, job_history
 from images import validate
 from publish import GitHub
 from remote import REPO, REGISTRY, RELEASE_SCOPES, check_policy
@@ -251,9 +251,9 @@ class Promotion(GitHub):
                     require([j["name"] for j in jobs if j["conclusion"] not in ("skipped", "success")]
                             == ["install"] and any(j["name"] == "install" and j["conclusion"] == "failure"
                                                   for j in jobs), "release_skipped")
-                    history = self.request(path + "/jobs?filter=all&per_page=100")
                     try:
-                        job_deadline(history, journal["dispatch"], journal["main"],
+                        history = job_history(self.request, journal["dispatch"], attempt)
+                        job_deadline(history, journal["main"],
                                      "install-approved-" + request, time.time())
                         repeat = "/rerun-failed-jobs"
                     except ApprovalExpired:

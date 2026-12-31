@@ -21,14 +21,15 @@ class ReleaseProgress(unittest.TestCase):
         save(folder / "verification.json", dict(result="verified", run=self.data["run"]))
         save(state / "current.json", dict(self.data, build={"id": 11}))
         save(state / "pending-release.json", dict(run=self.data["run"], version=self.data["version"], plan=plan))
-        job = dict(run_id=157, name="configuration-confirmed-" + plan, conclusion="skipped")
+        job = dict(id=1, run_attempt=1, run_id=157, name="configuration-confirmed-" + plan, conclusion="skipped")
         with patch.object(remote, "public", return_value=dict(total_count=1, jobs=[job])):
             result = remote.status(self.root, "157")
             self.assertEqual((result["stage"], result["next"]), ("configuration_pending", "retry_confirmation"))
             job["conclusion"] = "success"
             self.assertEqual(remote.status(self.root, "157")["next"], "publish")
             job["run_id"] = 158
-            self.assertEqual(remote.status(self.root, "157")["next"], "retry_confirmation")
+            with self.assertRaises(ValueError):
+                remote.status(self.root, "157")
 
     def test_status_tracks_mon_receipt_for_release_and_rollback(self):
         ack = self.root / "ack"

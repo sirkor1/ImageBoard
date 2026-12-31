@@ -9,6 +9,7 @@ import time
 import deploy
 from candidate import VERSION, require_main
 from images import validate
+from identity import job_history
 from schema import compatible, digest, read, save
 
 
@@ -33,10 +34,10 @@ def cancel_verified(root, data, repository, run, request, recovery, github):
             and origin["event"] == "workflow_dispatch" and origin["head_branch"] == "main"
             and origin["head_sha"] == active["control"] and origin["status"] == "completed"
             and origin["conclusion"] in ("failure", "cancelled", "timed_out"))
-    jobs = github(f"actions/runs/{number}/jobs?filter=all&per_page=100")
-    require(jobs["total_count"] == len(jobs["jobs"]) and not any(
+    jobs = job_history(github, number, origin["run_attempt"])
+    require(not any(
         job["name"] == "configuration-confirmed-" + request["plan"] and job["conclusion"] == "success"
-        for job in jobs["jobs"]))
+        for job in jobs))
     previous = read(state / "current.json")
     if not recovery:
         require(previous == active and not (root / "switch.json").exists())

@@ -197,7 +197,7 @@ class InstallTests(unittest.TestCase):
         from datetime import datetime, timezone
         from time import time
         for age, endpoint in ((60, "rerun-failed-jobs"), (7200, "rerun")):
-            job = dict(name="install-approved-id", run_id=19, head_sha=state["main"], conclusion="success",
+            job = dict(id=1, name="install-approved-id", run_id=19, head_sha=state["main"], conclusion="success",
                        run_attempt=1, completed_at=datetime.fromtimestamp(time()-age, timezone.utc).isoformat())
             with self.subTest(age=age), patch.object(api, "request", side_effect=[
                     failed, {"jobs": [{"name": "install", "conclusion": "failure"}]},
@@ -278,7 +278,7 @@ class InstallTests(unittest.TestCase):
         from promotion import Promotion
         from unittest.mock import patch
         api = Promotion("test")
-        env = dict(can_admins_bypass=False, protection_rules=[dict(type="required_reviewers", reviewers=[{}])],
+        env = dict(can_admins_bypass=False, protection_rules=[dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])],
                    deployment_branch_policy={"custom_branch_policies": True})
         branches = dict(total_count=1, branch_policies=[dict(type="branch", name="main")])
         with patch("promotion.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("192.0.2.1", 443))]):

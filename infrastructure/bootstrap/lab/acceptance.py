@@ -110,7 +110,7 @@ def retry_failed(profile, *, expired=False):
     posts = []
     from datetime import datetime, timezone, timedelta
     issued = datetime.now(timezone.utc) - timedelta(hours=3 if expired else 0)
-    decision = dict(name="install-approved-" + journal["request"], run_id=166, head_sha=journal["main"],
+    decision = dict(id=1, name="install-approved-" + journal["request"], run_id=166, head_sha=journal["main"],
                     conclusion="success", run_attempt=1, completed_at=issued.isoformat())
 
     def respond(url, method="GET"):

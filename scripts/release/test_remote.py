@@ -71,7 +71,7 @@ class Remote(unittest.TestCase):
 
     def test_before_switch_requires_the_four_existing_protections(self):
         protected = dict(can_admins_bypass=False, protection_rules=[
-            dict(type="required_reviewers", reviewers=[{"type": "User"}])],
+            dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])],
             deployment_branch_policy=dict(custom_branch_policies=True))
         branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
         with patch("sys.argv", ["check_environments.py", "--before-switch"]), \
@@ -99,7 +99,7 @@ class Remote(unittest.TestCase):
         env = dict(can_admins_bypass=False, protection_rules=[],
                    deployment_branch_policy={"custom_branch_policies": True})
         branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
-        reviewed = dict(env, protection_rules=[dict(type="required_reviewers", reviewers=[{"type": "User"}])])
+        reviewed = dict(env, protection_rules=[dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])])
         for scope in ("infra-plan", "infra-apply", "staging", "approval"):
             good, bad = (reviewed, env) if scope == "approval" else (env, reviewed)
             with self.subTest(scope=scope), patch.object(remote, "public", side_effect=[good, branch, bad, branch]):
@@ -111,7 +111,11 @@ class Remote(unittest.TestCase):
         branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
         for rules in ({}, None, [None], [dict(type="required_reviewers")],
                       [dict(type="required_reviewers", reviewers=[])],
-                      [dict(type="required_reviewers", reviewers="user")]):
+                      [dict(type="required_reviewers", reviewers="user")],
+                      [dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=42))])],
+                      [dict(type="required_reviewers", reviewers=[dict(type="Team", reviewer=dict(id=192714948))])],
+                      [dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948)),
+                                                                  dict(type="User", reviewer=dict(id=42))])]):
             env = dict(can_admins_bypass=False, protection_rules=rules,
                        deployment_branch_policy={"custom_branch_policies": True})
             for worker in (True, False):
@@ -213,7 +217,7 @@ class Remote(unittest.TestCase):
 
     def test_environment_requires_review_no_bypass_and_only_main(self):
         env = dict(can_admins_bypass=False, protection_rules=[
-            dict(type="required_reviewers", reviewers=[{"type": "User"}])],
+            dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])],
             deployment_branch_policy={"custom_branch_policies": True})
         branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
         remote.check_policy(env, branch)

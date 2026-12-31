@@ -290,7 +290,7 @@ def release_permit():
                 entries[status_trial.PREFIX+url] = dict(status_trial.run_record(context, "create-release"),
                                                        id=int(run_id))
                 entries[status_trial.PREFIX+url+"/approvals"] = [
-                    dict(state="approved", environments=[dict(name="approval")])]
+                    dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
 
                 def read(path):
                     return entries[status_trial.PREFIX+path]

@@ -212,9 +212,9 @@ class Recovery(unittest.TestCase):
         self.new.update(build={"id": 7}, control="e"*40, previousRelease=self.live["version"])
         self.prepare(self.new)
         plan = read(self.pending)["plan"]
-        source = dict(id=11, status="completed", conclusion="cancelled", head_branch="main", head_sha="e"*40,
+        source = dict(id=11, run_attempt=1, status="completed", conclusion="cancelled", head_branch="main", head_sha="e"*40,
                       path=".github/workflows/create-release.yml", event="workflow_dispatch")
-        job = dict(run_id=11, run_attempt=1, name="configuration-confirmed-" + plan, conclusion="skipped")
+        job = dict(id=1, run_id=11, run_attempt=1, name="configuration-confirmed-" + plan, conclusion="skipped")
         api = {"releases/latest": dict(tag_name="v1.0.0"), "actions/runs/11": source,
                "actions/runs/11/jobs?filter=all&per_page=100":
                dict(total_count=1, jobs=[job])}

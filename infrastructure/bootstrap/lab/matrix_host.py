@@ -96,7 +96,10 @@ systemctl is-enabled --quiet imageboard-backup.timer""", "timer")
         if point.exists():
             expected = json.loads(point.read_text())
             assert restore_db.stamp(nodes[DB]) == expected["last_attempt_at"]
-            assert inspect(nodes[MON], f"ls -1 {restore.ARCHIVES}", "archive") == expected["archive"]
+            name = inspect(nodes[MON], f"ls -1 {restore.ARCHIVES}", "archive")
+            assert name == expected["archive"]
+            digest = inspect(nodes[MON], f"cd {restore.ARCHIVES} && sha256sum -- *.dump.age", "archive_hash")
+            assert digest == f"{name[20:84]}  {name}", "Повреждён архив MON"
         else:
             inspect(nodes[DB], "test ! -e /var/lib/imageboard-last-dump", "no_dump")
             inspect(nodes[MON], f'test -z "$(ls -A {restore.ARCHIVES})"', "no_archive")
@@ -295,6 +298,49 @@ test "$prior" = "$(cat /var/lib/imageboard-last-dump)" """,
     measure(case)
 
 
+def direct_after_loss():
+    """На сменных узлах прерываем реальный Apply сразу после остановки старой пересылки."""
+    from unittest.mock import patch
+    from lab import actions_trial as jobs, maintenance
+    import reconcile
+
+    context = dict(jobs.CONTEXT, workflow="infrastructure", candidate="", run="1621")
+    jobs.pristine(context=context)
+    jobs.wrong_job(context=context)
+    jobs.drift()
+    before = snapshot()
+    plan = jobs.invoke(context=context)
+    targets = [(DB, "ib-telemetry", "stop"), (MON, "collector", "recreate"), (APP, "ib-telemetry", "recreate")]
+    assert maintenance.targets(plan) == targets
+    jobs.interrupted(context=context)
+    change = reconcile.apply_change
+
+    def stop_after_db(nodes, item, facts, desired, phase):
+        assert (item["node"], item["unit"], phase) == (DB, "forward", "apply")
+        change(nodes, item, facts, desired, phase)
+        raise run.Blocked("lab_after_db")
+
+    with patch.object(reconcile, "apply_change", stop_after_db):
+        trial.denied(lambda: jobs.invoke(plan["fingerprint"], context=context), "lab_after_db")
+    jobs.assert_revoked()
+    assert not compare(before, snapshot())
+    with connected() as nodes:
+        inspect(nodes[DB], "test $(docker inspect -f '{{.State.Status}}' obsolete-telemetry) = exited", "stopped")
+    print("OK после остановки пересылки на DB доступ отозван, перезапусков нет", flush=True)
+
+    trial.denied(lambda: jobs.invoke(plan["fingerprint"], context=context), "stale_plan")
+    retry = dict(context, run="1622")
+    remaining = jobs.invoke(context=retry)
+    assert maintenance.targets(remaining) == targets[1:]
+    result = jobs.invoke(remaining["fingerprint"], context=retry)
+    assert result["result"] == "verified" and maintenance.targets(result) == targets[1:]
+    assert compare(before, snapshot()) == [APP + "/ib-telemetry", MON + "/collector"]
+    jobs.assert_revoked()
+    jobs.pristine(context=retry)
+    original_probe()
+    print("OK на сменных узлах применён остаток плана, проверены сигнал, архив и сессия", flush=True)
+
+
 def exercise(pc, case):
     assert pc in ("a", "b") and not Path("/sys/class/net/eth0").exists()
     os.environ["SSL_CERT_FILE"] = str(LAB / "lab.invalid.crt")
@@ -317,6 +363,8 @@ def exercise(pc, case):
         releases(after_loss=True)
     elif case == "adopt":
         adopt()
+    elif case == "direct":
+        direct_after_loss()
     elif case == "checkpoint":
         probe = original_probe()
         recovery.request("lab.invalid", "posts", probe["cookie"], dict(communityId=None, text="Перед копией"))

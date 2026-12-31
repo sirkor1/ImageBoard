@@ -52,6 +52,47 @@ class Remote(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote.parse(data["target"], "imageboard", encoded(data))
 
+    def test_preflight_covers_release_environments_and_reports_missing_workers(self):
+        names = ["staging", "infra-plan", "infra-apply", "release-plan", "release-approval",
+                 "release-apply", "release-staging"]
+
+        def check_profile(scope):
+            if scope == "release-plan":
+                raise KeyError("missing")
+
+        with patch("sys.argv", ["check_environments.py"]), \
+                patch.object(check_environments, "check_environment", side_effect=check_profile) as check:
+            self.assertEqual(check_environments.main(), 1)
+            self.assertEqual([call.args[0] for call in check.call_args_list], names)
+            check.reset_mock()
+            check.side_effect = None
+            with patch("sys.argv", ["check_environments.py", "--production"]):
+                self.assertEqual(check_environments.main(), 0)
+                self.assertEqual([call.args[0] for call in check.call_args_list], names + ["production"])
+
+    def test_release_workers_do_not_ask_for_a_second_approval(self):
+        env = dict(can_admins_bypass=False, protection_rules=[],
+                   deployment_branch_policy={"custom_branch_policies": True})
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        reviewed = dict(env, protection_rules=[dict(type="required_reviewers", reviewers=[{"type": "User"}])])
+        for scope in ("release-plan", "release-apply", "release-staging", "release-approval"):
+            good, bad = (reviewed, env) if scope == "release-approval" else (env, reviewed)
+            with self.subTest(scope=scope), patch.object(remote, "public", side_effect=[good, branch, bad, branch]):
+                remote.check_environment(scope)
+                with self.assertRaises(ValueError):
+                    remote.check_environment(scope)
+
+    def test_missing_or_invalid_reviewer_data_is_not_a_valid_policy(self):
+        branch = dict(total_count=1, branch_policies=[dict(name="main", type="branch")])
+        for rules in ({}, None, [None], [dict(type="required_reviewers")],
+                      [dict(type="required_reviewers", reviewers=[])],
+                      [dict(type="required_reviewers", reviewers="user")]):
+            env = dict(can_admins_bypass=False, protection_rules=rules,
+                       deployment_branch_policy={"custom_branch_policies": True})
+            for worker in (True, False):
+                with self.subTest(worker=worker, rules=rules), self.assertRaises(ValueError):
+                    remote.check_policy(env, branch, worker=worker)
+
     def test_check_worker_environment_before_connecting(self):
         with patch("sys.argv", ["check_environments.py", "--scope", "staging"]), \
                 patch.dict("os.environ", IB_PERMIT="1"*10+":"+"a"*64), \

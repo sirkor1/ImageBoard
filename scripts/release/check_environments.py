@@ -3,12 +3,12 @@ import argparse
 import os
 from urllib.error import HTTPError
 
-from remote import check_environment
+from remote import RELEASE_SCOPES, check_environment
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    scopes = ["staging", "infra-plan", "infra-apply"]
+    scopes = ["staging", "infra-plan", "infra-apply", *RELEASE_SCOPES]
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--production", action="store_true", help="проверить также отдельный production")
     group.add_argument("--scope", choices=[*scopes, "production"], help="проверить один профиль")
@@ -25,7 +25,7 @@ def main():
             continue
         except HTTPError as exc:
             print(scope, "— HTTP", exc.code)
-        except (ValueError, KeyError, OSError) as exc:
+        except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
             print(scope, "—", type(exc).__name__)
         failed = True
     return int(failed)

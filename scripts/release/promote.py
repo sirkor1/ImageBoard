@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZipFile
 
 import bundle
+import preview
 from build_record import REPO, WORKFLOW, manifest, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
 from identity import configuration_confirmed
@@ -160,6 +161,9 @@ def plan(api, env):
     reserved = git("for-each-ref", "--format=%(refname:strip=4)", "refs/remotes/origin/" + PREFIX,
                    "refs/remotes/origin/release-reservations/")
     version = next_version(previous, env["LEVEL"], reserved.splitlines() + git("tag", "--list").splitlines())
+    cold = base == preview.FIRST_SHA and preview.first_update(previous, preview.FIRST_RUN, version)
+    if cold:
+        require(old == schema, "При первой замене нельзя менять схему БД")
     subjects = git("log", "--first-parent", "--format=- %s", f"{base}..{app}")
     run = f"https://github.com/{REPO}/actions/runs/{number(env['GITHUB_RUN_ID'])}"
     notes = env["NOTE"].strip() + "\n\n" + changes(subjects, REPO) + "\n\n[Проверки](" + record["url"] + ")"
@@ -175,6 +179,8 @@ def plan(api, env):
         print("version=" + version, file=out)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
         print(f"### {previous} → {version}\n\nПриложение {app} · управление {sha}\n", file=out)
+        if cold:
+            print("**Короткий простой.** Замена API и Web на месте без миграций. При ошибке вернётся v0.1.1.\n", file=out)
         print(f"Проверена ревизия инфраструктуры {record['infrastructure']['sha256']} для обоих SHA", file=out)
         print(f"Комплект APP {delivery} · сборка {artifact['id']} · {artifact['digest']}\n", file=out)
         print(f"[Проверки]({record['url']}) · хранение до {expiry} · новых SQL {len(schema)-len(old)}", file=out)

@@ -168,6 +168,10 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
+    secrets:
+      INFRA_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: create-release
       target: demo
@@ -247,6 +251,10 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
+    secrets:
+      INFRA_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: create-release
       target: demo
@@ -313,6 +321,10 @@ jobs:
       actions: read
       id-token: write
     uses: ./.github/workflows/direct-ansible.yml
+    secrets:
+      INFRA_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: create-release
       target: demo
@@ -341,6 +353,9 @@ jobs:
     needs: [plan, inspect, confirmed]
     if: ${{ !cancelled() && needs.confirmed.result == 'success' }}
     uses: ./.github/workflows/publish-release.yml
+    secrets:
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     permissions:
       id-token: write
       contents: write

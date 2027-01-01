@@ -13,6 +13,11 @@ on:
         required: true
 
   workflow_call:
+    secrets:
+      WIREGUARD_PRIVATE_KEY:
+        required: true
+      DEPLOY_SSH_PRIVATE_KEY:
+        required: true
     inputs:
       environment:
         type: string

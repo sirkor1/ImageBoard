@@ -1,6 +1,13 @@
 name: Direct Ansible
 on:
   workflow_call:
+    secrets:
+      INFRA_CONNECTIONS:
+        required: true
+      WIREGUARD_PRIVATE_KEY:
+        required: true
+      DEPLOY_SSH_PRIVATE_KEY:
+        required: true
     inputs:
       caller:
         type: string

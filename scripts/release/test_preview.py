@@ -9,6 +9,63 @@ import preview
 
 
 class Preview(unittest.TestCase):
+    def test_first_update_requires_exact_published_pair_and_unchanged_schema(self):
+        import deploy
+        from schema import save, read
+        with tempfile.TemporaryDirectory() as tmp, patch.object(preview, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            state = root / "state"
+            (state / "published").mkdir(parents=True)
+            old = dict(version="v0.1.1", sha="b36c7fdcc9531d2598a163c6c7f54c5d0205b62b",
+                       run="https://github.com/sirkor1/ImageBoard/actions/runs/52500291562",
+                       schema={"initial": {}}, images=dict(api="api", web="web"))
+            new = dict(version="v0.1.2", previousRelease=old["version"], schema=old["schema"],
+                       images=dict(api="next-api", web="next-web", migrator="migrator"), run="next")
+            save(state / "schema.json", old["schema"])
+            save(state / "current.json", old)
+            with patch.object(preview, "capacity", return_value="runtime"):
+                with self.assertRaises(ValueError):
+                    preview.admit(root, new, "a"*64)
+                save(state / "published/v0.1.1.json", old)
+                preview.admit(root, new, "a"*64)
+                for change in (dict(schema={"new": {}}), dict(previousRelease="v0.0.1"), dict(version="v0.1.3")):
+                    with self.assertRaises(ValueError):
+                        preview.admit(root, dict(new, **change), "a"*64)
+                save(state / "current.json", dict(old, sha="0"*40))
+                with self.assertRaises(ValueError):
+                    preview.admit(root, new, "a"*64)
+            save(state / "current.json", old)
+            pair = [old]
+
+            def validate(_, data, ids, **kwargs):
+                self.assertEqual(pair[-1], data)
+                if data == new:
+                    raise TimeoutError("new pair")
+                return {"api": "healthy"}
+
+            image = dict(Id="checked", Config=dict(Labels={"io.imageboard.preview": "1", "io.imageboard.switch": "1"}))
+            with patch.object(preview, "inspect", return_value=image), patch.object(preview, "consumers"), \
+                    patch.object(deploy, "compose"), patch.object(deploy, "confirm", side_effect=validate) as confirm, \
+                    patch.object(deploy, "preflight", return_value={"api": "checked"}), patch.object(deploy, "actual"), \
+                    patch.object(deploy, "record_event"), patch.object(preview, "ensure"), \
+                    patch.object(deploy, "replace", side_effect=lambda _, data: pair.append(data)), \
+                    patch("schema.release_plan", return_value=(old["schema"], ["pending"])) as plan, \
+                    patch("traffic.switch", side_effect=AssertionError("parallel pair")):
+                with self.assertRaisesRegex(ValueError, "first_update_preflight"):
+                    deploy.deploy(root, new, "registry", reviewed_schema=new["schema"])
+                self.assertEqual(pair, [old])
+                plan.return_value = old["schema"], []
+                with self.assertRaisesRegex(TimeoutError, "new pair"):
+                    deploy.deploy(root, new, "registry", reviewed_schema=new["schema"])
+                self.assertEqual(pair, [old, new, old])
+                self.assertEqual(read(state / "current.json"), old)
+                confirm.side_effect = None
+                confirm.return_value = {"api": "healthy"}
+                event = deploy.deploy(root, new, "registry", reviewed_schema=new["schema"])
+                self.assertEqual(event["result"], "verified")
+                self.assertEqual(read(state / "current.json"), new)
+                self.assertEqual(read(state / "previous.json"), old)
+
     def test_serving_cpu_quota_preserves_reserve_for_web_and_primary(self):
         for count in (1, 2, 3, 4, 8):
             self.assertEqual(preview.api_cpus(False, count), "0.75")

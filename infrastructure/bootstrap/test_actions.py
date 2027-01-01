@@ -15,6 +15,20 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    def test_only_first_published_demo_can_plan_a_cold_update(self):
+        source = dict(version="v0.1.1", release_run="https://github.com/sirkor1/ImageBoard/actions/runs/52500291562",
+                      contract="", capacity="runtime")
+        actions.check_release(source, "v0.1.2", "new")
+        for field in ("version", "release_run", "capacity", "contract"):
+            with self.subTest(field=field), self.assertRaises(Blocked):
+                actions.check_release({**source, field: "unexpected"}, "v0.1.2", "new")
+        with self.assertRaises(Blocked):
+            actions.check_release(source, "v0.1.3", "new")
+        for reason in ("runtime", "memory", "unavailable"):
+            with self.assertRaisesRegex(Blocked, "capacity_" + reason):
+                actions.check_release(dict(version="v0.1.2", contract="new", capacity=reason), "v0.1.3", "new")
+        actions.check_release(dict(version="v0.1.2", contract="new", capacity="ok"), "v0.1.3", "new")
+
     def test_only_the_operator_can_change_the_installed_bundle(self):
         state = dict(digest="a"*64, live=True, pending=False)
         actions.check_delivery(state, state["digest"])

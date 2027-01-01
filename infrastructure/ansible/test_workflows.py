@@ -158,15 +158,17 @@ class Workflows(unittest.TestCase):
         self.assertIn("inputs.approved != ''", direct["apply"]["if"])
         self.assertIn("approval.py check-operation", str(direct["apply"]["steps"]))
         self.assertNotIn("needs.plan", str(direct["plan"]))
-        for name in ("infrastructure", "create-release"):
-            job = jobs(name)["configure"]
-            self.assertEqual(job["uses"], "./.github/workflows/direct-ansible.yml")
-            self.assertNotIn("secrets", job)
+        expected = {"INFRA_CONNECTIONS", "WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"}
+        contract = yaml.load((WORKFLOWS / "direct-ansible.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(contract["on"]["workflow_call"].get("secrets", {})), expected)
         levels = {"none": 0, "read": 1, "write": 2}
         for parent in ("infrastructure", "create-release"):
+            self.assertEqual(jobs(parent)["configure"]["uses"], "./.github/workflows/direct-ansible.yml")
             for name, caller in jobs(parent).items():
                 if caller.get("uses") != "./.github/workflows/direct-ansible.yml":
                     continue
+                self.assertEqual(caller.get("secrets"), {k: "${{ secrets." + k + " }}" for k in expected},
+                                 (parent, name))
                 for target in direct.values():
                     for field, mode in target["permissions"].items():
                         self.assertGreaterEqual(levels[caller["permissions"].get(field, "none")],
@@ -189,6 +191,10 @@ class Workflows(unittest.TestCase):
         for job in (create["reserve"], create["deploy"], publish["proof"], publish["publisher"], publish["finalize"]):
             self.assertIn("approval.py check", str(job["steps"]))
         self.assertEqual(create["deploy"]["environment"], "staging")
+        transport = {"WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"}
+        contract = yaml.load((WORKFLOWS / "publish-release.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(contract["on"]["workflow_call"].get("secrets", {})), transport)
+        self.assertEqual(create["publish"].get("secrets"), {k: "${{ secrets." + k + " }}" for k in transport})
         self.assertIn("!inputs.configuration_only || needs.inspect.outputs.changed == 'true'", create["approve"]["if"])
         self.assertIn("configuration_only", create["reserve"]["if"])
         self.assertIn("reserve", create["deploy"]["needs"])
@@ -241,6 +247,18 @@ class Workflows(unittest.TestCase):
                             self.assertEqual(job["permissions"]["id-token"], "write")
                         self.assertIn("secrets.WIREGUARD_PRIVATE_KEY", str(secured))
                         self.assertIn("secrets.DEPLOY_SSH_PRIVATE_KEY", str(secured))
+                    elif job.get("uses") == "./.github/workflows/direct-ansible.yml":
+                        self.assertIn(path.stem, ("infrastructure", "create-release"))
+                        if name == "settle":
+                            self.assertIn("needs.configure.result == 'success'", job["if"])
+                        else:
+                            self.assertIn("refs/heads/main", job["if"])
+                            self.assertIn("workflow_dispatch", job["if"])
+                        self.assertNotIn("secrets.", str(job["with"]))
+                    elif (path.stem, name) == ("create-release", "publish"):
+                        self.assertEqual(job["uses"], "./.github/workflows/publish-release.yml")
+                        self.assertIn("needs.confirmed.result == 'success'", job["if"])
+                        self.assertNotIn("secrets.", str(job["with"]))
                     elif path.stem != "direct-ansible":
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
                         self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))

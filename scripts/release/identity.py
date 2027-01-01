@@ -21,16 +21,16 @@ def credential_scope(scope, command, workflow):
         raise ValueError("Разрешение только на Create Release")
     permit = command["permit"]
     if scope == "infra-plan" and permit == "read" and command["operation"] == "observe":
-        return "release-plan"
+        return scope
     if not re.fullmatch(r"[0-9]{10}:[a-f0-9]{64}", permit):
         raise ValueError("Неверная квитанция")
     expires, plan = permit.split(":")
     if not time.time() < int(expires) <= time.time() + 7200:
         raise ValueError("Истёк срок решения")
     if scope == "infra-apply" and plan == command.get("plan"):
-        return "release-apply"
+        return scope
     if scope == "staging" and command["operation"] in ("promote", "proof", "finalize"):
-        return "release-staging"
+        return scope
     raise ValueError("Область разрешения не совпадает")
 
 
@@ -47,29 +47,81 @@ def latest_jobs(batch, name):
 
 
 def deadline(batch, run, sha, candidate, plan, now):
-    name = "release-approved-" + combined(candidate, plan)
+    return job_deadline(batch, run, sha, "release-approved-" + combined(candidate, plan), now)
+
+
+class ApprovalExpired(ValueError):
+    """Решение найдено и соответствует плану, но его срок закончился."""
+
+
+def job_deadline(batch, run, sha, name, now):
     jobs = latest_jobs(batch, name)
     if (batch["total_count"] != len(batch["jobs"]) or len(jobs) != 1
             or jobs[0]["run_id"] != int(run) or jobs[0]["head_sha"] != sha
             or jobs[0]["conclusion"] != "success"):
         raise ValueError("Нет подтверждения общего плана. Откройте Create Release")
     start = int(datetime.fromisoformat(jobs[0]["completed_at"].replace("Z", "+00:00")).timestamp())
-    if not start <= now < start + 7200:
-        raise ValueError("Истёк срок решения. Сверьте Release Status до нового запуска")
+    if start > now:
+        raise ValueError("Время подтверждения ещё не наступило")
+    if now >= start + 7200:
+        raise ApprovalExpired("Истёк срок решения. Сверьте Release Status до нового запуска")
     return start + 7200
 
 
-def check_permission(command):
-    if "permit" not in command or command["operation"] not in ("lock", "grant", "promote", "proof", "finalize"):
-        return
-    expires, plan = command["permit"].split(":")
+def decision_name(command, workflow):
+    """Точное имя задания approval для изменяющей команды из данного запуска."""
+    op = command["operation"]
+    if op in ("status", "observe", "targets", "loki", "nginx"):
+        return None
+    if op == "install" and workflow == "create-release":
+        return "install-approved-" + command["request"]
+    if op in ("lock", "grant", "agent", "promote", "proof", "finalize") and workflow == "create-release":
+        permit = command.get("permit", "")
+        if not re.fullmatch(r"[0-9]{10}:[a-f0-9]{64}", permit):
+            raise ValueError("Нет разрешения на выпуск")
+        plan = permit.split(":")[1]
+        if op in ("lock", "grant", "agent") and command.get("plan") != plan:
+            raise ValueError("План инфраструктуры изменился")
+        return "release-approved-" + combined(command.get("candidate") or command["checksum"], plan)
+    if workflow == "infrastructure":
+        if op in ("lock", "grant", "agent"):
+            return "infra-approved-" + command["plan"]
+        if op == "infrastructure":
+            if not command["plan"]:
+                return None
+            return "control-approved-" + "-".join(command[k] for k in ("target", "role", "action", "plan"))
+    if op in ("proof", "finalize") and workflow == "publish-release":
+        return "publish-approved-" + command["version"]
+    if op == "rollback" and workflow == "rollback":
+        return "rollback-approved-" + command["version"] + "-" + command.get("failed_run", "0")
+    if op == "schema" and workflow == "schema-approval":
+        return "schema-approved-" + "-".join(command[k] for k in ("action", "version", "checksum"))
+    raise ValueError("Операция без правила подтверждения")
+
+
+def check_active_run(command, workflow, run):
+    expected = dict(id=int(command["run"]), head_sha=command["sha"], head_branch="main", event="workflow_dispatch",
+                    path=".github/workflows/" + workflow + ".yml",
+                    run_attempt=int(command["attempt"]), status="in_progress")
+    if any(run.get(k) != value for k, value in expected.items()):
+        raise ValueError("Нет действующего запуска из main")
+
+
+def check_permission(command, workflow):
+    name = decision_name(command, workflow)
+    if name is None:
+        return None
     run = command["run"]
-    with urlopen(f"https://api.github.com/repos/sirkor1/ImageBoard/actions/runs/{run}/jobs?filter=all&per_page=100",
-                 timeout=15) as result:
-        expires_at = deadline(json.load(result), run, command["sha"], command.get("candidate") or command["checksum"],
-                              plan, time.time())
-    if expires_at != int(expires):
+    path = f"https://api.github.com/repos/sirkor1/ImageBoard/actions/runs/{run}"
+    # Запросы к node_access и first_install не проходят через remote.dispatch.
+    if command["operation"] in ("lock", "grant", "agent", "install"):
+        with urlopen(path, timeout=15) as result:
+            check_active_run(command, workflow, json.load(result))
+    with urlopen(path + "/jobs?filter=all&per_page=100", timeout=15) as result:
+        expires_at = job_deadline(json.load(result), run, command["sha"], name, time.time())
+    if "permit" in command and expires_at != int(command["permit"].split(":")[0]):
         raise ValueError("Изменился срок подтверждения")
+    return expires_at
 
 
 def verify(token, key, scope, command, workflow):
@@ -101,4 +153,4 @@ def authenticate(scope, command, workflow):
     provider = jwt.PyJWKClient(ISSUER + "/.well-known/jwks")
     key = provider.get_signing_key_from_jwt(token)
     verify(token, key.key, scope, command, workflow)
-    check_permission(command)
+    return check_permission(command, workflow)

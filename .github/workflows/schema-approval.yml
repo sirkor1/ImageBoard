@@ -25,7 +25,32 @@ concurrency:
   queue: max
 
 jobs:
+  approve:
+    name: schema-approved-${{ inputs.action }}-${{ inputs.version }}-${{ inputs.checksum }}
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: schema-approved-${{ inputs.action }}-${{ inputs.version }}-${{ inputs.checksum }}
+        run: python3 -B scripts/release/approval.py operation
+
   schema:
+    needs: approve
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
@@ -36,10 +61,17 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Сверить подтверждение операции и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: schema-approved-${{ inputs.action }}-${{ inputs.version }}-${{ inputs.checksum }}
+        run: python3 -B scripts/release/approval.py check-operation
       - uses: ./.github/actions/wireguard
         env:
           ACTION: ${{ inputs.action }}

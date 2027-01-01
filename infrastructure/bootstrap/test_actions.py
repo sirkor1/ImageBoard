@@ -120,6 +120,15 @@ class ActionsTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             reconcile.review_files(before, files)
 
+    def test_infrastructure_retry_keeps_reviewed_context_but_never_changes_run_or_sha(self):
+        context = dict(workflow="infrastructure", run="11", attempt="1", sha="a"*40, target="demo", candidate="")
+        plan = actions.plan_context(context)
+        self.assertEqual(actions.plan_context(dict(context, attempt="2")), plan)
+        self.assertEqual(context["attempt"], "1")
+        for changed in (dict(run="12"), dict(sha="b"*40), dict(target="load-test"),
+                        dict(workflow="create-release", candidate="d"*64)):
+            self.assertNotEqual(actions.plan_context(dict(context, **changed)), plan)
+
     def test_stale_plan_does_not_enter_role(self):
         with patch.object(reconcile, "converge") as apply, patch.object(
                 reconcile, "build_plan", return_value=dict(fingerprint="new", changes=[{}])):

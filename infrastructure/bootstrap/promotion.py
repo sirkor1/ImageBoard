@@ -16,9 +16,10 @@ from operations import Blocked
 
 sys.path.insert(0, str(ROOT / "scripts/release"))
 from candidate import PREFIX, VERSION, next_version
+from identity import ApprovalExpired, job_deadline
 from images import validate
 from publish import GitHub
-from remote import REPO, REGISTRY, check_policy
+from remote import REPO, REGISTRY, RELEASE_SCOPES, check_policy
 
 WORKFLOW = "actions/workflows/create-release.yml"
 RUN = "actions/runs/"
@@ -186,9 +187,10 @@ class Promotion(GitHub):
 
     def preflight(self, domain, address):
         require({r[4][0] for r in socket.getaddrinfo(domain, 443)} == {address}, "dns_target")
-        for scope in ("staging", "infra-plan", "infra-apply"):
+        for scope in RELEASE_SCOPES:
             path = "environments/" + scope
-            check_policy(self.request(path), self.request(path + "/deployment-branch-policies"))
+            check_policy(self.request(path), self.request(path + "/deployment-branch-policies"),
+                         worker=scope != "approval")
         for key, value in (("DEPLOY_ENABLED", "true"), ("APPROVED_CHANGE", "DVP-138")):
             require(self.request("actions/variables/IMAGEBOARD_" + key)["value"] == value, "deployment_gate")
         require(self.request(WORKFLOW)["state"] == "active", "workflow_disabled")
@@ -249,8 +251,18 @@ class Promotion(GitHub):
                     require([j["name"] for j in jobs if j["conclusion"] not in ("skipped", "success")]
                             == ["install"] and any(j["name"] == "install" and j["conclusion"] == "failure"
                                                   for j in jobs), "release_skipped")
+                    history = self.request(path + "/jobs?filter=all&per_page=100")
                     try:
-                        self.request(path + "/rerun-failed-jobs", "POST")
+                        job_deadline(history, journal["dispatch"], journal["main"],
+                                     "install-approved-" + request, time.time())
+                        repeat = "/rerun-failed-jobs"
+                    except ApprovalExpired:
+                        # Тот же dispatch и резерв. После истечения решения снова требуется approval.
+                        repeat = "/rerun"
+                    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                        raise Blocked("release_skipped") from exc
+                    try:
+                        self.request(path + repeat, "POST")
                     except json.JSONDecodeError:  # Created с пустым телом.
                         pass
                     journal["rerun_requested"] = attempt

@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from candidate import PREFIX, VERSION
 from deploy import locked, prepare, release, request_path
 from images import validate
-from identity import authenticate, credential_scope
+from identity import authenticate, check_active_run, credential_scope
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
@@ -80,34 +80,34 @@ def workflow(msg):
 
 
 def check_run(msg, run):
-    expected = dict(head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
-                    path=".github/workflows/" + workflow(msg) + ".yml",
-                    run_attempt=int(msg["attempt"]), status="in_progress")
-    if any(run.get(k) != value for k, value in expected.items()):
-        raise ValueError("Нет действующего запуска из main")
+    check_active_run(msg, workflow(msg), run)
 
 
-RELEASE_SCOPES = ("release-plan", "release-approval", "release-apply", "release-staging")
+RELEASE_SCOPES = ("infra-plan", "approval", "infra-apply", "staging")
+
+
+class PolicyError(ValueError):
+    """Фиксированная причина без содержимого ответа GitHub."""
 
 
 def check_policy(env, branches, *, worker=False):
     protections = env.get("protection_rules")
     if not isinstance(protections, list) or not all(
             isinstance(rule, dict) and isinstance(rule.get("type"), str) and rule["type"] for rule in protections):
-        raise ValueError("Неполный ответ о защите окружения")
+        raise PolicyError("Неполный ответ о защите окружения")
     approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
     if worker and approvals:
-        raise ValueError("Повторное подтверждение вне release-approval")
+        raise PolicyError("Повторное подтверждение вне approval")
     if not worker and (len(approvals) != 1 or not isinstance(approvals[0], list) or not approvals[0]
                        or not all(isinstance(entry, dict) for entry in approvals[0])):
-        raise ValueError("Нужно правило с обязательным подтверждением")
+        raise PolicyError("Нужно правило с обязательным подтверждением")
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
     if (env.get("can_admins_bypass") is not False
             or policy.get("custom_branch_policies") is not True
             or branches["total_count"] != 1 or len(rules) != 1
             or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):
-        raise ValueError("Нужны подтверждение без обхода и допуск только ветки main")
+        raise PolicyError("Нужны запрет обхода и допуск только ветки main")
 
 
 def public(path):
@@ -118,7 +118,7 @@ def public(path):
 def check_environment(scope):
     path = "environments/" + scope
     check_policy(public(path), public(path + "/deployment-branch-policies"),
-                 worker=scope in RELEASE_SCOPES and scope != "release-approval")
+                 worker=scope in RELEASE_SCOPES and scope != "approval")
 
 
 def candidate(folder, msg, reviewed_schema):

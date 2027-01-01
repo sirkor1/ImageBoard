@@ -1,6 +1,7 @@
 """Разрешение GitHub и повтор после потери подтверждения."""
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -26,6 +27,94 @@ class Gate(unittest.TestCase):
 
     def permit(self, **kw):
         return approval.authorize(self.data.__getitem__, dict(self.inputs, **kw), self.now)
+
+    def test_same_worker_identity_never_substitutes_for_the_approved_plan(self):
+        import identity
+        msg = dict(sha=self.run["head_sha"], run="11", operation="grant", candidate="a"*64, plan="b"*64)
+        with self.assertRaises(ValueError):
+            identity.check_permission(msg, "create-release")
+        msg["permit"] = f"{self.now + 7200}:" + msg["plan"]
+        with patch("identity.time.time", return_value=self.now):
+            self.assertEqual(identity.credential_scope("infra-apply", msg, "create-release"), "infra-apply")
+            with self.assertRaises(ValueError):
+                identity.credential_scope("infra-apply", dict(msg, plan="c"*64), "create-release")
+        for op in ("promote", "proof", "finalize"):
+            with self.assertRaises(ValueError):
+                identity.check_permission(dict(msg, operation=op, permit=""), "create-release")
+
+    def test_nodes_reject_cancelled_runs_and_old_attempts_even_with_successful_decision(self):
+        import identity
+        import io
+        for op in ("lock", "grant", "agent", "install"):
+            workflow = "create-release" if op == "install" else "infrastructure"
+            msg = dict(sha=self.run["head_sha"], run="11", attempt="2", operation=op, plan="b"*64, request="c"*64)
+            job = dict(self.job, name=identity.decision_name(msg, workflow), run_attempt=1)
+            run = dict(self.run, path=f".github/workflows/{workflow}.yml")
+
+            def read(url, **kwargs):
+                data = dict(total_count=1, jobs=[job]) if "/jobs?" in url else run
+                return io.BytesIO(json.dumps(data).encode())
+
+            with self.subTest(operation=op), patch("identity.urlopen", side_effect=read), \
+                    patch("identity.time.time", return_value=self.now):
+                self.assertEqual(identity.check_permission(msg, workflow), self.now + 7200)
+                for change in (dict(id=12), dict(run_attempt=1), dict(status="completed"),
+                               dict(head_sha="1"*40), dict(path=".github/workflows/rollback.yml")):
+                    with patch.dict(run, change), self.assertRaises(ValueError):
+                        identity.check_permission(msg, workflow)
+
+    def test_separate_commands_need_their_own_decision(self):
+        import identity
+        cases = [
+            ("create-release", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
+            ("rollback", dict(operation="rollback", version="v1.0.2"), "rollback-approved-v1.0.2-0"),
+            ("rollback", dict(operation="rollback", version="v1.0.2", failed_run="7"), "rollback-approved-v1.0.2-7"),
+            ("publish-release", dict(operation="finalize", version="v1.0.2"), "publish-approved-v1.0.2"),
+            ("schema-approval", dict(operation="schema", action="hold", version="v1.0.2", checksum="a"*64),
+             "schema-approved-hold-v1.0.2-"+"a"*64),
+            ("infrastructure", dict(operation="grant", plan="b"*64), "infra-approved-"+"b"*64),
+            ("infrastructure", dict(operation="infrastructure", target="demo", role="database", action="backup",
+                                    plan="b"*64), "control-approved-demo-database-backup-"+"b"*64),
+        ]
+        for workflow, command, name in cases:
+            with self.subTest(operation=name), patch("identity.urlopen") as get, \
+                    patch("identity.time.time", return_value=self.now):
+                batch = get.return_value.__enter__.return_value
+                command.update(run="11", sha=self.run["head_sha"], attempt="2")
+                for job, valid in ((dict(self.job, name=name), True), (self.job, False),
+                                   (dict(self.job, name=name, head_sha="0"*40), False),
+                                   (dict(self.job, name=name, conclusion="skipped"), False)):
+                    answers = [json.dumps(dict(total_count=1, jobs=[job]))]
+                    if command["operation"] in ("grant", "install"):
+                        answers.insert(0, json.dumps(dict(self.run, path=f".github/workflows/{workflow}.yml")))
+                    batch.read.side_effect = answers
+                    if valid:
+                        self.assertEqual(identity.check_permission(command, workflow), self.now + 7200)
+                    else:
+                        with self.assertRaises(ValueError):
+                            identity.check_permission(command, workflow)
+        with patch("identity.urlopen") as get:
+            identity.check_permission({"operation": "status"}, "release-status")
+            identity.check_permission({"operation": "observe"}, "infrastructure")
+            get.assert_not_called()
+
+    def test_manual_approval_is_bound_to_operation_run_and_sha(self):
+        env = dict(self.inputs, IB_DECISION="rollback-approved-v1.2.3-0")
+        env.pop("IB_APPROVED")
+        env.pop("IB_CANDIDATE")
+        self.run["path"] = ".github/workflows/rollback.yml"
+        self.job["name"] = env["IB_DECISION"]
+        self.data["actions/runs/11/approvals"] = [dict(state="approved", environments=[dict(name="approval")])]
+        with patch.object(approval, "check_environment") as policy:
+            approval.approval(self.data.__getitem__, env, standalone=True)
+            policy.assert_called_once_with("approval")
+        self.assertGreater(approval.authorize(self.data.__getitem__, env, self.now, standalone=True), self.now)
+        for key in ("rollback-approved-v1.2.4-0", "rollback-approved-v1.2.3-1", "unknown", "release-approved-"+"a"*64):
+            with self.assertRaises(ValueError):
+                approval.authorize(self.data.__getitem__, dict(env, IB_DECISION=key), self.now, standalone=True)
+        self.run["path"] = ".github/workflows/publish-release.yml"
+        with self.assertRaises(ValueError):
+            approval.authorize(self.data.__getitem__, env, self.now, standalone=True)
 
     def test_retry_uses_the_most_recent_matching_decision(self):
         batch = self.data["actions/runs/11/jobs?filter=all&per_page=100"]
@@ -53,10 +142,10 @@ class Gate(unittest.TestCase):
             self.permit()
 
     def test_approval_is_rechecked_against_github_and_prior_return_prevents_deploy(self):
-        rows = [dict(state="approved", environments=[dict(name="release-approval")])]
+        rows = [dict(state="approved", environments=[dict(name="approval")])]
         with patch.object(approval, "check_environment") as policy:
             approval.approval(lambda _: rows, self.inputs)
-            policy.assert_called_once_with("release-approval")
+            policy.assert_called_once_with("approval")
             rows[0]["state"] = "rejected"
             with self.assertRaises(ValueError):
                 approval.approval(lambda _: rows, self.inputs)

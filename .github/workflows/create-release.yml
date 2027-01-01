@@ -45,18 +45,53 @@ concurrency:
   queue: max
 
 jobs:
+  install-approval:
+    name: install-approved-${{ inputs.install_id }}
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      inputs.install_id != '' && inputs.environment == 'staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: install-approved-${{ inputs.install_id }}
+        run: python3 -B scripts/release/approval.py operation
+
   install:
-    if: github.event_name == 'workflow_dispatch' && inputs.install_id != '' && inputs.environment == 'staging' && github.ref == 'refs/heads/main' && vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true'
+    needs: install-approval
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      inputs.install_id != '' && inputs.environment == 'staging'
     runs-on: ubuntu-24.04
     environment: staging
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Сверить подтверждение операции и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: install-approved-${{ inputs.install_id }}
+        run: python3 -B scripts/release/approval.py check-operation
       - uses: ./.github/actions/wireguard
         with:
           scope: staging
@@ -143,10 +178,14 @@ jobs:
   approve:
     name: release-approved-${{ needs.inspect.outputs.combined }}
     needs: [plan, inspect]
-    if: needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != '' && needs.inspect.outputs.combined != ''
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.install_id == '' &&
+      needs.inspect.outputs.fingerprint != '' && needs.inspect.outputs.review != '' && needs.inspect.outputs.combined != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: release-approval
+    environment: approval
     permissions:
       contents: read
       actions: read
@@ -237,7 +276,7 @@ jobs:
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
     runs-on: ubuntu-24.04
-    environment: release-staging
+    environment: staging
     timeout-minutes: 50
     permissions:
       id-token: write

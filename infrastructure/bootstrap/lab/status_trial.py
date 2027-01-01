@@ -1,12 +1,13 @@
 """Испытание установленной команды и OIDC на APP. Все ответы GitHub локальны."""
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import ssl
 import threading
+import time
 
 from lab import acceptance, actions_trial, registry, signing
 from lab.boot import LAB, command
@@ -18,8 +19,30 @@ PREFIX = "/repos/sirkor1/ImageBoard/"
 IP = "192.0.2.254"
 
 
+def permit(entries, context, plan, *, valid=True):
+    """Синтетическое разрешение для испытаний доставки без внешнего GitHub."""
+    issued = int(time.time()) - 10
+    value = f"{issued+7200}:{plan}"
+    decision(entries, dict(context, operation="lock", plan=plan, permit=value), "create-release",
+             valid=valid, issued=issued)
+    return value
+
+
+def decision(entries, message, workflow, *, valid=True, issued=None):
+    """Единственное решение имитатора для положительного либо отрицательного сценария."""
+    from datetime import datetime, timezone
+    from identity import decision_name
+    name = decision_name(message, workflow)
+    entries[PREFIX + "actions/runs/" + message["run"]] = run_record(message, workflow)
+    job = dict(name=name, run_id=int(message["run"]), head_sha=message["sha"],
+               conclusion="success" if valid else "failure", run_attempt=int(message["attempt"]),
+               completed_at=datetime.fromtimestamp(issued or time.time()-10, timezone.utc).isoformat())
+    entries[PREFIX + "actions/runs/" + message["run"] + "/jobs?filter=all&per_page=100"] = dict(
+        total_count=1, jobs=[job])
+
+
 @contextmanager
-def github(entries):
+def github(entries, *, app=None):
     class API(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -35,18 +58,23 @@ def github(entries):
             self.end_headers()
             self.wfile.write(raw)
 
-    entries[PREFIX + "environments/staging"] = dict(
-        can_admins_bypass=False, deployment_branch_policy=dict(custom_branch_policies=True),
-        protection_rules=[dict(type="required_reviewers", reviewers=[{}])])
-    entries[PREFIX + "environments/staging/deployment-branch-policies"] = dict(
-        total_count=1, branch_policies=[dict(type="branch", name="main")])
+    for scope in ("infra-plan", "approval", "infra-apply", "staging"):
+        path = PREFIX + "environments/" + scope
+        review = dict(type="required_reviewers", reviewers=[dict(type="User")])
+        entries[path] = dict(can_admins_bypass=False, deployment_branch_policy=dict(custom_branch_policies=True),
+                             protection_rules=[review] if scope == "approval" else [])
+        entries[path + "/deployment-branch-policies"] = dict(
+            total_count=1, branch_policies=[dict(type="branch", name="main")])
     cert, key = registry.issue("api.github.com")
-    with connected() as nodes:
+    with (nullcontext({APP: app}) if app else connected()) as nodes:
         encoded = base64.b64encode(cert.read_bytes()).decode()
-        inspect(nodes[APP], f"""
+        for machine in nodes.values():
+            inspect(machine, f"""
 grep -q ' api.github.com$' /etc/hosts || echo '{IP} api.github.com' >>/etc/hosts
-echo {encoded} | base64 -d >/usr/local/share/ca-certificates/api.crt
-update-ca-certificates""", "test_api")
+if ! echo {encoded} | base64 -d | cmp -s - /usr/local/share/ca-certificates/api.crt; then
+    echo {encoded} | base64 -d >/usr/local/share/ca-certificates/api.crt
+    update-ca-certificates
+fi""", "test_api")
     command("ip", "addr", "add", IP + "/32", "dev", "wan")
     try:
         with ThreadingHTTPServer((IP, 443), API) as server:
@@ -63,7 +91,7 @@ update-ca-certificates""", "test_api")
 
 
 def run_record(msg, name):
-    return dict(head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
+    return dict(id=int(msg["run"]), head_sha=msg["sha"], head_branch="main", event="workflow_dispatch",
                 path=f".github/workflows/{name}.yml", run_attempt=int(msg["attempt"]), status="in_progress")
 
 

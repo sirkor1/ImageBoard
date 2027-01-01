@@ -194,13 +194,19 @@ class InstallTests(unittest.TestCase):
                 api.dispatch(None, state, Mock())
             self.assertEqual(state["failed_attempt"], 1)
             self.assertEqual(request.call_count, 1)
-        with patch.object(api, "request", side_effect=[
-                failed, {"jobs": [{"name": "install", "conclusion": "failure"}]}, {}, failed,
-                dict(failed, run_attempt=2, conclusion="success"),
-                {"jobs": [{"name": "install", "conclusion": "success"}]}]) as request, patch("promotion.time.sleep"):
-            self.assertTrue(api.dispatch(None, state, Mock(), retry=1))
-            self.assertEqual([c.args for c in request.call_args_list if "POST" in c.args],
-                             [("actions/runs/19/rerun-failed-jobs", "POST")])
+        from datetime import datetime, timezone
+        from time import time
+        for age, endpoint in ((60, "rerun-failed-jobs"), (7200, "rerun")):
+            job = dict(name="install-approved-id", run_id=19, head_sha=state["main"], conclusion="success",
+                       run_attempt=1, completed_at=datetime.fromtimestamp(time()-age, timezone.utc).isoformat())
+            with self.subTest(age=age), patch.object(api, "request", side_effect=[
+                    failed, {"jobs": [{"name": "install", "conclusion": "failure"}]},
+                    {"total_count": 1, "jobs": [job]}, {}, failed,
+                    dict(failed, run_attempt=2, conclusion="success"),
+                    {"jobs": [{"name": "install", "conclusion": "success"}]}]) as request, patch("promotion.time.sleep"):
+                self.assertTrue(api.dispatch(None, state.copy(), Mock(), retry=1))
+                self.assertEqual([c.args for c in request.call_args_list if "POST" in c.args],
+                                 [("actions/runs/19/" + endpoint, "POST")])
         with patch.object(api, "request", return_value=dict(failed, run_attempt=3)) as request:
             with self.assertRaisesRegex(Blocked, "release_failed"):
                 api.dispatch(None, state, Mock(), retry=1)
@@ -279,7 +285,8 @@ class InstallTests(unittest.TestCase):
             with patch.object(api, "request", side_effect=[dict(env, can_admins_bypass=True), branches]), \
                     self.assertRaises(ValueError):
                 api.preflight("lab.invalid", "192.0.2.1")
-            with patch.object(api, "request", side_effect=[env, branches] * 3 + [{"value": "false"}]), \
+            with patch.object(api, "request", side_effect=[dict(env, protection_rules=[]), branches, env, branches] +
+                              [dict(env, protection_rules=[]), branches] * 2 + [{"value": "false"}]), \
                     self.assertRaisesRegex(Blocked, "deployment_gate"):
                 api.preflight("lab.invalid", "192.0.2.1")
 

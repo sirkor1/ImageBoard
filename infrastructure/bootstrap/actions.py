@@ -29,6 +29,7 @@ from operations import Blocked, save
 sys.path.insert(0, str(ROOT / "infrastructure/access"))
 from runner import proof
 from remote import check_environment
+from preview import first_update
 
 
 def baseline_files(files):
@@ -257,6 +258,18 @@ def check_delivery(state, expected):
             "APP-01:operator_application")
 
 
+def check_release(app, release, contract):
+    reason = app.get("capacity")
+    if first_update(app.get("version"), app.get("release_run"), release):
+        # У первого выпуска нет ревизии Compose. APP проверит оба комплекта до замены.
+        require(app.get("contract") == "" and reason == "runtime", "APP-01:operator_application")
+        return
+    require(not release or app.get("contract") == contract, "APP-01:operator_application")
+    require(reason in ("ok", "memory", "cpu", "disk", "connections", "runtime", "unavailable"),
+            "capacity_unknown")
+    require(reason == "ok", "capacity_" + reason)
+
+
 def review_plan(plan, facts, inputs, versions):
     # В квитанции нет адресов, исходного инвентаря, конфигураций и ключей.
     other = deepcopy(facts)
@@ -477,18 +490,16 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
             return current
 
         before = snapshot()
-        if release and not decision:
-            require(before[APP].get("contract") == reconcile.bundle.contract(reconcile.bundle.payload(ROOT)),
-                    "APP-01:operator_application")
         if planning:
             health.https(demo["domain"])
         configuration = hashlib.sha256(("infra:" + context["sha"]).encode()).hexdigest()
         confirming = bool(release and not decision and before[APP].get("publishing"))
-        if not confirming and not decision and context["workflow"] == "create-release" and context["candidate"] != configuration:
-            reason = before[APP].get("capacity")
-            require(reason in ("ok", "memory", "cpu", "disk", "connections", "runtime", "unavailable"),
-                    "capacity_unknown")
-            require(reason == "ok", "capacity_" + reason)
+        if not decision and context["workflow"] == "create-release" and context["candidate"] != configuration:
+            contract = reconcile.bundle.contract(reconcile.bundle.payload(ROOT))
+            if confirming:
+                require(before[APP].get("contract") == contract, "APP-01:operator_application")
+            else:
+                check_release(before[APP], release, contract)
         versions = {n: m.version for n, m in nodes.items()}
         identity = plan_context(context)
         inputs = dict(context=identity, inventory=inventory, access=hosts, revision=fingerprint(files), release=release)

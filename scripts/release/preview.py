@@ -18,6 +18,8 @@ PROJECT = "ib-demo-app-preview"
 COLLECTOR = "ib-demo-host-ib-telemetry-1"
 LABEL = "io.imageboard.preview.sha"
 PORT = 19443
+FIRST_RUN = "https://github.com/sirkor1/ImageBoard/actions/runs/52500291562"
+FIRST_SHA = "b36c7fdcc9531d2598a163c6c7f54c5d0205b62b"
 
 
 def check(ok, reason):
@@ -110,6 +112,26 @@ def remember(root, data):
     save(root / "preview-accepted.json", digest(data))
 
 
+def first_update(source, run, target):
+    return (source, run, target) == ("v0.1.1", FIRST_RUN, "v0.1.2")
+
+
+def cold_update(root, data):
+    state = root / "state"
+    if root != ROOT or not (state / "current.json").is_file():
+        return False
+    old = json.loads((state / "current.json").read_text())
+    if not first_update(old.get("version"), old.get("run"), data["version"]):
+        return False
+    published = state / "published/v0.1.1.json"
+    check(data.get("previousRelease") == old["version"] and old.get("sha") == FIRST_SHA
+          and published.is_file() and json.loads(published.read_text()) == old
+          and old["schema"] == data["schema"] == json.loads((state / "schema.json").read_text())
+          and not (state / "schema-request.json").exists() and not (root / "switch.json").exists(),
+          "first_update_mismatch")
+    return True
+
+
 def admit(root, data, checksum):
     state = root / "state"
     pending = state / "pending-release.json"
@@ -124,7 +146,8 @@ def admit(root, data, checksum):
             return
     elif (root / "preview.json").exists():
         raise ValueError("preview_conflict")
-    ensure()
+    if not cold_update(root, data):
+        ensure()
 
 
 def record(data):

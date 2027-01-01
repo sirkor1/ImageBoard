@@ -66,6 +66,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/direct-ansible.yml
+    secrets:
+      INFRA_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: infrastructure
       target: ${{ inputs.target }}
@@ -107,6 +111,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/direct-ansible.yml
+    secrets:
+      INFRA_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: infrastructure
       target: ${{ inputs.target }}

@@ -116,6 +116,31 @@ def replace(root, data):
     compose(root, data, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "api", "web")
 
 
+def replace_first(root, active, data, ids, reviewed_schema):
+    """Разовая замена без параллельного запуска старого и нового пулов PostgreSQL."""
+    from schema import release_plan
+    previous = {k: preview.inspect("image", active["images"][k])["Id"] for k in ("api", "web")}
+    confirm(root, active, previous)
+    known, pending = release_plan(root, data["images"]["migrator"], data["schema"])
+    labels = preview.inspect("image", ids["api"])["Config"]["Labels"]
+    preview.check(not pending and known == reviewed_schema == active["schema"]
+                  and labels.get("io.imageboard.switch") == labels.get("io.imageboard.preview") == "1",
+                  "first_update_preflight")
+    compose(root, active, "config", "-q")
+    preview.consumers(root, active, paired=False)
+    save(root / "state/previous.json", active)
+    try:
+        compose(root, active, "stop", "web", "api")
+        replace(root, data)
+        actual_pair = confirm(root, data, ids)
+        preview.ensure()
+        return actual_pair
+    except Exception:
+        replace(root, active)
+        confirm(root, active, previous)
+        raise
+
+
 def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
     if (state / "current.json").exists() and not (root / "switch.json").exists():
@@ -197,14 +222,18 @@ def deploy(root, data, repository, rollback_run=None, *, failed_run=None, review
                 replace(root, data)
         else:
             save(attempt, data)
-            install(root, data, reviewed_schema=reviewed_schema, initial=initial, ids=ids)
+            if not initial and preview.cold_update(root, data):
+                event["actual"] = replace_first(root, previous, data, ids, reviewed_schema)
+            else:
+                install(root, data, reviewed_schema=reviewed_schema, initial=initial, ids=ids)
         journal = root / "switch.json"
         if root == preview.ROOT and journal.exists():
             event["actual"] = confirm(root, data, ids, finishing=event["run"])
             save(state / "current.json", data)
             journal.unlink()
         else:
-            event["actual"] = confirm(root, data, ids)
+            if "actual" not in event:
+                event["actual"] = confirm(root, data, ids)
             save(state / "current.json", data)
         event["result"] = "verified"
         event["actualVersion"] = data["version"]

@@ -1,7 +1,6 @@
 """Два изолированных задания GitHub. Вычисление плана и применение общие с Reconcile."""
 from contextlib import contextmanager, ExitStack
 import ipaddress
-import hashlib
 from copy import deepcopy
 import json
 import os
@@ -28,6 +27,7 @@ from operations import Blocked, save
 
 sys.path.insert(0, str(ROOT / "infrastructure/access"))
 from runner import proof
+from identity import combined, configuration_digest
 from preview import first_update
 
 
@@ -163,7 +163,11 @@ class Remote:
         command = dict(self.request, operation=operation, **args)
         if os.getenv("IB_PERMIT"):
             command["permit"] = os.environ["IB_PERMIT"]
-        return (json.dumps(dict(command, oidc=proof(os.environ, command))) + "\n").encode()
+        try:
+            token = proof(os.environ, command)
+        except (KeyError, OSError, TypeError, ValueError):
+            raise Blocked(self.name + ":oidc_request") from None
+        return (json.dumps(dict(command, oidc=token)) + "\n").encode()
 
     def call(self, operation, **args):
         with access.ssh_config(self.vpn, self.key) as tmp:
@@ -491,9 +495,9 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         before = snapshot()
         if planning:
             health.https(demo["domain"])
-        configuration = hashlib.sha256(("infra:" + context["sha"]).encode()).hexdigest()
         confirming = bool(release and not decision and before[APP].get("publishing"))
-        if not decision and context["workflow"] == "create-release" and context["candidate"] != configuration:
+        if (not decision and context["workflow"] == "create-release"
+                and context["candidate"] != configuration_digest(context["sha"])):
             contract = reconcile.bundle.contract(reconcile.bundle.payload(ROOT))
             if confirming:
                 require(before[APP].get("contract") == contract, "APP-01:operator_application")
@@ -579,11 +583,23 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                              for item in plan["changes"]])
 
 
+def read_input(name):
+    try:
+        value = json.loads(os.environ["IB_" + name.upper()])
+    except (KeyError, ValueError):
+        raise Blocked("invalid_" + name) from None
+    require(isinstance(value, dict), "invalid_" + name)
+    return value
+
+
 def main():
     try:
         env = os.environ
         scope = env["IB_SCOPE"]
         require(scope in node_access.SCOPES.values(), "profile")
+        inspect = scope == "infra-plan" and env["IB_WORKFLOW"] == "create-release"
+        if inspect:
+            env["IB_PERMIT"] = "read"
         if env.get("IB_PERMIT"):
             require(env["IB_WORKFLOW"] == "create-release", "profile")
         context = dict(workflow=env["IB_WORKFLOW"], run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
@@ -591,16 +607,27 @@ def main():
         extra = {}
         if env.get("IB_RELEASE"):
             extra = dict(release=env["IB_RELEASE"], decision=env.get("IB_DECISION", ""),
-                         ticket=json.loads(env.get("IB_SETTLEMENT") or "null"))
+                         ticket=read_input("settlement") if env.get("IB_SETTLEMENT") else None)
         if env.get("IB_REVIEW"):
-            extra["review"] = json.loads(env["IB_REVIEW"])
-        report = execute(json.loads(env["IB_CONNECTIONS"]), context, scope, env["IB_APPROVED"],
+            extra["review"] = read_input("review")
+        report = execute(read_input("connections"), context, scope, env["IB_APPROVED"],
                          env.pop("WIREGUARD_PRIVATE_KEY"), env.pop("DEPLOY_SSH_PRIVATE_KEY"), **extra)
+        if inspect:
+            report["combined"] = combined(context["candidate"], report["fingerprint"])
         print(json.dumps(report))
-    except Exception as exc:
-        print(json.dumps(dict(result="blocked", reason=str(exc) if isinstance(exc, Blocked) else "input_or_io")))
-        return 2
-    return 0
+        return 0
+    except Blocked as exc:
+        reason = str(exc)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        reason = "controller_timeout"
+    except OSError:
+        reason = "controller_io"
+    except (ValueError, KeyError, TypeError):
+        reason = "controller_data"
+    except Exception:
+        reason = "controller_error"
+    print(json.dumps(dict(result="blocked", reason=reason)))
+    return 2
 
 
 if __name__ == "__main__":

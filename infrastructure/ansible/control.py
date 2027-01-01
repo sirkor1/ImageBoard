@@ -19,6 +19,17 @@ def fingerprint(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
+def revision(content, secret=None):
+    if secret is not None:
+        content = content.rstrip() + secret
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def telemetry_labels(secret):
+    return {unit: revision((ROOT.parent / "monitoring" / (unit + ".yml")).read_text(), secret)
+            for unit in ("agent", "collector")}
+
+
 def require_plan(approval, data):
     if approval != fingerprint(data):
         raise ValueError("План изменился, требуется повтор проверки")
@@ -118,6 +129,8 @@ def main():
                    backup_keep=source["all"]["vars"].get("backup_keep", 7),
                    target=target, operation=operation, change_approved=True, secret_revision=revision,
                    secret_source=str(CONTROL / "secrets"))
+    if operation == "monitoring":
+        options["telemetry_labels"] = telemetry_labels(revision)
     cmd = ["ansible-playbook", "-i", str(inventory), "site.yml", "--limit", "localhost," + host,
            "-e", json.dumps(options)]
     if operation == "backup":

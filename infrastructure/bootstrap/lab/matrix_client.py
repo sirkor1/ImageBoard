@@ -22,7 +22,7 @@ from lab.matrix import clean
 from lab.replacement import github, denied
 from lab.services import prepare_images
 from operations import Blocked
-from promotion import Promotion, WORKFLOW, ROOT
+from promotion import INSTALL, Promotion, WORKFLOW, ROOT
 
 FIXTURES = Path("/fixtures")
 
@@ -47,9 +47,8 @@ def main():
             return {"value": "true"}
         if route == WORKFLOW:
             return {"state": "active"}
-        workflow = ".github/workflows/create-release.yml"
-        if route == f"contents/{workflow}?ref={acceptance.SHA}":
-            return {"content": base64.b64encode((ROOT / workflow).read_bytes()).decode()}
+        if route == f"contents/{INSTALL}?ref={acceptance.SHA}":
+            return {"content": base64.b64encode((ROOT / INSTALL).read_bytes()).decode()}
         result = source.request(route, method, body, upload)
         if method != "GET":
             source.save(path)

@@ -1,0 +1,80 @@
+name: Install
+run-name: Install ${{ inputs.install_version }} ${{ inputs.install_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      install_id:
+        description: Отпечаток первой установки от Start.ps1
+        type: string
+        required: true
+      install_version:
+        description: Версия подготовленного комплекта
+        type: string
+        required: true
+      destination:
+        description: Открытые параметры APP для первой установки
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: imageboard-staging
+  queue: max
+
+jobs:
+  approve:
+    name: install-approved-${{ inputs.install_id }}
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      inputs.install_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Проверить решение владельца
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: install-approved-${{ inputs.install_id }}
+        run: python3 -B scripts/release/approval.py operation
+
+  install:
+    needs: approve
+    if: >-
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Сверить подтверждение операции и срок
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IB_ENVIRONMENT: staging
+          IB_DECISION: install-approved-${{ inputs.install_id }}
+        run: python3 -B scripts/release/approval.py check-operation
+      - uses: ./.github/actions/wireguard
+        with:
+          scope: staging
+          operation: install
+          endpoint: ${{ fromJSON(inputs.destination).endpoint }}
+          server: ${{ fromJSON(inputs.destination).server }}
+          host: ${{ fromJSON(inputs.destination).host }}
+          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        env:
+          INSTALL_ID: ${{ inputs.install_id }}

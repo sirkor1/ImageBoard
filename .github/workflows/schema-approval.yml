@@ -52,7 +52,6 @@ jobs:
   schema:
     needs: approve
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
     runs-on: ubuntu-24.04

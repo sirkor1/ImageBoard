@@ -15,8 +15,11 @@ if (-not (Test-Path -LiteralPath $start -PathType Leaf)) {
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $pwsh = (Get-Process -Id $PID).Path
 
+$exampleImage = docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
+if ($LASTEXITCODE) { throw 'Не удалось собрать образ Ansible.' }
+
 function Invoke-BootstrapExample([string[]]$Arguments, [bool]$ExpectSuccess) {
-    $output = & $pwsh -NoProfile -File $start -Environment demo -Example @Arguments 2>&1
+    $output = & $pwsh -NoProfile -File $start -Environment demo -Example -ExampleImage $exampleImage @Arguments 2>&1
     if (($LASTEXITCODE -eq 0) -ne $ExpectSuccess) {
         throw "Неверный результат для $Arguments. Код $LASTEXITCODE. $output"
     }
@@ -42,10 +45,8 @@ if ($replace.target -ne 'DB-01' -or $install.target -ne 'demo' -or
     throw 'Неверная цель или совпали отпечатки разных операций.'
 }
 
-docker build --quiet -t ib-ansible:139 (Join-Path $root 'infrastructure/ansible')
-if ($LASTEXITCODE) { throw 'Не удалось собрать образ Ansible.' }
 # В тестовом образе DVP-139 уже есть sshd. Рабочему контейнеру нужен только клиент.
-$image = docker build --quiet (Join-Path $root 'infrastructure/backup')
+$image = docker build --quiet -t ib-backup:139 (Join-Path $root 'infrastructure/backup')
 if ($LASTEXITCODE) { throw 'Не удалось собрать образ проверки SSH.' }
 $mount = "type=bind,source=$root,target=/work,readonly"
 docker run --rm --network none --mount $mount -w /work/infrastructure/bootstrap $image python -m unittest discover -v

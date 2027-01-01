@@ -1,4 +1,3 @@
-import hashlib
 import io
 import json
 import os
@@ -9,13 +8,11 @@ from unittest.mock import patch
 
 import remote
 from deploy import locked
-from schema import catalog
-from test_images import sample
 
 
 def request(**changes):
-    data = dict(oidc="test", operation="deploy", target="staging", sha="a"*40, run="123", attempt="1",
-                checksum="b"*64, token="example", artifact="candidate-" + "a"*40 + "-1")
+    data = dict(oidc="test", operation="promote", target="staging", sha="a"*40, run="123", attempt="1",
+                checksum="b"*64, plan="YQ==")
     return dict(data, **changes)
 
 
@@ -56,8 +53,8 @@ class Remote(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.object(remote, "ROOT", Path(folder)), \
                 patch.object(remote, "authenticate"), \
                 patch.object(remote, "public"), patch.object(remote, "check_run"), \
-                patch.object(remote, "rollback") as rollback, patch.object(remote, "complete") as publish, \
-                patch.object(remote, "GitHub"), patch.object(remote, "control") as control, \
+                patch.object(remote, "rollback") as rollback, patch.object(remote, "receipt") as receipt, \
+                patch.object(remote, "control") as control, \
                 patch.object(remote, "INSTALLED", Path("/opt/imageboard") / pinned):
             root = Path(folder) / "staging"
             root.mkdir()
@@ -70,9 +67,9 @@ class Remote(unittest.TestCase):
             rollback.assert_not_called()
             with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""] * 2):
                 remote.dispatch("staging", msg)
-                remote.dispatch("staging", dict(msg, operation="publish"))
+                remote.dispatch("staging", dict(msg, operation="proof", caller="create-release"))
             rollback.assert_called_once()
-            publish.assert_called_once()
+            receipt.assert_called_once()
             for scope in ("infra-plan", "infra-apply"):
                 infra = dict(msg, operation="infrastructure")
                 with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""]), \
@@ -87,7 +84,7 @@ class Remote(unittest.TestCase):
         data = request()
         self.assertEqual(remote.parse("staging", "imageboard", encoded(data)), data)
         for fields in (dict(target="production"), dict(sha="a"*39), dict(run="1/abc"),
-                       dict(artifact="../notes.md"), dict(extra="x"), dict(token=""), dict(oidc=""),
+                       dict(plan="../notes.md"), dict(extra="x"), dict(token=""), dict(oidc=""),
                        dict(operation="apply"), dict(checksum="a"*63)):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 remote.parse("staging", "imageboard", encoded(request(**fields)))
@@ -99,15 +96,12 @@ class Remote(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote.parse("staging", "imageboard", io.BytesIO(value))
 
-    def test_rollback_publish_and_infra_are_disjoint(self):
+    def test_rollback_and_infra_are_disjoint(self):
         common = dict(oidc="test", sha="a"*40, run="42", attempt="1")
-        for op in ("rollback", "publish"):
-            msg = dict(common, operation=op, target="production", version="v0.1.0")
-            if op == "publish":
-                msg["token"] = "example"
-            self.assertEqual(remote.parse("production", "imageboard", encoded(msg)), msg)
-            with self.assertRaises(ValueError):
-                remote.parse("production", "imageboard", encoded(dict(msg, version="../bad")))
+        msg = dict(common, operation="rollback", target="production", version="v0.1.0")
+        self.assertEqual(remote.parse("production", "imageboard", encoded(msg)), msg)
+        with self.assertRaises(ValueError):
+            remote.parse("production", "imageboard", encoded(dict(msg, version="../bad")))
         msg = dict(common, operation="infrastructure", target="demo", role="database",
                    action="backup", plan="")
         self.assertEqual(remote.parse("infra-plan", "imageboard", encoded(msg)), msg)
@@ -129,29 +123,13 @@ class Remote(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote.check_run(request(), dict(run, **change))
 
-    def test_check_exact_candidate_before_install(self):
-        data = dict(sample(), version="v1.0.0", run="https://github.com/sirkor1/ImageBoard/actions/runs/123",
-                    schema=catalog())
-        data["images"] = {k: v.replace("example/", "sirkor1/") for k, v in data["images"].items()}
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / "manifest.json"
-            manifest.write_text(json.dumps(data))
-            notes = root / "notes.md"
-            notes.write_bytes(b"notes")
-            listing = "".join(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
-                              for f in [manifest, notes])
-            msg = request(checksum=hashlib.sha256(listing.encode()).hexdigest())
-            reviewed = catalog()
-            self.assertEqual(remote.candidate(root, msg, reviewed), data)
-            with self.assertRaises(ValueError):
-                remote.candidate(root, msg, {})
-            for change in (dict(sha="f"*40), dict(run="43")):
-                with self.assertRaises(ValueError):
-                    remote.candidate(root, dict(msg, **change), reviewed)
-            notes.write_bytes(b"changed")
-            with self.assertRaises(ValueError):
-                remote.candidate(root, msg, reviewed)
+    def test_old_commands_with_repository_token_are_rejected(self):
+        for op, extra in (("deploy", dict(artifact="candidate-" + "a"*40 + "-1", checksum="b"*64)),
+                          ("publish", dict(version="v0.1.0"))):
+            msg = dict(operation=op, run="123", attempt="1", sha="a"*40, target="staging",
+                       token="example", oidc="test", **extra)
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                remote.parse("staging", "imageboard", encoded(msg))
 
     @unittest.skipIf(os.name == "nt", "flock используется на Linux")
     def test_control_and_release_contend_on_staging(self):

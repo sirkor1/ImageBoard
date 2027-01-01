@@ -25,12 +25,15 @@ class InstallTests(unittest.TestCase):
         record = lambda: saved.append(state.copy())
         run_data = dict(id=19, display_title="Install v1.0.0 id", head_sha=state["main"],
                         head_branch="main", event="workflow_dispatch", status="waiting",
-                        path=".github/workflows/create-release.yml")
+                        path=".github/workflows/install.yml")
         with patch("promotion.public", return_value="wg"), patch("promotion.time.sleep"), \
                 patch("promotion.time.monotonic", side_effect=[0, 0, 15]), \
                 patch.object(api, "request", side_effect=[{}, {"workflow_runs": [run_data]}, run_data]) as request:
             self.assertFalse(api.dispatch(app, state, record, timeout=10))
             self.assertEqual(sum("POST" in call.args for call in request.call_args_list), 1)
+            route, _, body = request.call_args_list[0].args
+            self.assertEqual(route, "actions/workflows/install.yml/dispatches")
+            self.assertEqual(set(body["inputs"]), {"install_id", "install_version", "destination"})
             self.assertIsNone(saved[0]["dispatch"])
             self.assertEqual(saved[-1]["dispatch"], 19)
         success = dict(run_data, status="completed", conclusion="success")
@@ -188,7 +191,7 @@ class InstallTests(unittest.TestCase):
         state = dict(manifest={"version": "v1.0.0"}, main="a" * 40, request="id", dispatch=19)
         failed = dict(id=19, display_title="Install v1.0.0 id", head_sha=state["main"],
                       head_branch="main", event="workflow_dispatch", status="completed", conclusion="failure",
-                      run_attempt=1, path=".github/workflows/create-release.yml")
+                      run_attempt=1, path=".github/workflows/install.yml")
         with patch.object(api, "request", return_value=failed) as request:
             with self.assertRaisesRegex(Blocked, "release_failed"):
                 api.dispatch(None, state, Mock())

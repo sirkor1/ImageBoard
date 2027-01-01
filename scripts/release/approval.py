@@ -20,7 +20,7 @@ def operation_workflow(decision):
     version = r"v[0-9]+\.[0-9]+\.[0-9]+"
     digest = r"[0-9a-f]{64}"
     for pattern, workflow in (
-            ("install-approved-" + digest, "create-release"),
+            ("install-approved-" + digest, "install"),
             ("publish-approved-" + version, "publish-release"),
             ("rollback-approved-" + version + "-(0|[1-9][0-9]{0,19})", "rollback"),
             ("schema-approved-(approve|hold|cancel|reconcile)-" + version + "-" + digest, "schema-approval"),

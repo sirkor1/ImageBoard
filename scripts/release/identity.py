@@ -35,6 +35,10 @@ def credential_scope(scope, command, workflow):
     raise ValueError("Область разрешения не совпадает")
 
 
+def configuration_digest(sha):
+    return hashlib.sha256(("infra:" + sha).encode()).hexdigest()
+
+
 def combined(candidate, plan):
     return hashlib.sha256(("staging:" + candidate + ":" + plan).encode()).hexdigest()
 
@@ -99,7 +103,7 @@ def decision_name(command, workflow):
     op = command["operation"]
     if op in ("status", "observe", "targets", "loki", "nginx"):
         return None
-    if op == "install" and workflow == "create-release":
+    if op == "install" and workflow == "install":
         return "install-approved-" + command["request"]
     if op in ("lock", "grant", "agent", "promote", "proof", "finalize") and workflow == "create-release":
         permit = command.get("permit", "")

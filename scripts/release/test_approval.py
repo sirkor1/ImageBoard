@@ -47,7 +47,7 @@ class Gate(unittest.TestCase):
         import identity
         import io
         for op in ("lock", "grant", "agent", "install"):
-            workflow = "create-release" if op == "install" else "infrastructure"
+            workflow = "install" if op == "install" else "infrastructure"
             msg = dict(sha=self.run["head_sha"], run="11", attempt="2", operation=op, plan="b"*64, request="c"*64)
             job = dict(self.job, name=identity.decision_name(msg, workflow), run_attempt=1)
             run = dict(self.run, path=f".github/workflows/{workflow}.yml")
@@ -66,8 +66,10 @@ class Gate(unittest.TestCase):
 
     def test_separate_commands_need_their_own_decision(self):
         import identity
+        with self.assertRaises(ValueError):
+            identity.decision_name(dict(operation="install", request="f"*64), "create-release")
         cases = [
-            ("create-release", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
+            ("install", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
             ("rollback", dict(operation="rollback", version="v1.0.2"), "rollback-approved-v1.0.2-0"),
             ("rollback", dict(operation="rollback", version="v1.0.2", failed_run="7"), "rollback-approved-v1.0.2-7"),
             ("publish-release", dict(operation="finalize", version="v1.0.2"), "publish-approved-v1.0.2"),
@@ -205,7 +207,7 @@ class Gate(unittest.TestCase):
 
     def test_three_staging_workflows_queue_without_eviction(self):
         folder = Path(__file__).resolve().parents[2] / ".github/workflows"
-        for name in ("create-release", "publish-release", "rollback", "schema-approval", "infrastructure"):
+        for name in ("install", "create-release", "publish-release", "rollback", "schema-approval", "infrastructure"):
             lines = (folder/(name+".yml")).read_text().splitlines()
             for i, line in enumerate(lines):
                 if line.strip().startswith("group:") and "imageboard-" in line:
@@ -237,6 +239,10 @@ class Gate(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     promote.reserve(api, data, "1"*64)
             promote.reserve(api, data, "1"*64)
+            api.reset_mock()
+            promote.reserve(api, data, "1"*64, resume_only=True)
+            self.assertEqual(api.ref.call_count, 4)  # Квитанцию сверяем повторно после чтения коммита.
+            self.assertTrue(all(len(c.args) == 1 for c in api.request.call_args_list))
             with self.assertRaises(ValueError):
                 promote.reserve(api, dict(data,run="run-2"), "1"*64)
             with self.assertRaises(ValueError):

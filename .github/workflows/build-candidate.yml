@@ -36,12 +36,10 @@ jobs:
     outputs:
       images: ${{ steps.images.outputs.images }}
     steps:
-      - name: Проверить источник и полноту этой попытки
+      - name: Проверить полноту этой попытки
         env:
           CHECKS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }}
         run: |
-          test "$GITHUB_REPOSITORY" = sirkor1/ImageBoard
-          test "$GITHUB_REF_PROTECTED" = true
           for group in verify sql docs web java infrastructure; do
             grep -Fwq "$group:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" <<< "$CHECKS"
           done

@@ -2,7 +2,6 @@
 import base64
 from datetime import datetime, timedelta, timezone
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -156,7 +155,7 @@ def lock_environment(fd):
 def main():
     # -I исключает текущий каталог и PYTHONPATH. Все импорты из каталога root.
     sys.path.insert(0, str(HERE))
-    from identity import authenticate
+    from identity import authenticate, configuration_digest
     user = os.environ["SUDO_USER"]
     cfg = json.loads((HERE / "node.json").read_text())
     request = json.loads(sys.stdin.buffer.readline(32768))
@@ -172,9 +171,8 @@ def main():
                                        json.dumps(PANELS)], timeout=130)
         facts = json.loads(raw)
         facts["baseline_paths"] = cfg.get("paths", {})
-        configuration = hashlib.sha256(("infra:" + request["sha"]).encode()).hexdigest()
         if (cfg["node"] == "APP-01" and request["workflow"] == "create-release"
-                and request["candidate"] != configuration and "blocked" not in facts):
+                and request["candidate"] != configuration_digest(request["sha"]) and "blocked" not in facts):
             facts["capacity"] = subprocess.check_output([
                 "runuser", "-u", "ib_release", "--", "/usr/bin/python3", "-IB",
                 "/opt/imageboard/current/scripts/release/preview.py"], timeout=90, text=True).strip()

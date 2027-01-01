@@ -11,7 +11,7 @@ import subprocess
 
 from jinja2 import Environment, StrictUndefined
 
-from control import fingerprint
+from control import fingerprint, revision
 from inputs import ANSIBLE, read_yaml, require
 from install import inspect
 from manifest import APP, DB, MON, PANELS, ROOT, TELEMETRY, build
@@ -25,13 +25,6 @@ MON_PATHS = {"infrastructure/monitoring/" + path: unit for unit, path in MON_FIL
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
            (MON, "rules", "prometheus"), *((MON, unit, "grafana") for unit in PANELS),
            (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
-
-
-def revision(content, secret=None):
-    if secret is not None:
-        # Совпадает с lookup('file') | hash в роли monitoring.
-        content = content.rstrip() + secret
-    return hashlib.sha256(content.encode()).hexdigest()
 
 
 def verify_volume(volume, name, service, path, expected, *, paired=False):

@@ -146,13 +146,38 @@ class ActionsTests(unittest.TestCase):
             actions.completed_apply(review, facts, inputs, {}, retry, key)
 
     def test_invalid_inputs_stop_before_network_without_printing_secrets(self):
-        for scope, reason in (("unknown", "profile"), ("infra-apply", "input_or_io")):
-            env = dict(self.APPLY_ENV, IB_SCOPE=scope, IB_REVIEW="private-input")
-            with self.subTest(scope=scope), patch.dict(os.environ, env, clear=True), \
+        for change, reason in ((dict(IB_SCOPE="unknown"), "profile"),
+                               (dict(IB_REVIEW="private-input"), "invalid_review"),
+                               (dict(IB_CONNECTIONS="private-input"), "invalid_connections"),
+                               (dict(IB_RELEASE="v0.1.2", IB_SETTLEMENT="{"), "invalid_settlement")):
+            with self.subTest(reason=reason), patch.dict(os.environ, self.APPLY_ENV | change, clear=True), \
                     patch.object(actions, "execute") as execute, redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(actions.main(), 2)
                 execute.assert_not_called()
                 self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": reason})
+
+    def test_controller_errors_identify_the_boundary_without_leaking_details(self):
+        for error, reason in ((TimeoutError, "controller_timeout"), (OSError, "controller_io"),
+                              (KeyError, "controller_data"), (RuntimeError, "controller_error")):
+            with patch.dict(os.environ, self.APPLY_ENV, clear=True), redirect_stdout(io.StringIO()) as output, \
+                    patch.object(actions, "execute", side_effect=error("private-input")):
+                self.assertEqual(actions.main(), 2)
+                self.assertEqual(json.loads(output.getvalue()), dict(result="blocked", reason=reason))
+        client = actions.Remote(MON, dict(host_key="pinned"), {}, {}, "ib_apply", "key", {}, "b"*64, None)
+        with patch.object(actions, "proof", side_effect=OSError("private-input")), \
+                self.assertRaisesRegex(Blocked, "^MON-01:oidc_request$"):
+            client.message("observe")
+
+    def test_inspect_publishes_the_same_fingerprint_as_approval(self):
+        import hashlib
+        env = dict(self.APPLY_ENV, IB_SCOPE="infra-plan", IB_APPROVED="")
+        report = dict(result="planned", fingerprint="d"*64)
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as output, \
+                patch.object(actions, "execute", return_value=report):
+            self.assertEqual(actions.main(), 0)
+            self.assertEqual(os.environ["IB_PERMIT"], "read")
+        expected = hashlib.sha256(("staging:" + "c"*64 + ":" + "d"*64).encode()).hexdigest()
+        self.assertEqual(json.loads(output.getvalue())["combined"], expected)
 
     def test_ephemeral_key_and_sudo_expire_with_the_parent_permit(self):
         from datetime import datetime, timezone

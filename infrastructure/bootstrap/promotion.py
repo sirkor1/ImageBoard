@@ -1,4 +1,4 @@
-"""Один запрос Create Release для зафиксированного комплекта. Никаких записей в настройки GitHub."""
+"""Один запрос Install для зафиксированного комплекта. Никаких записей в настройки GitHub."""
 import base64
 import hashlib
 import json
@@ -21,7 +21,8 @@ from images import validate
 from publish import GitHub
 from remote import REPO, REGISTRY
 
-WORKFLOW = "actions/workflows/create-release.yml"
+INSTALL = ".github/workflows/install.yml"
+WORKFLOW = "actions/workflows/install.yml"
 RUN = "actions/runs/"
 
 
@@ -192,9 +193,8 @@ class Promotion(GitHub):
         require(self.request(WORKFLOW)["state"] == "active", "workflow_disabled")
         main = self.request("commits/main")["sha"]
         require(re.fullmatch("[0-9a-f]{40}", main), "main_sha")
-        path = ".github/workflows/create-release.yml"
-        content = self.request(f"contents/{path}?ref={main}")["content"]
-        require(base64.b64decode(content).decode().splitlines() == (ROOT / path).read_text().splitlines(),
+        content = self.request(f"contents/{INSTALL}?ref={main}")["content"]
+        require(base64.b64decode(content).decode().splitlines() == (ROOT / INSTALL).read_text().splitlines(),
                 "workflow_revision")
         return main
 
@@ -206,8 +206,8 @@ class Promotion(GitHub):
             journal["dispatch"] = None
             persist()
             dest = dict(endpoint=app.host["address"], server=public(app.keys["server"]), host=app.host["host_key"])
-            body = dict(ref="main", inputs=dict(environment="staging", install_id=request,
-                                                install_version=version, destination=json.dumps(dest)))
+            body = dict(ref="main", inputs=dict(install_id=request, install_version=version,
+                                                destination=json.dumps(dest)))
             try:
                 reply = self.request(WORKFLOW + "/dispatches", "POST", body)
             except json.JSONDecodeError:  # GitHub API с ответом 204
@@ -230,7 +230,7 @@ class Promotion(GitHub):
             run = self.request(path)
             require(run["display_title"] == title and run["head_sha"] == journal["main"]
                     and run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
-                    and run["path"] == ".github/workflows/create-release.yml", "release_run")
+                    and run["path"] == INSTALL, "release_run")
             status = run["status"]
             if status == "completed":
                 if run["conclusion"] == "failure":

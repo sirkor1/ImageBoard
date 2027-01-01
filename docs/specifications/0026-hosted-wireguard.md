@@ -11,7 +11,7 @@
 | PR, Run Tests и candidate | Ubuntu GitHub | Без доступа к VPN |
 | [Check VPN access](../../.github/workflows/check-access.yml) | Ubuntu → APP | main, DVP-138, профиль окружения. Только подтверждение имени профиля |
 | [Infrastructure](../../.github/workflows/infrastructure.yml) | Ubuntu → ib_control | main, DVP-138, infra-plan без контрольной суммы либо infra-apply с контрольной суммой |
-| [Create Release](../../.github/workflows/create-release.yml), [Publish Release](../../.github/workflows/publish-release.yml), [Rollback](../../.github/workflows/rollback.yml) | Ubuntu → ib_release | main, DVP-138, включённый выпуск, staging либо production |
+| [Install](../../.github/workflows/install.yml), [Create Release](../../.github/workflows/create-release.yml), [Publish Release](../../.github/workflows/publish-release.yml), [Rollback](../../.github/workflows/rollback.yml) | Ubuntu → ib_release | main, DVP-138, включённый выпуск, staging |
 
 ## Контракт
 

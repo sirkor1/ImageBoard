@@ -1,5 +1,9 @@
 """Два коммита, одна установленная версия обработчика, без сети и рабочих ключей."""
+import base64
+from datetime import datetime, timezone
 import hashlib
+import io
+import time
 import json
 import os
 from pathlib import Path
@@ -7,10 +11,11 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import identity
 import remote
-from schema import read, save
+from schema import digest, read, save
 from test_images import sample
 
 
@@ -119,8 +124,8 @@ class Revision(unittest.TestCase):
                 promote.approved(api, env)
             items[2]["expired"] = False
             base["tag_name"] = "v0.1.2"
-            with self.assertRaises(ValueError):
-                promote.approved(api, env)
+            with self.assertRaisesRegex(ValueError, "База"):
+                promote.reserve(api, promote.approved(api, env)["manifest"], env["EXPECTED"], resume_only=True)
 
     def test_two_releases_on_one_installation(self):
         root = self.base / "staging"
@@ -132,13 +137,23 @@ class Revision(unittest.TestCase):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(installed)
         live = {}
-        history = []
-        artifacts = {}
+        initial = json.loads(self.git("show", self.first + ":infrastructure/release/migrations.json"))
+        save(root / "state/schema.json", initial)
+        history = list(initial)
+        now = int(time.time())
+        approved_at = datetime.fromtimestamp(now, timezone.utc).isoformat()
 
-        def download(cmd, **kwargs):
-            self.assertEqual(cmd[:3], ["gh", "run", "download"])
-            for name, body in artifacts.items():
-                (Path(cmd[cmd.index("--dir") + 1]) / name).write_bytes(body)
+        def jobs(url, **kwargs):
+            self.assertIn(f"/actions/runs/{msg['run']}/jobs?", url)
+            job = dict(id=9, run_id=int(msg["run"]), run_attempt=1, name=decision,
+                       conclusion="success", head_sha=sha, completed_at=approved_at)
+            return io.BytesIO(json.dumps(dict(total_count=1, jobs=[job])).encode())
+
+        def dispatch(**fields):
+            nonlocal msg
+            msg = dict(sha=sha, run=str(n), attempt="1", oidc="test", target="staging", **fields)
+            stream = io.BytesIO(json.dumps(msg).encode())
+            return remote.dispatch("staging", remote.parse("staging", "imageboard", stream))
 
         def migrate(root, image, mode):
             if mode == "plan":
@@ -149,46 +164,64 @@ class Revision(unittest.TestCase):
             return history.copy()
 
         def run_info(path):
-            return dict(id=int(path.split("/")[-1]), head_sha=sha, head_branch="main",
-                        event="workflow_dispatch", run_attempt=1,
-                        path=f".github/workflows/{remote.WORKFLOWS[msg['operation']]}.yml",
-                        status="in_progress")
+            if path == f"actions/runs/{msg['run']}":
+                return dict(id=int(msg["run"]), head_sha=sha, head_branch="main", event="workflow_dispatch",
+                            run_attempt=1, path=f".github/workflows/{remote.workflow(msg)}.yml", status="in_progress")
+            if path == f"actions/runs/{n+10}/attempts/1":
+                return dict(id=n+10, run_attempt=1, event="push", head_branch="main", head_sha=sha,
+                            head_repository=dict(id=1511668061), path=".github/workflows/build-candidate.yml",
+                            status="completed", conclusion="success")
+            if path in ("git/ref/heads/" + remote.PREFIX + version, "git/ref/tags/" + version):
+                return dict(object=dict(sha=sha))
+            if path == "releases/latest":
+                return dict(tag_name=data["previousRelease"])
+            if path == "releases/tags/" + version:
+                return dict(draft=False, prerelease=False, tag_name=version, assets=assets)
+            self.fail(path)
 
+        msg = None
         ids = {k: {"id": k} for k in ("api", "web")}
         with patch.object(remote, "ROOT", self.base), \
                 patch.object(remote, "INSTALLED", Path("/opt/imageboard") / self.first), \
-                patch.object(remote, "authenticate"), \
+                patch.dict("sys.modules", jwt=Mock()), patch("identity.verify"), \
+                patch("identity.urlopen", side_effect=jobs), \
                 patch.object(remote, "public", side_effect=run_info), \
-                patch.object(remote, "GitHub") as github, \
-                patch.object(remote, "subprocess", wraps=subprocess) as commands, \
                 patch("revision.ORIGIN", self.src.as_uri()), \
                 patch("revision.PROTOCOL", "file"), \
                 patch("deploy.verify"), patch("deploy.preflight", return_value=ids), patch("deploy.confirm", return_value=ids), \
                 patch("deploy.actual", side_effect=lambda *a: live.copy()), \
                 patch("deploy.replace", side_effect=lambda _, data: live.update(sha=data["sha"])), \
-                patch("schema.migrator", side_effect=migrate), \
-                patch("publish.publish", side_effect=lambda api, folder: read(folder / "manifest.json")):
-            commands.run.side_effect = download
+                patch("schema.migrator", side_effect=migrate):
             for n, sha in enumerate((self.first, self.second), 1):
                 version = f"v0.1.{n}"
                 schema = json.loads(self.git("show", sha + ":infrastructure/release/migrations.json"))
-                data = dict(sample(), sha=sha, version=version, schema=schema,
+                data = dict(sample(), sha=sha, version=version, schema=schema, control=sha, delivery=self.first,
+                            previousRelease=f"v0.1.{n-1}", build=dict(id=n+10, attempt=1, artifact=n+30, migratorPlan=1),
                             run=f"https://github.com/{remote.REPO}/actions/runs/{n}")
                 data["images"] = {k: v.replace("example/", "sirkor1/") for k, v in data["images"].items()}
-                artifacts = {"manifest.json": json.dumps(data).encode(), "notes.md": b"release"}
-                listing = "".join(f"{hashlib.sha256(raw).hexdigest()}  {name}\n"
-                                  for name, raw in artifacts.items())
-                msg = dict(sha=sha, run=str(n), attempt="1", operation="deploy", token="test",
-                           artifact=f"candidate-{sha}-1", checksum=hashlib.sha256(listing.encode()).hexdigest())
-                github.return_value.ref.return_value = sha
-                remote.dispatch("staging", msg)
+                plan = dict(manifest=data, notes="release")
+                permit = dict(permit=f"{now+7200}:" + "f"*64, checksum=digest(plan))
+                decision = "release-approved-" + identity.combined(digest(plan), "f"*64)
+                encoded = base64.b64encode(json.dumps(plan).encode()).decode()
+                with self.assertRaisesRegex(ValueError, "план"):
+                    changed = base64.b64encode(json.dumps(dict(plan, notes="edited")).encode()).decode()
+                    dispatch(operation="promote", plan=changed, **permit)
+                dispatch(operation="promote", plan=encoded, **permit)
+                receipt = dict(permit, caller="create-release", version=version)
+                report = dispatch(operation="proof", **receipt)
+                self.assertEqual(report["manifest"], data)
+                self.assertEqual(report["proof"]["plan"], digest(plan))
+                assets = [dict(name=name, digest="sha256:" + hashlib.sha256(json.dumps(value, indent=2).encode()).hexdigest())
+                          for name, value in (("manifest.json", data), ("verification.json", report["proof"]))]
+                dispatch(operation="finalize", **receipt)
                 self.assertEqual(read(root / "state/current.json"), data)
                 self.assertEqual(read(root / f"state/published/{version}.json"), data)
                 self.assertEqual(read(root / "state/schema.json"), schema)
             self.assertEqual(read(root / "state/previous.json")["sha"], self.first)
             self.assertEqual(live["sha"], self.second)
-            msg = dict(operation="rollback", run="3", attempt="1", sha=self.second, version="v0.1.1")
-            remote.dispatch("staging", msg)
+            n = 3
+            decision = "rollback-approved-v0.1.1-0"
+            dispatch(operation="rollback", version="v0.1.1")
             self.assertEqual(live["sha"], self.first)
             self.assertEqual(read(root / "state/current.json")["sha"], self.first)
             self.assertEqual(read(root / "state/schema.json"), schema)

@@ -22,25 +22,11 @@ concurrency:
   queue: max
 
 jobs:
-  guard:
-    runs-on: ubuntu-24.04
-    steps:
-      - env:
-          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
-          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
-          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          test "$ENABLED" = true
-          test "$DIRECT" = true
-          test "$CHANGE" = DVP-138
   approve:
     name: rollback-approved-${{ inputs.version }}-${{ inputs.failed_run || '0' }}
-    needs: guard
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
-      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging'
+      inputs.environment == 'staging'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: approval
@@ -48,6 +34,11 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Отклонить операцию при отключённой поставке
+        if: >-
+          vars.IMAGEBOARD_APPROVED_CHANGE != 'DVP-138' || vars.IMAGEBOARD_DEPLOY_ENABLED != 'true' ||
+          vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}

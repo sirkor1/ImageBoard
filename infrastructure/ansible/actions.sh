@@ -12,6 +12,9 @@ if ! docker run --rm --read-only --tmpfs /tmp:mode=1777 -e HOME=/tmp --cap-add N
     ib-ansible:157 python -B actions.py >"$report"; then
     reason=$(jq -r '.reason // "controller_error"' "$report")
     case "$reason" in
+      invalid_*|controller_data) route='Проверить формат входов задания и версию команды' ;;
+      *:oidc_request) route='Проверить выдачу GitHub OIDC и доступность сервиса удостоверений' ;;
+      controller_timeout|controller_io) route='Сверить связь с узлами и состояние операции через Release Status' ;;
       *operator_backup*) route='Оператор MON · проверить роль backup/receiver и расписание, исключить повтор pg_dump' ;;
       *operator_network*) route='Оператор · сверить профиль доступа и роль network на доверенном ПК' ;;
       *operator_database*) route='Оператор DB · роль database с сохранением тома' ;;
@@ -30,8 +33,7 @@ jq -e --arg expected "$IB_APPROVED" '
 ' "$report" >/dev/null
 jq -r '"fingerprint=\(.fingerprint)\nchanged=\(.changes | length > 0)\nheld=\(.settlement != null)"' "$report" >>"$GITHUB_OUTPUT"
 if [[ "$IB_WORKFLOW" == create-release && "$IB_SCOPE" == infra-plan ]]; then
-    fingerprint=$(jq -er .fingerprint "$report")
-    combined=$(printf 'staging:%s:%s' "$IB_CANDIDATE" "$fingerprint" | sha256sum | cut -d' ' -f1)
+    combined=$(jq -er '.combined | select(test("^[a-f0-9]{64}$"))' "$report")
     echo "combined=$combined" >> "$GITHUB_OUTPUT"
     echo "Общий план staging · $combined" >> "$GITHUB_STEP_SUMMARY"
 fi

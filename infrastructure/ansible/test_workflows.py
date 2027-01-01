@@ -191,6 +191,10 @@ class Workflows(unittest.TestCase):
         for job in (create["reserve"], create["deploy"], publish["proof"], publish["publisher"], publish["finalize"]):
             self.assertIn("approval.py check", str(job["steps"]))
         self.assertEqual(create["deploy"]["environment"], "staging")
+        transport = {"WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"}
+        contract = yaml.load((WORKFLOWS / "publish-release.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(contract["on"]["workflow_call"].get("secrets", {})), transport)
+        self.assertEqual(create["publish"].get("secrets"), {k: "${{ secrets." + k + " }}" for k in transport})
         self.assertIn("!inputs.configuration_only || needs.inspect.outputs.changed == 'true'", create["approve"]["if"])
         self.assertIn("configuration_only", create["reserve"]["if"])
         self.assertIn("reserve", create["deploy"]["needs"])
@@ -250,6 +254,10 @@ class Workflows(unittest.TestCase):
                         else:
                             self.assertIn("refs/heads/main", job["if"])
                             self.assertIn("workflow_dispatch", job["if"])
+                        self.assertNotIn("secrets.", str(job["with"]))
+                    elif (path.stem, name) == ("create-release", "publish"):
+                        self.assertEqual(job["uses"], "./.github/workflows/publish-release.yml")
+                        self.assertIn("needs.confirmed.result == 'success'", job["if"])
                         self.assertNotIn("secrets.", str(job["with"]))
                     elif path.stem != "direct-ansible":
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))

@@ -353,6 +353,9 @@ jobs:
     needs: [plan, inspect, confirmed]
     if: ${{ !cancelled() && needs.confirmed.result == 'success' }}
     uses: ./.github/workflows/publish-release.yml
+    secrets:
+      WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     permissions:
       id-token: write
       contents: write

@@ -207,16 +207,6 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("secrets.", str(job))
         self.assertNotIn("GH_TOKEN", (WORKFLOWS.parent / "actions/wireguard/action.yml").read_text())
 
-    def test_environment_checked_before_opening_tunnel_even_for_probe(self):
-        path = WORKFLOWS.parent / "actions/wireguard/action.yml"
-        steps = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
-        first = steps[0]
-        self.assertEqual(first.get("env"), {"SCOPE": "${{ inputs.scope }}"})
-        self.assertEqual(first["run"].strip(),
-                         'python3 -B scripts/release/check_environments.py --scope "$SCOPE"')
-        self.assertNotIn("continue-on-error", first)
-        self.assertNotIn("if", first)
-
     def test_install_never_reserves_a_version_or_receives_write_permissions(self):
         path = WORKFLOWS / "create-release.yml"
         jobs = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]

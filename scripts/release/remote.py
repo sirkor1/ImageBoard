@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from candidate import PREFIX, VERSION
 from deploy import locked, prepare, release, request_path
 from images import validate
-from identity import OWNER_ID, authenticate, check_active_run, configuration_confirmed, credential_scope
+from identity import authenticate, check_active_run, configuration_confirmed
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
@@ -83,45 +83,9 @@ def check_run(msg, run):
     check_active_run(msg, workflow(msg), run)
 
 
-RELEASE_SCOPES = ("infra-plan", "approval", "infra-apply", "staging")
-
-
-class PolicyError(ValueError):
-    """Фиксированная причина без содержимого ответа GitHub."""
-
-
-def check_policy(env, branches, *, worker=False):
-    protections = env.get("protection_rules")
-    if not isinstance(protections, list) or not all(
-            isinstance(rule, dict) and isinstance(rule.get("type"), str) and rule["type"] for rule in protections):
-        raise PolicyError("Неполный ответ о защите окружения")
-    approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
-    if worker and approvals:
-        raise PolicyError("Повторное подтверждение вне approval")
-    if not worker:
-        match approvals:
-            case [[{"type": "User", "reviewer": {"id": reviewer}}]] if reviewer == OWNER_ID:
-                pass
-            case _:
-                raise PolicyError("Нужно обязательное подтверждение владельца")
-    policy = env.get("deployment_branch_policy") or {}
-    rules = branches["branch_policies"]
-    if (env.get("can_admins_bypass") is not False
-            or policy.get("custom_branch_policies") is not True
-            or branches["total_count"] != 1 or len(rules) != 1
-            or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):
-        raise PolicyError("Нужны запрет обхода и допуск только ветки main")
-
-
 def public(path):
     with urlopen(f"https://api.github.com/repos/{REPO}/{path}", timeout=20) as reply:
         return json.load(reply)
-
-
-def check_environment(scope):
-    path = "environments/" + scope
-    check_policy(public(path), public(path + "/deployment-branch-policies"),
-                 worker=scope in RELEASE_SCOPES and scope != "approval")
 
 
 def candidate(folder, msg, reviewed_schema):
@@ -386,7 +350,6 @@ def dispatch(scope, msg):
         except Exception as exc:
             raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
-        check_environment(credential_scope(scope, msg, workflow(msg)))
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":
             return control(msg)

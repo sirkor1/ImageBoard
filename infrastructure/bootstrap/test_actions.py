@@ -15,6 +15,11 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    APPLY_ENV = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
+                     GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
+                     IB_CONNECTIONS="{}", IB_APPROVED="b" * 64, IB_CANDIDATE="c" * 64,
+                     WIREGUARD_PRIVATE_KEY="test-wg", DEPLOY_SSH_PRIVATE_KEY="test-ssh")
+
     def test_only_first_published_demo_can_plan_a_cold_update(self):
         source = dict(version="v0.1.1", release_run="https://github.com/sirkor1/ImageBoard/actions/runs/52500291562",
                       contract="", capacity="runtime")
@@ -140,15 +145,14 @@ class ActionsTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             actions.completed_apply(review, facts, inputs, {}, retry, key)
 
-    def test_environment_gate_precedes_network_and_errors_do_not_print_inputs(self):
-        output = io.StringIO()
-        with patch.dict(os.environ, {"IB_SCOPE": "infra-plan"}, clear=True), \
-                patch.object(actions, "check_environment", side_effect=ValueError("private-input")) as policy, \
-                patch.object(actions, "execute") as execute, redirect_stdout(output):
-            self.assertEqual(actions.main(), 2)
-        policy.assert_called_once_with("infra-plan")
-        execute.assert_not_called()
-        self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": "input_or_io"})
+    def test_invalid_inputs_stop_before_network_without_printing_secrets(self):
+        for scope, reason in (("unknown", "profile"), ("infra-apply", "input_or_io")):
+            env = dict(self.APPLY_ENV, IB_SCOPE=scope, IB_REVIEW="private-input")
+            with self.subTest(scope=scope), patch.dict(os.environ, env, clear=True), \
+                    patch.object(actions, "execute") as execute, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(actions.main(), 2)
+                execute.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": reason})
 
     def test_ephemeral_key_and_sudo_expire_with_the_parent_permit(self):
         from datetime import datetime, timezone
@@ -164,12 +168,8 @@ class ActionsTests(unittest.TestCase):
                 grant_deadline(dict(permit="1800000000:"+"a"*64))
 
     def test_apply_receives_the_reviewed_fingerprint_and_no_reusable_keys_in_child_environment(self):
-        env = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
-                   GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
-                   IB_CONNECTIONS="{}", IB_APPROVED="b" * 64, IB_CANDIDATE="c" * 64,
-                   WIREGUARD_PRIVATE_KEY="test-wg", DEPLOY_SSH_PRIVATE_KEY="test-ssh")
         output = io.StringIO()
-        with patch.dict(os.environ, env, clear=True), patch.object(actions, "check_environment"), \
+        with patch.dict(os.environ, self.APPLY_ENV, clear=True), \
                 patch.object(actions, "execute", return_value={"result": "verified"}) as execute, \
                 redirect_stdout(output):
             self.assertEqual(actions.main(), 0)

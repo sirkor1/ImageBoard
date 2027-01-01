@@ -50,11 +50,6 @@ def main():
         workflow = ".github/workflows/create-release.yml"
         if route == f"contents/{workflow}?ref={acceptance.SHA}":
             return {"content": base64.b64encode((ROOT / workflow).read_bytes()).decode()}
-        if route.startswith("environments/"):
-            if route.endswith("/deployment-branch-policies"):
-                return dict(total_count=1, branch_policies=[dict(type="branch", name="main")])
-            return dict(can_admins_bypass=False, deployment_branch_policy=dict(custom_branch_policies=True),
-                        protection_rules=[dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])] if route == "environments/approval" else [])
         result = source.request(route, method, body, upload)
         if method != "GET":
             source.save(path)

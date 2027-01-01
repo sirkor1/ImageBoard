@@ -157,7 +157,7 @@ class Revision(unittest.TestCase):
         ids = {k: {"id": k} for k in ("api", "web")}
         with patch.object(remote, "ROOT", self.base), \
                 patch.object(remote, "INSTALLED", Path("/opt/imageboard") / self.first), \
-                patch.object(remote, "authenticate"), patch.object(remote, "check_environment"), \
+                patch.object(remote, "authenticate"), \
                 patch.object(remote, "public", side_effect=run_info), \
                 patch.object(remote, "GitHub") as github, \
                 patch.object(remote, "subprocess", wraps=subprocess) as commands, \

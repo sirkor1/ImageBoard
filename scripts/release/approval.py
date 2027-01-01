@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 
 from identity import ApprovalExpired, OWNER_ID, check_active_run, combined, job_deadline, job_history
 from publish import GitHub
-from remote import check_environment
+
 
 def require(ok, message="План выпуска изменён. Сверьте Create Release"):
     if not ok:
@@ -62,7 +62,6 @@ def fetch(read, path):
 
 def approval(read, env, *, standalone=False):
     path = context(env, standalone)
-    check_environment("approval")
     history = fetch(read, path + "/approvals")
     decisions = [row for row in history if any(item["name"] == "approval" for item in row["environments"])]
     require(decisions and all(d["state"] == "approved" and d.get("user", {}).get("id") == OWNER_ID

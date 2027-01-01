@@ -47,7 +47,7 @@ class Gate(unittest.TestCase):
         import identity
         import io
         for op in ("lock", "grant", "agent", "install"):
-            workflow = "create-release" if op == "install" else "infrastructure"
+            workflow = "install" if op == "install" else "infrastructure"
             msg = dict(sha=self.run["head_sha"], run="11", attempt="2", operation=op, plan="b"*64, request="c"*64)
             job = dict(self.job, name=identity.decision_name(msg, workflow), run_attempt=1)
             run = dict(self.run, path=f".github/workflows/{workflow}.yml")
@@ -66,8 +66,10 @@ class Gate(unittest.TestCase):
 
     def test_separate_commands_need_their_own_decision(self):
         import identity
+        with self.assertRaises(ValueError):
+            identity.decision_name(dict(operation="install", request="f"*64), "create-release")
         cases = [
-            ("create-release", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
+            ("install", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
             ("rollback", dict(operation="rollback", version="v1.0.2"), "rollback-approved-v1.0.2-0"),
             ("rollback", dict(operation="rollback", version="v1.0.2", failed_run="7"), "rollback-approved-v1.0.2-7"),
             ("publish-release", dict(operation="finalize", version="v1.0.2"), "publish-approved-v1.0.2"),
@@ -107,9 +109,7 @@ class Gate(unittest.TestCase):
         self.job["name"] = env["IB_DECISION"]
         self.data["actions/runs/11/approvals"] = [
             dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
-        with patch.object(approval, "check_environment") as policy:
-            approval.approval(self.data.__getitem__, env, standalone=True)
-            policy.assert_called_once_with("approval")
+        approval.approval(self.data.__getitem__, env, standalone=True)
         self.assertGreater(approval.authorize(self.data.__getitem__, env, self.now, standalone=True), self.now)
         for key in ("rollback-approved-v1.2.4-0", "rollback-approved-v1.2.3-1", "unknown", "release-approved-"+"a"*64):
             with self.assertRaises(ValueError):
@@ -178,16 +178,15 @@ class Gate(unittest.TestCase):
             self.permit()
 
     def test_approval_is_rechecked_against_github_and_prior_return_prevents_deploy(self):
-        rows = [dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
-        with patch.object(approval, "check_environment") as policy:
-            approval.approval(lambda _: rows, self.inputs)
-            policy.assert_called_once_with("approval")
-            for user in ({}, dict(id=42)):
-                with patch.dict(rows[0], user=user), self.assertRaises(ValueError):
-                    approval.approval(lambda _: rows, self.inputs)
-            rows[0]["state"] = "rejected"
-            with self.assertRaises(ValueError):
-                approval.approval(lambda _: rows, self.inputs)
+        decision = dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])
+        history = {"actions/runs/11/approvals": [decision]}
+        approval.approval(history.__getitem__, self.inputs)
+        for change in (dict(user={}), dict(user=dict(id=42)), dict(state="rejected"),
+                       dict(environments=[dict(name="staging")])):
+            with self.subTest(change=change), patch.dict(decision, change), self.assertRaises(ValueError):
+                approval.approval(history.__getitem__, self.inputs)
+        with self.assertRaises(ValueError):
+            approval.approval(lambda _: [], self.inputs)
         self.data["actions/runs/11/jobs?filter=all&per_page=100"] = dict(total_count=2, jobs=[
             self.job, dict(self.job, id=1, name="restore-configuration-"+"a"*64+" / apply")])
         with self.assertRaisesRegex(ValueError, "возврат"):
@@ -208,7 +207,7 @@ class Gate(unittest.TestCase):
 
     def test_three_staging_workflows_queue_without_eviction(self):
         folder = Path(__file__).resolve().parents[2] / ".github/workflows"
-        for name in ("create-release", "publish-release", "rollback", "schema-approval", "infrastructure"):
+        for name in ("install", "create-release", "publish-release", "rollback", "schema-approval", "infrastructure"):
             lines = (folder/(name+".yml")).read_text().splitlines()
             for i, line in enumerate(lines):
                 if line.strip().startswith("group:") and "imageboard-" in line:
@@ -240,6 +239,10 @@ class Gate(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     promote.reserve(api, data, "1"*64)
             promote.reserve(api, data, "1"*64)
+            api.reset_mock()
+            promote.reserve(api, data, "1"*64, resume_only=True)
+            self.assertEqual(api.ref.call_count, 4)  # Квитанцию сверяем повторно после чтения коммита.
+            self.assertTrue(all(len(c.args) == 1 for c in api.request.call_args_list))
             with self.assertRaises(ValueError):
                 promote.reserve(api, dict(data,run="run-2"), "1"*64)
             with self.assertRaises(ValueError):

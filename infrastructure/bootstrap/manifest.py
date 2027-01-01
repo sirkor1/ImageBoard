@@ -72,13 +72,13 @@ register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",
          "candidate.py deploy.py identity.py images.py postgres.py preview.py publish.py remote.py revision.py rollback.py schema.py stand.py traffic.py")
-register("pipeline", [], "scripts/release", "approval.py pr_gate.py check_environments.py reports.py build_record.py promote.py recovery_proof.py")
+register("pipeline", [], "scripts/release", "approval.py pr_gate.py reports.py build_record.py promote.py recovery_proof.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
 register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")
 register("pipeline", [], ".github/workflows",
          "check-access.yml create-release.yml imageboard-ci.yml imageboard-java-http-label.yml "
-         "imageboard-java-http.yml imageboard-load.yml infrastructure.yml java-http-checks.yml "
+         "imageboard-java-http.yml imageboard-load.yml infrastructure.yml install.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
          "backup_tasks.py inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")

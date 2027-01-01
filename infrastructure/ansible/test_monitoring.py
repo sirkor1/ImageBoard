@@ -7,6 +7,19 @@ from test_application import render
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_install_and_reconcile_use_the_same_telemetry_labels(self):
+        from control import telemetry_labels
+        import hashlib
+        labels = telemetry_labels("generation")
+        tasks = yaml.safe_load(Path("roles/monitoring/tasks/main.yml").read_text())
+        engine = Environment(undefined=StrictUndefined)
+        for key in ("agent", "collector"):
+            value = next(t["environment"][key.upper()+"_REVISION"] for t in tasks
+                         if key.upper()+"_REVISION" in t.get("environment", {}))
+            raw = Path("../monitoring", key + ".yml").read_text().rstrip()
+            expected = hashlib.sha256((raw + "generation").encode()).hexdigest()
+            self.assertEqual(engine.from_string(value).render(telemetry_labels=labels), expected)
+
     def test_grafana_revision_tracks_provisioned_dashboards(self):
         grafana = Path("../monitoring/grafana")
         provider, = yaml.safe_load((grafana / "provisioning/dashboards/provider.yml").read_text())["providers"]

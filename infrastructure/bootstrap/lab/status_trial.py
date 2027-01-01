@@ -58,13 +58,6 @@ def github(entries, *, app=None):
             self.end_headers()
             self.wfile.write(raw)
 
-    for scope in ("infra-plan", "approval", "infra-apply", "staging"):
-        path = PREFIX + "environments/" + scope
-        review = dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])
-        entries[path] = dict(can_admins_bypass=False, deployment_branch_policy=dict(custom_branch_policies=True),
-                             protection_rules=[review] if scope == "approval" else [])
-        entries[path + "/deployment-branch-policies"] = dict(
-            total_count=1, branch_policies=[dict(type="branch", name="main")])
     cert, key = registry.issue("api.github.com")
     with (nullcontext({APP: app}) if app else connected()) as nodes:
         encoded = base64.b64encode(cert.read_bytes()).decode()

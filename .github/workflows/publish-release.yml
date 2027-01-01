@@ -13,6 +13,9 @@ on:
         required: true
 
   workflow_call:
+    outputs:
+      finalized:
+        value: ${{ jobs.finalize.outputs.finalized }}
     secrets:
       WIREGUARD_PRIVATE_KEY:
         required: true
@@ -38,25 +41,11 @@ concurrency:
   queue: max
 
 jobs:
-  guard:
-    runs-on: ubuntu-24.04
-    steps:
-      - env:
-          ENABLED: ${{ vars.IMAGEBOARD_DEPLOY_ENABLED }}
-          DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
-          CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
-          TARGET: ${{ inputs.environment }}
-        run: |
-          test "$GITHUB_REF/$GITHUB_REF_PROTECTED" = refs/heads/main/true
-          test "$TARGET/$ENABLED/$DIRECT/$CHANGE" = staging/true/true/DVP-138
-
   approve:
     name: publish-approved-${{ inputs.version }}
-    needs: guard
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
-      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.environment == 'staging' && inputs.checksum == ''
+      inputs.environment == 'staging' && inputs.checksum == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: approval
@@ -64,6 +53,11 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Отклонить операцию при отключённой поставке
+        if: >-
+          vars.IMAGEBOARD_APPROVED_CHANGE != 'DVP-138' || vars.IMAGEBOARD_DEPLOY_ENABLED != 'true' ||
+          vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -76,9 +70,9 @@ jobs:
         run: python3 -B scripts/release/approval.py operation
 
   proof:
-    needs: [guard, approve]
+    needs: approve
     if: >-
-      !cancelled() && needs.guard.result == 'success' &&
+      !cancelled() &&
       ((inputs.checksum == '' && needs.approve.result == 'success') ||
        (inputs.checksum != '' && inputs.approved != '' && needs.approve.result == 'skipped')) &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -143,7 +137,10 @@ jobs:
 
   publisher:
     needs: proof
-    if: "!cancelled() && needs.proof.result == 'success'"
+    if: >-
+      !cancelled() && needs.proof.result == 'success' &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -178,6 +175,8 @@ jobs:
 
   finalize:
     needs: [proof, publisher]
+    outputs:
+      finalized: ${{ steps.finish.outcome }}
     if: >-
       !cancelled() && needs.proof.result == 'success' && needs.publisher.result == 'success' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -210,7 +209,8 @@ jobs:
           IB_CANDIDATE: ${{ inputs.checksum }}
           IB_APPROVED: ${{ inputs.approved }}
         run: python3 -B scripts/release/approval.py check
-      - uses: ./.github/actions/wireguard
+      - id: finish
+        uses: ./.github/actions/wireguard
         with:
           scope: staging
           operation: finalize

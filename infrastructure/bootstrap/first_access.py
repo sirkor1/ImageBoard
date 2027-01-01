@@ -15,7 +15,7 @@ import tempfile
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from control import fingerprint
+from control import fingerprint, telemetry_labels
 from disk import check_space
 from inputs import ANSIBLE, identity, read_yaml, require
 from operations import Blocked, save
@@ -115,6 +115,8 @@ def ssh_config(host, raw):
 
 
 def playbook(name, inventory, root, variables, phase, options):
+    if phase == "install":
+        variables["telemetry_labels"] = telemetry_labels(options["secret_revision"])
     if name == "MON-01" and phase == "install":
         from limited import PANELS, validate_panel
         for unit, (path, _) in PANELS.items():

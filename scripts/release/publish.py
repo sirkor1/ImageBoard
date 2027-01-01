@@ -2,11 +2,10 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 
-from candidate import PREFIX, VERSION, require_main
+from candidate import PREFIX, VERSION
 from schema import current, read, save
 
 
@@ -134,19 +133,3 @@ def published(root, data):
     save(state / "published" / (version + ".json"), data)
     (state / "pending-release.json").unlink(missing_ok=True)
     print("GitHub Release", version, data["sha"])
-
-
-def complete(root, version, api=None):
-    folder, _ = verified(root, version)
-    published(root, publish(api or GitHub(), folder))
-
-
-if __name__ == "__main__":
-    from deploy import locked
-    require_main(os.environ["GITHUB_REF"])
-    target = os.environ["TARGET"]
-    if target not in ("staging", "production"):
-        raise ValueError("Неизвестное окружение")
-    root = Path("/srv/imageboard") / target
-    with locked(root):
-        complete(root, os.environ["VERSION"])

@@ -11,7 +11,7 @@ import subprocess
 
 from jinja2 import Environment, StrictUndefined
 
-from control import fingerprint
+from control import fingerprint, revision
 from inputs import ANSIBLE, read_yaml, require
 from install import inspect
 from manifest import APP, DB, MON, PANELS, ROOT, TELEMETRY, build
@@ -25,13 +25,6 @@ MON_PATHS = {"infrastructure/monitoring/" + path: unit for unit, path in MON_FIL
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
            (MON, "rules", "prometheus"), *((MON, unit, "grafana") for unit in PANELS),
            (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
-
-
-def revision(content, secret=None):
-    if secret is not None:
-        # Совпадает с lookup('file') | hash в роли monitoring.
-        content = content.rstrip() + secret
-    return hashlib.sha256(content.encode()).hexdigest()
 
 
 def verify_volume(volume, name, service, path, expected, *, paired=False):
@@ -396,9 +389,10 @@ def review_files(installed, files):
     from manifest import compare, roles
     if not installed:
         return []
-    # Эти задачи исполнялись только на ПК. На узлах удалять нечего.
+    # Эти файлы выполнялись на ПК или в Actions. В старом installed.json они есть, на узлах удалять нечего.
     retired = {roles + "/" + name for name in ("base/tasks/configuration.yml",
                "application/tasks/reconcile.yml", "monitoring/tasks/reconcile.yml")}
+    retired.add("scripts/release/check_environments.py")
     diff = [item for item in compare(installed, files)
             if item["action"] != "removed" or item["file"] not in retired]
     require(not any(item["review"] for item in diff), "review_removed_or_reassigned")

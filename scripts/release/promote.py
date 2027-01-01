@@ -14,7 +14,7 @@ import bundle
 import preview
 from build_record import REPO, WORKFLOW, manifest, validate_build
 from candidate import git, next_version, changes, PREFIX, VERSION
-from identity import configuration_confirmed
+from identity import configuration_confirmed, configuration_digest
 from publish import GitHub, publish
 from revision import read_catalog
 from schema import ONLINE, digest, read, save
@@ -123,9 +123,11 @@ def reserve(api, data, expected, *, resume_only=False):
     version, sha = data["version"], data["sha"]
     require(re.fullmatch(VERSION, version, re.ASCII) and re.fullmatch("[a-f0-9]{64}", expected))
     name, owner = "heads/" + PREFIX + version, "heads/release-reservations/" + version
-    require(api.ref("tags/" + version) is None, "Номер занят")
-    current, receipt = api.ref(name), api.ref(owner)
-    require(current is None or (receipt and current == sha), "Резерв другого плана")
+    receipt = api.ref(owner)
+    if not resume_only:
+        require(api.ref("tags/" + version) is None, "Номер занят")
+        current = api.ref(name)
+        require(current is None or (receipt and current == sha), "Резерв другого плана")
     message = json.dumps(dict(run=data["run"], plan=expected, version=version), sort_keys=True)
     tree = api.request("git/commits/" + sha)["tree"]["sha"]
     if not receipt:
@@ -138,8 +140,7 @@ def reserve(api, data, expected, *, resume_only=False):
     record = api.request("git/commits/" + receipt)
     require(record["message"] == message and record["tree"]["sha"] == tree
             and [parent["sha"] for parent in record["parents"]] == [sha], "Резерв другого плана")
-    if current is None:
-        require(not resume_only, "Нет резерва версии")
+    if not resume_only and current is None:
         api.request("git/refs", "POST", dict(ref="refs/" + name, sha=sha))
     require(api.ref(name) == sha and api.ref(owner) == receipt and api.ref("tags/" + version) is None,
             "Резерв изменился")
@@ -204,8 +205,7 @@ def approved(api, env):
     record, original, _ = select(api, build["id"], build["attempt"])
     require(build.get("migratorPlan") == record["migratorPlan"] == 1)
     require(build_identity(record, original) == build
-            and all(record[k] == data[k] for k in ("sha", "schema", "images"))
-            and latest(api) == data["previousRelease"])
+            and all(record[k] == data[k] for k in ("sha", "schema", "images")))
     base = git("rev-parse", "--verify", "refs/tags/" + data["previousRelease"] + "^{commit}")
     candidate = read_catalog(".", data["sha"])
     require(candidate == data["schema"], "Каталог SQL не совпадает с утверждённым")
@@ -245,6 +245,14 @@ def confirmed(api, run, checksum):
 def main(mode, env):
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true")
+    if mode == "plan" and env.get("CONFIG_ONLY") == "true":
+        require(env["TARGET"] == "staging" and not any(env[k] for k in ("BUILD_RUN", "BUILD_ATTEMPT", "NOTE")),
+                "Для настройки staging оставьте номер сборки, попытку и заметку пустыми")
+        with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
+            print("Только конфигурация", env["GITHUB_SHA"], file=out)
+        with open(env["GITHUB_OUTPUT"], "a") as out:
+            print("checksum=" + configuration_digest(env["GITHUB_SHA"]), file=out)
+        return
     if mode == "verify":
         report = read(Path("proof.json"))
         expected = env["EXPECTED"] or report["proof"]["plan"]

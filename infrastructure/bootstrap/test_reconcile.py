@@ -17,6 +17,7 @@ class PlanTests(unittest.TestCase):
         import reconcile
         current = manifest.build()
         old = deepcopy(current)
+        old["scripts/release/check_environments.py"] = dict(unit="pipeline", nodes=[], sha256="d"*64)
         old.pop("infrastructure/ansible/dashboards.json")
         for task in ("main", "dashboards"):
             old[f"infrastructure/ansible/roles/monitoring/tasks/{task}.yml"]["sha256"] = "0"*64

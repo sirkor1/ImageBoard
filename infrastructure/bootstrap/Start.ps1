@@ -11,6 +11,7 @@ param(
     [switch]$RegisterActions,
     [switch]$RetireController,
     [switch]$Example,
+    [ValidatePattern('^sha256:[a-f0-9]{64}$')][string]$ExampleImage,
     [string]$RecoveryKey,
     [string]$ProfileDirectory = (Join-Path $HOME '.config/imageboard/demo')
 )
@@ -117,9 +118,13 @@ if ($LASTEXITCODE -or $endpoint -notmatch $localSocket -or
 }
 $os = docker version --format '{{.Server.Os}}'
 if ($LASTEXITCODE -or $os -ne 'linux') { throw 'Linux-контейнеры недоступны.' }
-$image = docker build --quiet (Join-Path $root 'infrastructure/ansible')
-if ($LASTEXITCODE -or $image -notmatch '^sha256:[a-f0-9]{64}$') {
-    throw 'Не удалось собрать образ Ansible.'
+if ($Example -and $ExampleImage) {
+    $image = $ExampleImage
+} else {
+    $image = docker build --quiet (Join-Path $root 'infrastructure/ansible')
+    if ($LASTEXITCODE -or $image -notmatch '^sha256:[a-f0-9]{64}$') {
+        throw 'Не удалось собрать образ Ansible.'
+    }
 }
 
 $command = @('python','run.py',$Environment.ToLowerInvariant(),$Mode.ToLowerInvariant())

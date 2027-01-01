@@ -41,83 +41,43 @@ on:
         default: ''
     outputs:
       changed:
-        value: ${{ jobs.plan.outputs.changed }}
+        value: ${{ jobs.execute.outputs.changed }}
       combined:
-        value: ${{ jobs.plan.outputs.combined }}
+        value: ${{ jobs.execute.outputs.combined }}
       resolution:
-        value: ${{ jobs.apply.outputs.resolution }}
+        value: ${{ jobs.execute.outputs.resolution }}
       review:
-        value: ${{ jobs.plan.outputs.review }}
+        value: ${{ jobs.execute.outputs.review }}
       settlement:
-        value: ${{ jobs.apply.outputs.settlement }}
+        value: ${{ jobs.execute.outputs.settlement }}
       fingerprint:
-        value: ${{ jobs.apply.outputs.fingerprint || jobs.plan.outputs.fingerprint }}
+        value: ${{ jobs.execute.outputs.fingerprint }}
       verified:
         value: >-
-          ${{ (inputs.approved != '' && jobs.apply.outputs.fingerprint == inputs.approved &&
-          (jobs.apply.outputs.held == 'false' || (jobs.apply.outputs.held == 'true' && jobs.apply.outputs.settlement != ''))) ||
-          (inputs.caller == 'infrastructure' && inputs.approved == '' &&
-          jobs.plan.outputs.fingerprint != '' && jobs.plan.outputs.changed == 'false') }}
+          ${{ inputs.apply && inputs.approved != '' && jobs.execute.outputs.fingerprint == inputs.approved &&
+          (jobs.execute.outputs.held == 'false' || (jobs.execute.outputs.held == 'true' && jobs.execute.outputs.settlement != '')) }}
 
-permissions:
-  contents: read
-
+# Права GITHUB_TOKEN задаёт вызывающее задание. Только применение читает историю решений.
 jobs:
-  plan:
+  execute:
+    name: ${{ inputs.apply && 'apply' || 'plan' }}
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
       vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
-      inputs.target == 'demo' && inputs.decision == '' && inputs.approved == ''
+      inputs.target == 'demo' &&
+      (inputs.caller == 'infrastructure' ||
+       (inputs.caller == 'create-release' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true')) &&
+      ((!inputs.apply && inputs.approved == '' && inputs.decision == '') ||
+       (inputs.apply && inputs.approved != '' &&
+        ((inputs.decision == '' && (inputs.caller == 'infrastructure' || inputs.review != '')) ||
+         (inputs.caller == 'create-release' && inputs.release != '' && inputs.settlement != '' &&
+          (inputs.decision == 'commit' || inputs.decision == 'resolve')))))
     runs-on: ubuntu-24.04
-    environment: infra-plan
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write
+    environment: ${{ inputs.apply && 'infra-apply' || 'infra-plan' }}
+    timeout-minutes: 25
     outputs:
       review: ${{ steps.report.outputs.review }}
       combined: ${{ steps.report.outputs.combined }}
-      fingerprint: ${{ steps.report.outputs.fingerprint }}
-      changed: ${{ steps.report.outputs.changed }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
-      - id: report
-        env:
-          IB_SCOPE: infra-plan
-          IB_PERMIT: ${{ inputs.caller == 'create-release' && 'read' || '' }}
-          IB_APPROVED: ''
-          IB_TARGET: ${{ inputs.target }}
-          IB_WORKFLOW: ${{ inputs.caller }}
-          IB_RELEASE: ${{ inputs.release }}
-          IB_CANDIDATE: ${{ inputs.candidate }}
-          IB_CONNECTIONS: ${{ secrets.INFRA_CONNECTIONS }}
-          WIREGUARD_PRIVATE_KEY: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
-          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-        run: bash infrastructure/ansible/actions.sh
-
-  apply:
-    needs: plan
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' &&
-      !cancelled() && inputs.target == 'demo' && inputs.apply &&
-      ((inputs.caller == 'infrastructure' && inputs.decision == '' && inputs.approved != '' &&
-        inputs.review == '' && inputs.release == '' && inputs.candidate == '') ||
-       (inputs.caller == 'create-release' && inputs.approved != '' && inputs.review != '' && inputs.decision == '') ||
-       (inputs.caller == 'create-release' && inputs.release != '' && inputs.approved != '' &&
-        inputs.settlement != '' && (inputs.decision == 'commit' || inputs.decision == 'resolve')))
-    runs-on: ubuntu-24.04
-    environment: infra-apply
-    timeout-minutes: 25
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-    outputs:
       resolution: ${{ steps.report.outputs.resolution }}
       held: ${{ steps.report.outputs.held }}
       settlement: ${{ steps.report.outputs.settlement }}
@@ -128,17 +88,17 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.apply && inputs.release != '' && inputs.decision == '' && '0' || '1' }}
       - run: docker build --quiet -t ib-ansible:157 infrastructure/ansible
       - name: Сверить подтверждение операции и срок
-        if: inputs.caller == 'infrastructure'
+        if: inputs.apply && inputs.caller == 'infrastructure'
         env:
           GH_TOKEN: ${{ github.token }}
           IB_ENVIRONMENT: staging
           IB_DECISION: infra-approved-${{ inputs.approved }}
         run: python3 -B scripts/release/approval.py check-operation
       - name: Проверить допуск и срок
-        if: inputs.caller == 'create-release'
+        if: inputs.apply && inputs.caller == 'create-release'
         env:
           GH_TOKEN: ${{ github.token }}
           IB_ENVIRONMENT: staging
@@ -146,7 +106,7 @@ jobs:
           IB_APPROVED: ${{ inputs.approved }}
         run: python3 -B scripts/release/approval.py check
       - name: Сверить резерв и базу перед изменением узлов
-        if: inputs.caller == 'create-release' && inputs.release != '' && inputs.decision == ''
+        if: inputs.apply && inputs.caller == 'create-release' && inputs.release != '' && inputs.decision == ''
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.candidate }}
@@ -154,7 +114,7 @@ jobs:
         run: python3 -B scripts/release/promote.py preapply
       - id: report
         env:
-          IB_SCOPE: infra-apply
+          IB_SCOPE: ${{ inputs.apply && 'infra-apply' || 'infra-plan' }}
           IB_REVIEW: ${{ inputs.review }}
           IB_APPROVED: ${{ inputs.approved }}
           IB_DECISION: ${{ inputs.decision }}

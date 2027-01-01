@@ -11,11 +11,10 @@ import shutil
 import tempfile
 import time
 
-from candidate import VERSION, require_main
+from candidate import VERSION
 from images import validate, verify
 from postgres import CA_PATH, postgres_ca
 import preview
-from publish import complete
 from schema import compatible, current, digest, migrate, read, save
 from stand import wait_http
 
@@ -358,11 +357,6 @@ def prepare(root, directory, data, repository, *, reviewed_schema=None):
     return proof
 
 
-def release(root, directory, data, repository, api=None, *, reviewed_schema=None):
-    prepare(root, directory, data, repository, reviewed_schema=reviewed_schema)
-    complete(root, data["version"], api)
-
-
 def finish_install(root, data, repository, reviewed):
     state = root / "state"
     attempt, marker = state / "attempt.json", state / "initial.json"
@@ -409,23 +403,15 @@ def first_install(request=None):
             or message["operation"] != "install" or message["target"] != "staging"
             or message["request"] != request or message["sha"] != read(Path("main.json"))):
         raise ValueError("Другой план установки")
-    authenticate("staging", message, "create-release")
+    authenticate("staging", message, "install")
     with locked(root):
         finish_install(root, data, repository, reviewed)
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["--pull-install"]:
-    first_install()
-elif __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--install":
-    first_install(sys.argv[2])
-elif __name__ == "__main__":
-    require_main(os.environ["GITHUB_REF"])
-    target = sys.argv[1]
-    if target not in ("staging", "production"):
-        raise ValueError("Неизвестное окружение")
-    root = Path("/srv/imageboard") / target
-    with locked(root):
-        data = read(Path("candidate/manifest.json"))
-        if data["sha"] != os.environ["GITHUB_SHA"]:
-            raise ValueError("Неверная ревизия кандидата")
-        release(root, Path("candidate"), data, "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower())
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--pull-install"]:
+        first_install()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--install":
+        first_install(sys.argv[2])
+    else:
+        sys.exit("Неизвестная команда установки")

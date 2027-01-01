@@ -32,7 +32,7 @@
   args:
     chdir: "{{ profile.root }}/monitoring"
   environment: &host_environment
-    AGENT_REVISION: "{{ (lookup('file', playbook_dir + '/../monitoring/agent.yml') + secret_revision) | hash('sha256') }}"
+    AGENT_REVISION: "{{ telemetry_labels.agent }}"
     SCRAPE_NETWORK: "{{ profile.project }}-scrape"
     HOST_IP: "{{ ansible_host }}"
     TEXT_DIR: "{{ '/var/lib/imageboard-text' if 'monitoring' in group_names else './text' }}"
@@ -91,7 +91,7 @@
   environment:
     MON_IP: "{{ mon_ip }}"
     SCRAPE_NETWORK: "{{ profile.project }}-scrape"
-    COLLECTOR_REVISION: "{{ (lookup('file', mon_dir + '/collector.yml') + secret_revision) | hash('sha256') }}"
+    COLLECTOR_REVISION: "{{ telemetry_labels.collector }}"
     PROMETHEUS_REVISION: "{{ (lookup('template', mon_dir + '/prometheus.yml.j2') + lookup('file', mon_dir + '/rules.yml')) | hash('sha256') }}"
     BLACKBOX_REVISION: "{{ lookup('file', mon_dir + '/blackbox.yml') | hash('sha256') }}"
     LOKI_REVISION: "{{ lookup('file', mon_dir + '/loki.yml') | hash('sha256') }}"

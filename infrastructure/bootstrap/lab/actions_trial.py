@@ -260,7 +260,6 @@ def release_permit():
     """Три последовательных запуска с отдельными разрешениями, повтор без повторного Apply."""
     from lab import status_trial
     import approval
-    import remote
     from identity import combined
     assert ROOT.is_relative_to(Path("/tmp"))
     location = ROOT / "infrastructure/monitoring/agent.yml"
@@ -297,10 +296,7 @@ def release_permit():
                 def read(path):
                     return entries[status_trial.PREFIX+path]
 
-                with patch.object(remote, "public", side_effect=read):
-                    for scope in remote.RELEASE_SCOPES:
-                        remote.check_environment(scope)
-                    approval.approval(read, env)
+                approval.approval(read, env)
                 until = approval.authorize(read, env, int(time.time()))
                 assert permit == str(until)+":"+plan
                 with patch.dict(os.environ, IB_PERMIT=str(until)+":"+plan):

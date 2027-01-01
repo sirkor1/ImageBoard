@@ -8,7 +8,7 @@ from deploy import confirm
 from stand import wait_http
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
-from publish import complete, publish
+from publish import publish, verified as verify_release
 from schema import save
 from test_images import sample
 
@@ -117,13 +117,12 @@ class Publish(unittest.TestCase):
             save(root / "state/current.json", data)
             save(verified / "verification.json", {"result": "verified", "actual": {
                 "api": {"id": "a"}, "web": {"id": "w"}}})
-            with patch("deploy.confirm", side_effect=ValueError("drift")), patch("publish.publish") as post:
+            with patch("deploy.confirm", side_effect=ValueError("drift")):
                 with self.assertRaisesRegex(ValueError, "drift"):
-                    complete(root, version)
-                post.assert_not_called()
+                    verify_release(root, version)
             save(root / "state/uncertain.json", {})
             with self.assertRaisesRegex(ValueError, "сверка схемы"):
-                complete(root, version)
+                verify_release(root, version)
 
     def test_changed_schema_blocks_retry_even_if_old_containers_still_healthy(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -138,15 +137,12 @@ class Publish(unittest.TestCase):
                 "api": {"id": "a"}, "web": {"id": "w"}}})
             newer = dict(data["schema"], **{"users/2": {"risk": "breaking"}})
             save(root / "state/schema.json", newer)
-            with patch("deploy.confirm"), patch("schema.migrator", return_value=list(newer)), \
-                    patch("publish.GitHub"), patch("publish.publish", return_value=data) as post:
+            with patch("deploy.confirm"), patch("schema.migrator", return_value=list(newer)):
                 with self.assertRaisesRegex(ValueError, "схем"):
-                    complete(root, version)
-                post.assert_not_called()
+                    verify_release(root, version)
                 save(root / "state/schema.json", data["schema"])
                 with patch("schema.migrator", return_value=list(data["schema"])):
-                    complete(root, version)
-                post.assert_called_once()
+                    self.assertEqual(verify_release(root, version), (verified, data))
 
     def test_real_503_never_confirms_health(self):
         class Unavailable(BaseHTTPRequestHandler):

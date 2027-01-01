@@ -13,6 +13,7 @@ class Workflows(unittest.TestCase):
 
         jobs = yaml.load((WORKFLOWS / "create-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
         report, = jobs["summary"]["steps"]
+        self.assertIn("needs.publish.outputs.finalized", report["env"]["PUBLISH"])
         for condition in ("inputs.configuration_only", "needs.inspect.result == 'success'",
                           "needs.inspect.outputs.changed == 'false'", "needs.inspect.outputs.fingerprint != ''"):
             self.assertIn(condition, report["env"]["NO_CHANGES"])
@@ -48,8 +49,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(ci["jobs"]["infrastructure"]["if"], "github.event_name == 'pull_request'")
         action = "actions/check-infrastructure"
         self.assertEqual((WORKFLOWS.parent / action / "action.yml").read_text().count(suite), 1)
-        for name in ("imageboard-ci", "build-candidate", "infrastructure"):
+        for name in ("imageboard-ci", "build-candidate"):
             self.assertEqual((WORKFLOWS / (name + ".yml")).read_text().count(action), 1)
+
+        manual = (WORKFLOWS / "infrastructure.yml").read_text()
+        self.assertNotIn(action, manual)
+        self.assertIn("head_sha=$GITHUB_SHA", manual)
+        self.assertIn("status=success", manual)
 
     def test_build_only_from_main_and_no_transport_or_git_write(self):
         wf = yaml.load((WORKFLOWS / "build-candidate.yml").read_text(), Loader=yaml.BaseLoader)
@@ -102,12 +108,12 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(policy["queue"], "max", path.name)
                     groups.append(path.stem)
         self.assertCountEqual(groups, ["check-access", "create-release", "publish-release", "rollback",
-                                       "schema-approval", "infrastructure"])
+                                       "schema-approval", "infrastructure", "install"])
 
     def test_exact_profiles_and_single_manual_decision(self):
         def read(name):
             return yaml.load((WORKFLOWS / (name + ".yml")).read_text(), Loader=yaml.BaseLoader)["jobs"]
-        expected = {"create-release": {"approve", "install-approval"}, "infrastructure": {"approve", "approve-control"},
+        expected = {"create-release": {"approve"}, "install": {"approve"}, "infrastructure": {"approve", "approve-control"},
                     "rollback": {"approve"}, "schema-approval": {"approve"}, "publish-release": {"approve"}}
         for path in WORKFLOWS.glob("*.yml"):
             jobs = read(path.stem)
@@ -122,13 +128,16 @@ class Workflows(unittest.TestCase):
                     self.assertIn("github.ref_protected", job["if"])
                 self.assertNotIn("release-staging", str(job))
                 self.assertNotIn("release-approval", str(job))
-        for flow, job, gate in (("create-release", "install", "install-approval"), ("rollback", "apply", "approve"),
+        for flow, job, gate in (("install", "install", "approve"), ("rollback", "apply", "approve"),
                                 ("schema-approval", "schema", "approve"), ("publish-release", "proof", "approve"),
                                 ("infrastructure", "configure", "approve"), ("infrastructure", "control", "approve-control")):
             jobs = read(flow)
             self.assertIn(gate, jobs[job]["needs"])
             if "uses" not in jobs[job]:
                 self.assertIn("approval.py check-operation", str(jobs[job]["steps"]))
+        for name in ("rollback", "publish-release"):
+            self.assertNotIn("guard", read(name))
+            self.assertIn("IMAGEBOARD_DEPLOY_ENABLED", str(read(name)["approve"]["steps"]))
         infra = read("infrastructure")
         self.assertIn("needs.inspect.outputs.changed == 'true'", infra["approve"]["if"])
         self.assertIn("needs.inspect.outputs.fingerprint", infra["configure"]["with"]["approved"])
@@ -144,24 +153,25 @@ class Workflows(unittest.TestCase):
         def jobs(name):
             return yaml.load((WORKFLOWS / (name + ".yml")).read_text(), Loader=yaml.BaseLoader)["jobs"]
         direct = jobs("direct-ansible")
-        self.assertEqual(set(direct), {"plan", "apply"})
-        for name, job in direct.items():
-            self.assertEqual(job["environment"], "infra-" + name)
-            permissions = {"contents": "read", "id-token": "write"}
-            if name == "apply":
-                permissions["actions"] = "read"
-            self.assertEqual(job["permissions"], permissions)
-            for condition in ("workflow_dispatch", "refs/heads/main", "IMAGEBOARD_APPROVED_CHANGE"):
-                self.assertIn(condition, job["if"])
-            self.assertNotIn("ib_infra", str(job))
-            self.assertIn("secrets.INFRA_CONNECTIONS", str(job))
-        self.assertIn("inputs.approved != ''", direct["apply"]["if"])
-        self.assertIn("approval.py check-operation", str(direct["apply"]["steps"]))
-        self.assertNotIn("needs.plan", str(direct["plan"]))
+        self.assertEqual(set(direct), {"execute"})
+        job = direct["execute"]
+        self.assertNotIn("needs", job)
+        self.assertNotIn("permissions", job)
+        self.assertEqual(job["environment"], "${{ inputs.apply && 'infra-apply' || 'infra-plan' }}")
+        self.assertEqual(job["steps"][-1]["env"]["IB_SCOPE"], job["environment"])
+        for condition in ("workflow_dispatch", "refs/heads/main", "IMAGEBOARD_APPROVED_CHANGE",
+                          "inputs.approved != ''", "!inputs.apply", "inputs.approved == ''"):
+            self.assertIn(condition, job["if"])
+        checks = [step for step in job["steps"] if "approval.py check" in step.get("run", "")]
+        self.assertEqual(len(checks), 2)
+        for step in checks:
+            self.assertIn("inputs.apply", step["if"])
+        self.assertNotIn("ib_infra", str(job))
+        self.assertIn("secrets.INFRA_CONNECTIONS", str(job))
         expected = {"INFRA_CONNECTIONS", "WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"}
         contract = yaml.load((WORKFLOWS / "direct-ansible.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(set(contract["on"]["workflow_call"].get("secrets", {})), expected)
-        levels = {"none": 0, "read": 1, "write": 2}
+        self.assertNotIn("permissions", contract)
         for parent in ("infrastructure", "create-release"):
             self.assertEqual(jobs(parent)["configure"]["uses"], "./.github/workflows/direct-ansible.yml")
             for name, caller in jobs(parent).items():
@@ -169,10 +179,10 @@ class Workflows(unittest.TestCase):
                     continue
                 self.assertEqual(caller.get("secrets"), {k: "${{ secrets." + k + " }}" for k in expected},
                                  (parent, name))
-                for target in direct.values():
-                    for field, mode in target["permissions"].items():
-                        self.assertGreaterEqual(levels[caller["permissions"].get(field, "none")],
-                                                levels[mode], (parent, name, field))
+                rights = {"contents": "read", "id-token": "write"}
+                if caller["with"]["apply"] == "true":
+                    rights["actions"] = "read"
+                self.assertEqual(caller["permissions"], rights, (parent, name))
         deploy = jobs("create-release")["deploy"]
         self.assertIn("configure", deploy["needs"])
         self.assertIn("needs.configure.outputs.verified", deploy["if"])
@@ -193,6 +203,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(create["deploy"]["environment"], "staging")
         transport = {"WIREGUARD_PRIVATE_KEY", "DEPLOY_SSH_PRIVATE_KEY"}
         contract = yaml.load((WORKFLOWS / "publish-release.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertIn("steps.finish.outcome", publish["finalize"]["outputs"]["finalized"])
+        self.assertEqual(publish["finalize"]["steps"][-1]["id"], "finish")
+        self.assertIn("jobs.finalize.outputs.finalized", contract["on"]["workflow_call"]["outputs"]["finalized"]["value"])
         self.assertEqual(set(contract["on"]["workflow_call"].get("secrets", {})), transport)
         self.assertEqual(create["publish"].get("secrets"), {k: "${{ secrets." + k + " }}" for k in transport})
         self.assertIn("!inputs.configuration_only || needs.inspect.outputs.changed == 'true'", create["approve"]["if"])
@@ -207,21 +220,12 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("secrets.", str(job))
         self.assertNotIn("GH_TOKEN", (WORKFLOWS.parent / "actions/wireguard/action.yml").read_text())
 
-    def test_environment_checked_before_opening_tunnel_even_for_probe(self):
-        path = WORKFLOWS.parent / "actions/wireguard/action.yml"
-        steps = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["runs"]["steps"]
-        first = steps[0]
-        self.assertEqual(first.get("env"), {"SCOPE": "${{ inputs.scope }}"})
-        self.assertEqual(first["run"].strip(),
-                         'python3 -B scripts/release/check_environments.py --scope "$SCOPE"')
-        self.assertNotIn("continue-on-error", first)
-        self.assertNotIn("if", first)
-
     def test_install_never_reserves_a_version_or_receives_write_permissions(self):
-        path = WORKFLOWS / "create-release.yml"
+        self.assertNotIn("install", (WORKFLOWS / "create-release.yml").read_text())
+        path = WORKFLOWS / "install.yml"
         jobs = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        self.assertIn("inputs.install_id == ''", jobs["plan"]["if"])
-        self.assertIn("inputs.install_id != ''", jobs["install"]["if"])
+        self.assertEqual(set(jobs), {"approve", "install"})
+        self.assertIn("inputs.install_id != ''", jobs["approve"]["if"])
         self.assertEqual(jobs["install"]["environment"], "staging")
         self.assertEqual(jobs["install"]["permissions"], {"contents": "read", "actions": "read", "id-token": "write"})
 
@@ -239,8 +243,11 @@ class Workflows(unittest.TestCase):
                     if secured:
                         found.add((path.stem, name))
                         self.assertIn("environment", job)
-                        self.assertIn("refs/heads/main", job["if"])
-                        self.assertIn("workflow_dispatch", job["if"])
+                        source = job
+                        if job.get("needs") == "approve":
+                            source = doc["jobs"]["approve"]
+                        self.assertIn("refs/heads/main", source["if"])
+                        self.assertIn("workflow_dispatch", source["if"])
                         self.assertIn("IMAGEBOARD_APPROVED_CHANGE", job["if"])
                         self.assertEqual(len(secured), 1)
                         if name != "probe":
@@ -251,9 +258,7 @@ class Workflows(unittest.TestCase):
                         self.assertIn(path.stem, ("infrastructure", "create-release"))
                         if name == "settle":
                             self.assertIn("needs.configure.result == 'success'", job["if"])
-                        else:
-                            self.assertIn("refs/heads/main", job["if"])
-                            self.assertIn("workflow_dispatch", job["if"])
+                        self.assertEqual(job["with"]["caller"], path.stem)
                         self.assertNotIn("secrets.", str(job["with"]))
                     elif (path.stem, name) == ("create-release", "publish"):
                         self.assertEqual(job["uses"], "./.github/workflows/publish-release.yml")
@@ -262,7 +267,7 @@ class Workflows(unittest.TestCase):
                     elif path.stem != "direct-ansible":
                         self.assertNotIn("WIREGUARD_PRIVATE_KEY", str(job))
                         self.assertNotIn("DEPLOY_SSH_PRIVATE_KEY", str(job))
-        self.assertEqual(found, {("create-release", "install"), ("create-release", "deploy"),
+        self.assertEqual(found, {("install", "install"), ("create-release", "deploy"),
                                  ("publish-release", "proof"), ("publish-release", "finalize"),
                                  ("rollback", "apply"), ("infrastructure", "control"), ("release-status", "status"),
                                  ("schema-approval", "schema"), ("check-access", "probe")})

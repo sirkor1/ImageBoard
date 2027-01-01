@@ -15,6 +15,11 @@ from operations import Blocked
 
 
 class ActionsTests(unittest.TestCase):
+    APPLY_ENV = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
+                     GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
+                     IB_CONNECTIONS="{}", IB_APPROVED="b" * 64, IB_CANDIDATE="c" * 64,
+                     WIREGUARD_PRIVATE_KEY="test-wg", DEPLOY_SSH_PRIVATE_KEY="test-ssh")
+
     def test_only_first_published_demo_can_plan_a_cold_update(self):
         source = dict(version="v0.1.1", release_run="https://github.com/sirkor1/ImageBoard/actions/runs/52500291562",
                       contract="", capacity="runtime")
@@ -140,15 +145,39 @@ class ActionsTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             actions.completed_apply(review, facts, inputs, {}, retry, key)
 
-    def test_environment_gate_precedes_network_and_errors_do_not_print_inputs(self):
-        output = io.StringIO()
-        with patch.dict(os.environ, {"IB_SCOPE": "infra-plan"}, clear=True), \
-                patch.object(actions, "check_environment", side_effect=ValueError("private-input")) as policy, \
-                patch.object(actions, "execute") as execute, redirect_stdout(output):
-            self.assertEqual(actions.main(), 2)
-        policy.assert_called_once_with("infra-plan")
-        execute.assert_not_called()
-        self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": "input_or_io"})
+    def test_invalid_inputs_stop_before_network_without_printing_secrets(self):
+        for change, reason in ((dict(IB_SCOPE="unknown"), "profile"),
+                               (dict(IB_REVIEW="private-input"), "invalid_review"),
+                               (dict(IB_CONNECTIONS="private-input"), "invalid_connections"),
+                               (dict(IB_RELEASE="v0.1.2", IB_SETTLEMENT="{"), "invalid_settlement")):
+            with self.subTest(reason=reason), patch.dict(os.environ, self.APPLY_ENV | change, clear=True), \
+                    patch.object(actions, "execute") as execute, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(actions.main(), 2)
+                execute.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue()), {"result": "blocked", "reason": reason})
+
+    def test_controller_errors_identify_the_boundary_without_leaking_details(self):
+        for error, reason in ((TimeoutError, "controller_timeout"), (OSError, "controller_io"),
+                              (KeyError, "controller_data"), (RuntimeError, "controller_error")):
+            with patch.dict(os.environ, self.APPLY_ENV, clear=True), redirect_stdout(io.StringIO()) as output, \
+                    patch.object(actions, "execute", side_effect=error("private-input")):
+                self.assertEqual(actions.main(), 2)
+                self.assertEqual(json.loads(output.getvalue()), dict(result="blocked", reason=reason))
+        client = actions.Remote(MON, dict(host_key="pinned"), {}, {}, "ib_apply", "key", {}, "b"*64, None)
+        with patch.object(actions, "proof", side_effect=OSError("private-input")), \
+                self.assertRaisesRegex(Blocked, "^MON-01:oidc_request$"):
+            client.message("observe")
+
+    def test_inspect_publishes_the_same_fingerprint_as_approval(self):
+        import hashlib
+        env = dict(self.APPLY_ENV, IB_SCOPE="infra-plan", IB_APPROVED="")
+        report = dict(result="planned", fingerprint="d"*64)
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as output, \
+                patch.object(actions, "execute", return_value=report):
+            self.assertEqual(actions.main(), 0)
+            self.assertEqual(os.environ["IB_PERMIT"], "read")
+        expected = hashlib.sha256(("staging:" + "c"*64 + ":" + "d"*64).encode()).hexdigest()
+        self.assertEqual(json.loads(output.getvalue())["combined"], expected)
 
     def test_ephemeral_key_and_sudo_expire_with_the_parent_permit(self):
         from datetime import datetime, timezone
@@ -164,12 +193,8 @@ class ActionsTests(unittest.TestCase):
                 grant_deadline(dict(permit="1800000000:"+"a"*64))
 
     def test_apply_receives_the_reviewed_fingerprint_and_no_reusable_keys_in_child_environment(self):
-        env = dict(IB_SCOPE="infra-apply", IB_WORKFLOW="create-release", IB_TARGET="demo",
-                   GITHUB_RUN_ID="19", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
-                   IB_CONNECTIONS="{}", IB_APPROVED="b" * 64, IB_CANDIDATE="c" * 64,
-                   WIREGUARD_PRIVATE_KEY="test-wg", DEPLOY_SSH_PRIVATE_KEY="test-ssh")
         output = io.StringIO()
-        with patch.dict(os.environ, env, clear=True), patch.object(actions, "check_environment"), \
+        with patch.dict(os.environ, self.APPLY_ENV, clear=True), \
                 patch.object(actions, "execute", return_value={"result": "verified"}) as execute, \
                 redirect_stdout(output):
             self.assertEqual(actions.main(), 0)

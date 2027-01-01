@@ -14,10 +14,10 @@ from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 
 from candidate import PREFIX, VERSION
-from deploy import locked, prepare, release, request_path
+from deploy import locked, prepare, request_path
 from images import validate
-from identity import OWNER_ID, authenticate, check_active_run, configuration_confirmed, credential_scope
-from publish import GitHub, complete, published, verified
+from identity import authenticate, check_active_run, configuration_confirmed
+from publish import published, verified
 from rollback import rollback
 from revision import checked_catalog
 from schema import InvalidEvidence, MaintenanceRequired, WaitingForReview, digest, read, request, review, save
@@ -26,7 +26,7 @@ REPO = "sirkor1/ImageBoard"
 REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
 INSTALLED = Path(__file__).resolve().parents[2]
-WORKFLOWS = dict(promote="create-release", deploy="create-release", publish="publish-release", status="release-status",
+WORKFLOWS = dict(promote="create-release", status="release-status",
                  rollback="rollback", infrastructure="infrastructure", schema="schema-approval")
 HEX = r"[0-9a-f]{64}"
 
@@ -56,16 +56,10 @@ def parse(scope, command, stream):
         fields.update(role="application|database|monitoring", target="demo|load-test",
                       action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
                       plan=HEX if scope == "infra-apply" else "")
-    elif scope in ("staging", "production") and op in ("deploy", "publish", "rollback"):
-        fields["target"] = scope
-        if op in ("deploy", "publish"):
-            fields["token"] = r"[a-zA-Z0-9_.-]{1,4096}"
-        if op == "deploy":
-            fields.update(checksum=HEX, artifact="candidate-" + re.escape(msg.get("sha", "")) + "-" + number)
-        else:
-            fields["version"] = VERSION
-            if op == "rollback" and scope == "staging" and "failed_run" in msg:
-                fields["failed_run"] = number
+    elif scope in ("staging", "production") and op == "rollback":
+        fields.update(target=scope, version=VERSION)
+        if scope == "staging" and "failed_run" in msg:
+            fields["failed_run"] = number
     else:
         raise ValueError("Недопустимая область")
     if "permit" in msg and (op == "promote" or op in ("proof", "finalize") and msg.get("caller") == "create-release"):
@@ -83,63 +77,9 @@ def check_run(msg, run):
     check_active_run(msg, workflow(msg), run)
 
 
-RELEASE_SCOPES = ("infra-plan", "approval", "infra-apply", "staging")
-
-
-class PolicyError(ValueError):
-    """Фиксированная причина без содержимого ответа GitHub."""
-
-
-def check_policy(env, branches, *, worker=False):
-    protections = env.get("protection_rules")
-    if not isinstance(protections, list) or not all(
-            isinstance(rule, dict) and isinstance(rule.get("type"), str) and rule["type"] for rule in protections):
-        raise PolicyError("Неполный ответ о защите окружения")
-    approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
-    if worker and approvals:
-        raise PolicyError("Повторное подтверждение вне approval")
-    if not worker:
-        match approvals:
-            case [[{"type": "User", "reviewer": {"id": reviewer}}]] if reviewer == OWNER_ID:
-                pass
-            case _:
-                raise PolicyError("Нужно обязательное подтверждение владельца")
-    policy = env.get("deployment_branch_policy") or {}
-    rules = branches["branch_policies"]
-    if (env.get("can_admins_bypass") is not False
-            or policy.get("custom_branch_policies") is not True
-            or branches["total_count"] != 1 or len(rules) != 1
-            or rules[0].get("type") != "branch" or rules[0].get("name") != "main"):
-        raise PolicyError("Нужны запрет обхода и допуск только ветки main")
-
-
 def public(path):
     with urlopen(f"https://api.github.com/repos/{REPO}/{path}", timeout=20) as reply:
         return json.load(reply)
-
-
-def check_environment(scope):
-    path = "environments/" + scope
-    check_policy(public(path), public(path + "/deployment-branch-policies"),
-                 worker=scope in RELEASE_SCOPES and scope != "approval")
-
-
-def candidate(folder, msg, reviewed_schema):
-    listing = ""
-    for name in ("manifest.json", "notes.md"):
-        path = folder / name
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2**20:
-            raise ValueError("Недопустимый файл кандидата")
-        listing += f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n"
-    if hashlib.sha256(listing.encode()).hexdigest() != msg["checksum"]:
-        raise ValueError("Изменён артефакт")
-    data = read(folder / "manifest.json")
-    validate(data, REGISTRY)
-    if (data["sha"] != msg["sha"] or data["schema"] != reviewed_schema
-            or not re.fullmatch(VERSION, data["version"], re.ASCII)
-            or data["run"] != f"https://github.com/{REPO}/actions/runs/{msg['run']}"):
-        raise ValueError("Кандидат другого запуска или каталога SQL")
-    return data
 
 
 def operation_lock(base, scope):
@@ -386,7 +326,6 @@ def dispatch(scope, msg):
         except Exception as exc:
             raise PermissionError("OIDC") from exc
         check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
-        check_environment(credential_scope(scope, msg, workflow(msg)))
         check_run(msg, public("actions/runs/" + msg["run"]))
         if msg["operation"] == "infrastructure":
             return control(msg)
@@ -397,32 +336,14 @@ def dispatch(scope, msg):
             return review(root, msg)
         if msg["operation"] == "promote":
             return promote(root, msg)
-        if msg["operation"] == "proof":
-            return receipt(root, msg)
-        if msg["operation"] == "finalize":
+        if msg["operation"] in ("proof", "finalize"):
             return receipt(root, msg)
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
             rollback(root, msg["version"], REGISTRY, run, failed_run=msg.get("failed_run"),
                      delivery=INSTALLED.name, github=public)
             return recovery_request(root, msg["run"])
-        if re.fullmatch(HEX, INSTALLED.name):
-            raise ValueError("Прежний протокол отключён")
-        # Совместимость с прежним каталогом Git до перехода на роль application.
-        api = GitHub(REPO, msg["token"])
-        if msg["operation"] == "publish":
-            return complete(root, msg["version"], api)
-        with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            subprocess.run(["gh", "run", "download", msg["run"], "-R", REPO,
-                            "--name", msg["artifact"], "--dir", tmp], check=True, timeout=120,
-                           env={"PATH": "/usr/bin:/bin", "HOME": tmp, "GH_TOKEN": api.token,
-                                "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-            reviewed_schema = checked_catalog(msg["sha"])
-            data = candidate(folder, msg, reviewed_schema)
-            if api.ref("heads/" + PREFIX + data["version"]) != data["sha"]:
-                raise ValueError("Не подтверждён резерв версии")
-            release(root, folder, data, REGISTRY, api, reviewed_schema=reviewed_schema)
+        raise ValueError("Недопустимая операция")
 
 
 def main(scope):

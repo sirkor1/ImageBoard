@@ -11,6 +11,21 @@ import promote
 
 
 class PromotionTests(unittest.TestCase):
+    def test_configuration_only_binds_the_main_sha_without_a_build(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder, patch("promote.GitHub", side_effect=AssertionError):
+            output = Path(folder) / "output"
+            env = dict(GITHUB_REPOSITORY=promote.REPO, GITHUB_EVENT_NAME="workflow_dispatch",
+                       GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true", GITHUB_SHA="a"*40,
+                       CONFIG_ONLY="true", TARGET="staging", NOTE="", BUILD_RUN="", BUILD_ATTEMPT="",
+                       GITHUB_OUTPUT=output, GITHUB_STEP_SUMMARY=Path(folder) / "summary")
+            promote.main("plan", env)
+            self.assertEqual(output.read_text().strip(), "checksum=" + hashlib.sha256(b"infra:" + b"a"*40).hexdigest())
+            for override in (dict(TARGET="candidate"), dict(BUILD_RUN="1"), dict(NOTE="application")):
+                with self.assertRaises(ValueError):
+                    promote.main("plan", dict(env, **override))
+
     def test_manual_publish_needs_an_explicit_success_for_the_original_plan(self):
         run = "https://github.com/sirkor1/ImageBoard/actions/runs/50"
         key = "a"*64

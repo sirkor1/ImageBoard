@@ -55,17 +55,17 @@ def deliver(app, journal, persist, *, attempt="1"):
                "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "ib_release@" + address, "imageboard"]
         message = dict(operation="install", target="staging", run="166", sha=SHA, attempt=attempt,
                        request=journal["request"])
-        message["oidc"] = token(message)
+        message["oidc"] = token(message, workflow="install")
         bad = {**message, "oidc": "invalid"}
         rejected = subprocess.run(ssh, input=json.dumps(bad).encode(), capture_output=True, timeout=60)
         assert rejected.returncode not in (0, 255), "Не проверен запрет выпуска без OIDC"
         from lab import status_trial
         entries = {}
         with status_trial.github(entries, app=app):
-            status_trial.decision(entries, message, "create-release", valid=False)
+            status_trial.decision(entries, message, "install", valid=False)
             refused = subprocess.run(ssh, input=json.dumps(message).encode(), capture_output=True, timeout=90)
             assert refused.returncode not in (0, 255), "Install не потребовал одобрения"
-            status_trial.decision(entries, message, "create-release")
+            status_trial.decision(entries, message, "install")
             record = entries[status_trial.PREFIX + "actions/runs/" + message["run"]]
             with patch.dict(record, status="completed"):
                 stopped = subprocess.run(ssh, input=json.dumps(message).encode(), capture_output=True, timeout=90)
@@ -105,7 +105,7 @@ def retry_failed(profile, *, expired=False):
     api = Promotion("synthetic")
     path = "actions/runs/166"
     failed = dict(id=166, run_attempt=1, head_sha=journal["main"], head_branch="main", event="workflow_dispatch",
-                  path=".github/workflows/create-release.yml", status="completed", conclusion="failure",
+                  path=".github/workflows/install.yml", status="completed", conclusion="failure",
                   display_title=f"Install {journal['manifest']['version']} {journal['request']}")
     posts = []
     from datetime import datetime, timezone, timedelta

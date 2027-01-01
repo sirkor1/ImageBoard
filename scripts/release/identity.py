@@ -7,6 +7,7 @@ import time
 from urllib.request import urlopen
 
 ISSUER = "https://token.actions.githubusercontent.com"
+OWNER_ID = 192714948
 
 
 def audience(command):
@@ -38,27 +39,52 @@ def combined(candidate, plan):
     return hashlib.sha256(("staging:" + candidate + ":" + plan).encode()).hexdigest()
 
 
-def latest_jobs(batch, name):
+def job_history(read, run, attempt=None):
+    """Не выдаём допуск по неполной или изменившейся во время чтения истории."""
+    path = f"actions/runs/{run}/jobs?filter=all&per_page=100"
+    jobs = []
+    total = None
+    while True:
+        page = read(path if not jobs else path + f"&page={len(jobs) // 100 + 1}")
+        if total is None:
+            total = page["total_count"]
+        rows = page["jobs"]
+        if (type(total) is not int or page["total_count"] != total or not isinstance(rows, list)
+                or len(rows) != min(100, total - len(jobs))):
+            raise ValueError("Неполная история заданий GitHub")
+        for row in rows:
+            number = row.get("run_attempt")
+            if (type(row.get("id")) is not int or row["id"] < 1 or row.get("run_id") != int(run)
+                    or type(number) is not int or number < 1
+                    or attempt is not None and number > attempt):
+                raise ValueError("Неизвестная попытка задания GitHub")
+        jobs.extend(rows)
+        if len(jobs) == total:
+            if len({row["id"] for row in jobs}) != total:
+                raise ValueError("Повтор задания в истории GitHub")
+            return jobs
+
+
+def latest_jobs(history, name):
     # Re-run failed jobs не выполняет заново успешное подтверждение.
     # Не путать отсутствие задания в текущей попытке и его явный отказ.
-    matching = [row for row in batch["jobs"] if row["name"] == name]
-    attempt = max((row.get("run_attempt", 1) for row in matching), default=0)
-    return [row for row in matching if row.get("run_attempt", 1) == attempt]
+    matching = [row for row in history if row["name"] == name]
+    attempt = max((row["run_attempt"] for row in matching), default=0)
+    return [row for row in matching if row["run_attempt"] == attempt]
 
 
-def deadline(batch, run, sha, candidate, plan, now):
-    return job_deadline(batch, run, sha, "release-approved-" + combined(candidate, plan), now)
+def configuration_confirmed(read, run, checksum):
+    jobs = latest_jobs(job_history(read, run), "configuration-confirmed-" + checksum)
+    return len(jobs) == 1 and jobs[0]["conclusion"] == "success"
 
 
 class ApprovalExpired(ValueError):
     """Решение найдено и соответствует плану, но его срок закончился."""
 
 
-def job_deadline(batch, run, sha, name, now):
-    jobs = latest_jobs(batch, name)
-    if (batch["total_count"] != len(batch["jobs"]) or len(jobs) != 1
-            or jobs[0]["run_id"] != int(run) or jobs[0]["head_sha"] != sha
-            or jobs[0]["conclusion"] != "success"):
+def job_deadline(history, sha, name, now):
+    jobs = latest_jobs(history, name)
+    if len(jobs) != 1 or jobs[0]["head_sha"] != sha or jobs[0]["conclusion"] != "success":
         raise ValueError("Нет подтверждения общего плана. Откройте Create Release")
     start = int(datetime.fromisoformat(jobs[0]["completed_at"].replace("Z", "+00:00")).timestamp())
     if start > now:
@@ -112,13 +138,16 @@ def check_permission(command, workflow):
     if name is None:
         return None
     run = command["run"]
-    path = f"https://api.github.com/repos/sirkor1/ImageBoard/actions/runs/{run}"
+
+    def read(path):
+        with urlopen(f"https://api.github.com/repos/sirkor1/ImageBoard/{path}", timeout=15) as result:
+            return json.load(result)
+
     # Запросы к node_access и first_install не проходят через remote.dispatch.
     if command["operation"] in ("lock", "grant", "agent", "install"):
-        with urlopen(path, timeout=15) as result:
-            check_active_run(command, workflow, json.load(result))
-    with urlopen(path + "/jobs?filter=all&per_page=100", timeout=15) as result:
-        expires_at = job_deadline(json.load(result), run, command["sha"], name, time.time())
+        check_active_run(command, workflow, read("actions/runs/" + run))
+    history = job_history(read, run, int(command["attempt"]))
+    expires_at = job_deadline(history, command["sha"], name, time.time())
     if "permit" in command and expires_at != int(command["permit"].split(":")[0]):
         raise ValueError("Изменился срок подтверждения")
     return expires_at

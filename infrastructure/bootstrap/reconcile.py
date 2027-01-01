@@ -14,17 +14,16 @@ from jinja2 import Environment, StrictUndefined
 from control import fingerprint
 from inputs import ANSIBLE, read_yaml, require
 from install import inspect
-from manifest import APP, DB, MON, ROOT, TELEMETRY, build
+from manifest import APP, DB, MON, PANELS, ROOT, TELEMETRY, build
 from operations import Blocked
 import signals
 import bundle
 
 # Порядок зависимостей. На DB автоматический возврат пересылки запрещён.
-MON_FILES = {"rules": "rules.yml", "overview": "grafana/overview.json", "api_panel": "grafana/api.json",
-             "runtime_panel": "grafana/dotnet-runtime.json"}
+MON_FILES = {"rules": "rules.yml", **{unit: "grafana/" + Path(path).name for unit, (path, _) in PANELS.items()}}
+MON_PATHS = {"infrastructure/monitoring/" + path: unit for unit, path in MON_FILES.items()}
 TARGETS = ((DB, "forward", "ib-telemetry"), (MON, "collector", "collector"),
-           (MON, "rules", "prometheus"), (MON, "overview", "grafana"), (MON, "api_panel", "grafana"),
-           (MON, "runtime_panel", "grafana"),
+           (MON, "rules", "prometheus"), *((MON, unit, "grafana") for unit in PANELS),
            (APP, "agent", "ib-telemetry"), (APP, "nginx", "nginx"))
 
 
@@ -102,8 +101,7 @@ def consumers(demo, nodes, files):
         common[unit] = revision(host[unit]["image"])
     result = {name: dict(common) for name in nodes}
     receiver = result[MON]
-    for name in ("compose.yml", "loki.yml", "blackbox.yml", "rules.yml", "grafana/overview.json",
-                 "grafana/api.json", "grafana/dotnet-runtime.json", "grafana/provisioning/dashboards/provider.yml",
+    for name in ("compose.yml", "loki.yml", "blackbox.yml", *MON_FILES.values(), "grafana/provisioning/dashboards/provider.yml",
                  "grafana/provisioning/datasources/sources.yml"):
         receiver[Path(name).name] = files["infrastructure/monitoring/" + name]["sha256"]
     for service, cfg in read_yaml(folder / "compose.yml")["services"].items():
@@ -153,6 +151,8 @@ def observe(machine, demo, retry=None):
             machine.inventory["all"]["vars"]["vpn_interface"]]
     if retry:
         args.append(retry)
+    if retry == "consumers":
+        args.append(json.dumps(PANELS))
     raw = inspect(machine, shlex.join(args), "inventory", timeout=130)
     result = json.loads(raw)
     if "blocked" in result:
@@ -389,17 +389,22 @@ def managed(path, entry):
             path in ("infrastructure/access/verify_identity.py", "infrastructure/release/migrations.json",
                      "infrastructure/monitoring/agent.yml", "infrastructure/monitoring/collector.yml",
                      "infrastructure/ansible/roles/application/templates/site.conf.j2") or
-            path.endswith(("/tasks/reconcile.yml", "/tasks/configuration.yml")))
-
-
-RULES = "infrastructure/monitoring/rules.yml"
+            path == "infrastructure/ansible/roles/base/tasks/reconcile.yml")
 
 
 def review_files(installed, files):
-    from manifest import compare
-    diff = compare(installed, files) if installed else []
+    from manifest import compare, roles
+    if not installed:
+        return []
+    # Эти задачи исполнялись только на ПК. На узлах удалять нечего.
+    retired = {roles + "/" + name for name in ("base/tasks/configuration.yml",
+               "application/tasks/reconcile.yml", "monitoring/tasks/reconcile.yml")}
+    diff = [item for item in compare(installed, files)
+            if item["action"] != "removed" or item["file"] not in retired]
     require(not any(item["review"] for item in diff), "review_removed_or_reassigned")
-    return [item["file"] for item in diff if not managed(item["file"], item["after"])]
+    # Роли установки на ПК не исполняются при Reconcile. Изменение требует регистрации в baseline Actions.
+    install = {roles + "/monitoring/tasks/" + name for name in ("main.yml", "dashboards.yml")}
+    return [item["file"] for item in diff if item["file"] not in install and not managed(item["file"], item["after"])]
 
 
 def apply_verified(nodes, demo, desired, inputs, secrets, plan, refresh, lock, verify=check_running, *, defer=False):
@@ -427,13 +432,15 @@ def reconcile(machines, state, files, plan_only, approve, installed, directory_l
     journal = json.loads(path.read_text()) if path.exists() else None
     require(not journal or journal.get("prepared") and journal.get("released"), "incomplete_install")
     separate = review_files(installed, files)
-    if RULES in separate and directory_lock is not None:
+    monitoring = MON_PATHS.keys() & separate
+    if monitoring and directory_lock is not None:
         # После согласованного Apply в Actions сверяем также фактическое монтирование.
-        rules = observe(nodes[MON], demo, "consumers")
-        unit = rules["units"]["rules"]
-        if (unit["live"] and not unit["pending"]
-                and rules["consumers"]["rules.yml"] == unit["digest"] == files[RULES]["sha256"]):
-            separate.remove(RULES)
+        mon = observe(nodes[MON], demo, "consumers")
+        for path in monitoring:
+            unit = mon["units"][MON_PATHS[path]]
+            if (unit["live"] and not unit["pending"]
+                    and mon["consumers"][Path(path).name] == unit["digest"] == files[path]["sha256"]):
+                separate.remove(path)
     desired = desired_files(demo, nodes, files)
     inputs = dict(inventory=inventory, access={name: m.revision for name, m in nodes.items()},
                   revision=fingerprint(files), installed=fingerprint(installed),

@@ -18,7 +18,8 @@ class Gate(unittest.TestCase):
                            GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA="d"*40, GITHUB_RUN_ATTEMPT="2",
                            IB_CANDIDATE="a"*64, IB_APPROVED="b"*64, IB_ENVIRONMENT="staging")
-        self.job = dict(name="release-approved-"+combined("a"*64, "b"*64), run_id=11, head_sha="d"*40,
+        self.job = dict(id=101, run_attempt=1, name="release-approved-"+combined("a"*64, "b"*64),
+                        run_id=11, head_sha="d"*40,
                         conclusion="success", completed_at=datetime.fromtimestamp(self.now, timezone.utc).isoformat())
         self.run = dict(id=11, path=".github/workflows/create-release.yml", event="workflow_dispatch",
                         head_branch="main", head_sha="d"*40, run_attempt=2, status="in_progress")
@@ -104,7 +105,8 @@ class Gate(unittest.TestCase):
         env.pop("IB_CANDIDATE")
         self.run["path"] = ".github/workflows/rollback.yml"
         self.job["name"] = env["IB_DECISION"]
-        self.data["actions/runs/11/approvals"] = [dict(state="approved", environments=[dict(name="approval")])]
+        self.data["actions/runs/11/approvals"] = [
+            dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
         with patch.object(approval, "check_environment") as policy:
             approval.approval(self.data.__getitem__, env, standalone=True)
             policy.assert_called_once_with("approval")
@@ -118,12 +120,46 @@ class Gate(unittest.TestCase):
 
     def test_retry_uses_the_most_recent_matching_decision(self):
         batch = self.data["actions/runs/11/jobs?filter=all&per_page=100"]
-        batch.update(total_count=2, jobs=[dict(self.job, run_attempt=1, conclusion="failure"),
+        batch.update(total_count=2, jobs=[dict(self.job, id=1, run_attempt=1, conclusion="failure"),
                                           dict(self.job, run_attempt=2)])
         self.assertGreater(self.permit(), self.now)
         batch["jobs"].reverse()
         batch["jobs"][0]["conclusion"] = "failure"
         batch["jobs"][1]["conclusion"] = "success"
+        with self.assertRaises(ValueError):
+            self.permit()
+
+    def test_partial_retry_uses_the_original_deadline_across_pages(self):
+        path = "actions/runs/11/jobs?filter=all&per_page=100"
+        rows = [dict(self.job, id=i, name="install", run_attempt=2) for i in range(1, 101)]
+        rows.append(self.job)
+        self.now += 7100
+        for order in (rows, rows[::-1]):
+            self.data[path] = dict(total_count=101, jobs=order[:100])
+            self.data[path+"&page=2"] = dict(total_count=101, jobs=order[100:])
+            self.assertEqual(self.permit(), self.now + 100)
+        for last in (dict(total_count=101, jobs=[]), dict(total_count=102, jobs=[rows[0]]),
+                     dict(total_count=101, jobs=[self.job]),
+                     dict(total_count=101, jobs=[dict(self.job, id=1, run_attempt=2, conclusion="skipped")])):
+            self.data[path+"&page=2"] = last
+            with self.assertRaises(ValueError):
+                self.permit()
+
+    def test_partial_retry_copy_with_new_job_id_does_not_extend_approval(self):
+        # При повторе одного задания GitHub также возвращает копии успешных зависимостей.
+        batch = self.data["actions/runs/11/jobs?filter=all&per_page=100"]
+        batch.update(total_count=2, jobs=[self.job, dict(self.job, id=102, run_attempt=2)])
+        self.now += 7199
+        self.assertEqual(self.permit(), self.now + 1)
+        self.now += 1
+        with self.assertRaisesRegex(ValueError, "срок"):
+            self.permit()
+
+    def test_attempt_cannot_be_missing_invalid_or_in_the_future(self):
+        for attempt in (0, True, "1", 3, None):
+            with patch.dict(self.job, run_attempt=attempt), self.assertRaises(ValueError):
+                self.permit()
+        del self.job["run_attempt"]
         with self.assertRaises(ValueError):
             self.permit()
 
@@ -142,15 +178,18 @@ class Gate(unittest.TestCase):
             self.permit()
 
     def test_approval_is_rechecked_against_github_and_prior_return_prevents_deploy(self):
-        rows = [dict(state="approved", environments=[dict(name="approval")])]
+        rows = [dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
         with patch.object(approval, "check_environment") as policy:
             approval.approval(lambda _: rows, self.inputs)
             policy.assert_called_once_with("approval")
+            for user in ({}, dict(id=42)):
+                with patch.dict(rows[0], user=user), self.assertRaises(ValueError):
+                    approval.approval(lambda _: rows, self.inputs)
             rows[0]["state"] = "rejected"
             with self.assertRaises(ValueError):
                 approval.approval(lambda _: rows, self.inputs)
         self.data["actions/runs/11/jobs?filter=all&per_page=100"] = dict(total_count=2, jobs=[
-            self.job, dict(name="restore-configuration-"+"a"*64+" / apply", conclusion="success")])
+            self.job, dict(self.job, id=1, name="restore-configuration-"+"a"*64+" / apply")])
         with self.assertRaisesRegex(ValueError, "возврат"):
             self.permit(IB_PHASE="deploy")
 

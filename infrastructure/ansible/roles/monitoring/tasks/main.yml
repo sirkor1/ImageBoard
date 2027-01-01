@@ -97,14 +97,13 @@
     LOKI_REVISION: "{{ lookup('file', mon_dir + '/loki.yml') | hash('sha256') }}"
     GRAFANA_REVISION: >-
       {{ (lookup('file', mon_dir + '/grafana/alerts.yml.j2')
-          + lookup('file', mon_dir + '/grafana/overview.json')
-          + lookup('file', mon_dir + '/grafana/api.json')
-          + lookup('file', mon_dir + '/grafana/dotnet-runtime.json')
+          + (query('file', *dashboard_sources) | join)
           + lookup('file', mon_dir + '/grafana/provisioning/dashboards/provider.yml')
           + lookup('file', mon_dir + '/grafana/provisioning/datasources/sources.yml')
           + secret_revision + (telegram_chat | string)) | hash('sha256') }}
   vars:
     mon_dir: "{{ playbook_dir }}/../monitoring"
+    dashboard_sources: "{{ dashboards | map('first') | map('basename') | map('regex_replace', '^', mon_dir + '/grafana/') | list }}"
   register: receiver
   changed_when: "'Started' in receiver.stderr"
   when: "'monitoring' in group_names"

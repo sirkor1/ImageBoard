@@ -250,6 +250,16 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     print("OK контейнеры, БД, внешний вход", flush=True)
     entries[PREFIX + "actions/runs/" + str(run)]["run_attempt"] = 2
     invoke(ssh, entries, "promote", run, control, plan=encoded, permit=permit, checksum=digest(plan))
+
+    def status():
+        return invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))
+
+    assert status()["stage"] == "configuration_pending"
+    batch = entries[PREFIX + f"actions/runs/{run}/jobs?filter=all&per_page=100"]
+    batch["jobs"].append(dict(id=2, run_id=run, run_attempt=2, name="configuration-confirmed-" + digest(plan),
+                              conclusion="success"))
+    batch["total_count"] = len(batch["jobs"])
+    assert status()["next"] == "publish"
     proof = invoke(ssh, entries, "proof", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
     assert proof["manifest"] == data
     invoke(ssh, entries, "proof", run+499, control, version=version, caller="publish-release",
@@ -290,14 +300,14 @@ def release(ssh, nodes, entries, version, previous, run, sha, control, images, *
     entries[PREFIX + "git/ref/tags/" + version] = dict(object=dict(sha=sha))
     entries[PREFIX + "releases/tags/" + version] = dict(api.draft, tag_name=version, prerelease=False)
     invoke(ssh, entries, "finalize", run, control, version=version, caller="create-release", permit=permit, checksum=digest(plan))
-    assert invoke(ssh, entries, "status", run+10, control, workflow="release-status", query=str(run))["stage"] == "published"
+    assert status()["stage"] == "published"
     check_history(nodes[APP], data)
     assert after == snapshot(nodes)
     print("OK повтор, обрыв публикации, две квитанции, статус, без рестартов", flush=True)
     return api.draft, uploads
 
 
-def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, unavailable=False):
+def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, unavailable=False, verified=False):
     app = nodes[APP]
     if unavailable:
         images = dict(images, api=images["api"].split("@")[0] + "@sha256:" + "0"*64)
@@ -307,7 +317,12 @@ def recover_failed(ssh, nodes, entries, version, previous, run, sha, images, *, 
                                                         candidate=digest(plan)), "7"*64)
     recovery = dict(workflow="rollback", version=previous, failed_run=str(run))
     before = snapshot(nodes)
-    if unavailable:
+    if verified:
+        invoke(ssh, entries, "promote", run, sha, **fields)
+        entries[PREFIX + f"actions/runs/{run}"].update(status="completed", conclusion="cancelled")
+        status = invoke(ssh, entries, "status", run+2, sha, workflow="release-status", query=str(run))
+        assert status["stage"] == "configuration_pending" and status["next"] == "retry_confirmation"
+    elif unavailable:
         invoke(ssh, entries, "promote", run, sha, **fields, fail=True)
     else:
         # Отказ HTTPS сохраняется и при первой проверке возвращённой пары.
@@ -484,6 +499,7 @@ def exercise(base=3, *, standalone=False):
                 external(nodes)
             recover_failed(ssh, nodes, entries, f"v1.2.{base+2}", first, 1740+base, b, refs[b])
             recover_failed(ssh, nodes, entries, f"v1.2.{base+3}", first, 1750+base, b, refs[b], unavailable=True)
+            recover_failed(ssh, nodes, entries, f"v1.2.{base+5}", first, 1760+base, b, refs[b], verified=True)
             release(ssh, nodes, entries, second, first, 1591+base, b, b, refs[b], interrupt=True)
             if standalone:
                 external(nodes)
@@ -501,7 +517,7 @@ def exercise(base=3, *, standalone=False):
                 assert f"published/{version}.json" in restored["history"]
             aborted = [json.loads(v)["recovery"] for k, v in restored["history"].items()
                        if k.startswith("requests/") and "recovery" in json.loads(v)]
-            assert len(aborted) == 2 and all(r["finished"] for r in aborted)
+            assert len(aborted) == 3 and all(r["finished"] for r in aborted)
             recovery.check_probe("lab.invalid", probe)
             print("OK прежняя сессия и курсор после двух публикаций и возврата", flush=True)
             print("OK возврат к опубликованным образам A", flush=True)

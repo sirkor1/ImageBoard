@@ -15,7 +15,6 @@ import time
 HERE = Path(__file__).resolve().parent
 PERMISSION = Path("/etc/sudoers.d/imageboard-job")
 RUNTIME = Path("/run/imageboard-ansible")
-UNITS = {"APP-01": {"agent", "nginx", "delivery"}, "MON-01": {"collector", "rules", "overview", "api_panel", "runtime_panel"}, "DB-01": {"forward"}}
 SCOPES = {"ib_plan": "infra-plan", "ib_apply": "infra-apply"}
 
 
@@ -33,6 +32,8 @@ def validate_context(data):
 
 
 def validate(user, node, request):
+    from limited import UNITS
+
     validate_context(request)
     check(node == request["node"] and node in UNITS and user in SCOPES)
     op = request["operation"]
@@ -114,8 +115,18 @@ def probe(profile, request):
     import signals
     op = request["operation"]
     if op == "nginx":
+        from http.client import HTTPConnection
         subprocess.run(["nginx", "-t"], check=True, capture_output=True)
         subprocess.run(["systemctl", "is-active", "--quiet", "nginx"], check=True)
+        # /login подтверждает Web. После Apply действующий API также должен отвечать до выкладки.
+        for route in ("live", "ready"):
+            client = HTTPConnection("127.0.0.1", profile["api_port"], timeout=10)
+            try:
+                client.request("GET", "/health/" + route)
+                response = client.getresponse()
+                check(response.status == 200 and response.read(64).strip() == b"Healthy")
+            finally:
+                client.close()
         return
     service, code = {"targets": ("mon-prometheus", signals.TARGETS),
                      "agent": ("host-ib-telemetry", signals.AGENT),
@@ -126,6 +137,20 @@ def probe(profile, request):
     script = code if op == "targets" else code % request["marker"]
     subprocess.run(["nsenter", "-t", str(pid), "-n", "python3", "-I", "-c", script],
                    check=True, capture_output=True, timeout=90)
+
+
+def lock_environment(fd):
+    # vault.send ненадолго читает историю под LOCK_SH. За другим выпуском в очередь не встаём.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            time.sleep(0.1)
 
 
 def main():
@@ -141,8 +166,10 @@ def main():
     profile = cfg["profile"]
     check(cfg["node"] != "APP-01" or not Path("/etc/imageboard-release/rotation").exists())
     if op == "observe":
+        from limited import PANELS
         raw = subprocess.check_output(["/usr/bin/python3", "-IB", HERE / "observe.py", cfg["node"],
-                                       cfg["address"], json.dumps(profile), cfg["device"], "consumers"], timeout=130)
+                                       cfg["address"], json.dumps(profile), cfg["device"], "consumers",
+                                       json.dumps(PANELS)], timeout=130)
         facts = json.loads(raw)
         facts["baseline_paths"] = cfg.get("paths", {})
         configuration = hashlib.sha256(("infra:" + request["sha"]).encode()).hexdigest()
@@ -155,8 +182,8 @@ def main():
                               baseline=cfg["baseline"], inventory=cfg["inventory"])))
     elif op == "lock":
         fd = os.open(Path(profile["root"]) / "environment.lock", os.O_RDWR | os.O_NOFOLLOW)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        check(not Path("/etc/imageboard-release/rotation").exists())
+        lock_environment(fd)
+        check(time.time() < approved_until and not Path("/etc/imageboard-release/rotation").exists())
         wait()
     elif op == "grant":
         grant(request, approved_until)

@@ -14,7 +14,7 @@ class PromotionTests(unittest.TestCase):
     def test_manual_publish_needs_an_explicit_success_for_the_original_plan(self):
         run = "https://github.com/sirkor1/ImageBoard/actions/runs/50"
         key = "a"*64
-        job = dict(run_id=50, name="configuration-confirmed-" + key, conclusion="success")
+        job = dict(id=1, run_attempt=1, run_id=50, name="configuration-confirmed-" + key, conclusion="success")
         api = Mock()
         api.request.return_value = dict(total_count=1, jobs=[job])
         promote.confirmed(api, run, key)

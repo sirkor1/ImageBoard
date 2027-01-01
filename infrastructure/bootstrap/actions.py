@@ -32,12 +32,11 @@ from remote import check_environment
 
 
 def baseline_files(files):
-    local = {"infrastructure/ansible/" + name for name in (
-        "node_access.py", "limited.py", "observe.py", "signals.py", "roles/base/tasks/actions.yml")}
+    local = {"infrastructure/ansible/" + name for name in (*manifest.HELPERS, "roles/base/tasks/actions.yml")}
     local.update({"scripts/release/bundle.py", "scripts/release/identity.py"})
     return {path: row for path, row in files.items()
             if path in local or not reconcile.managed(path, row)
-            and path not in {"infrastructure/monitoring/" + p for p in reconcile.MON_FILES.values()}}
+            and path not in reconcile.MON_PATHS}
 
 
 def baseline(files):
@@ -70,7 +69,7 @@ def inventory_id(inventory, name):
 def registration(machine, version):
     files = manifest.build()
     profile = machine.inventory["all"]["vars"]["profiles"]["demo"]
-    return dict(actions_users=machine.peers, actions_node=dict(
+    return dict(actions_users=machine.peers, actions_helpers=manifest.HELPERS, actions_node=dict(
         node=machine.name, address=machine.config["ansible_host"], profile=profile,
         mon_ip=check_inventory(machine.inventory)[MON]["ansible_host"],
         device=machine.inventory["all"]["vars"]["vpn_interface"], version=version,
@@ -84,17 +83,17 @@ def public_inputs(nodes):
         for name, m in nodes.items()}}
 
 
-def deferred_rules(installed, files):
+def deferred_monitoring(installed, files):
     pending = reconcile.review_files(installed, files)
-    # Правила меняет отдельный подтверждённый план Actions. Регистрация их не применяет.
-    require(not pending or pending == [reconcile.RULES], "baseline")
+    # Правила и панели меняет отдельный подтверждённый план Actions. Регистрация их не применяет.
+    require(set(pending) <= reconcile.MON_PATHS.keys(), "baseline")
     return pending
 
 
 def register(machines, state, lock, files, installed, plan_only, approve, *, retire=False):
     nodes = {machine.name: machine for machine in machines}
     require(set(nodes) == set(ALL) and installed, "baseline")
-    pending = deferred_rules(installed, files)
+    pending = deferred_monitoring(installed, files)
     journal = json.loads((state / "install.json").read_text())
     require(journal["released"] and journal["prepared"], "incomplete_install")
     inputs = public_inputs(nodes)
@@ -214,15 +213,12 @@ class Remote:
         require(limited.fingerprint(options) == self.units[options["change_unit"]], self.name + ":outside_plan")
         message = dict(node=self.name, plan=self.request["plan"], options=options)
         import base64
-        variables = dict(target="demo", operation="limited_reconcile", change_approved=True, ansible_user="ib_job",
-                         session_config=str(folder / "ssh"),
-                         session_request=base64.b64encode(json.dumps(message).encode()).decode())
-        access.playbook(self.name, self.inventory, folder, variables, "limited_reconcile", {})
+        reply = access.cmd("ssh", "-T", "-F", folder / "ssh", self.name, "imageboard",
+                           data=base64.b64encode(json.dumps(message).encode()) + b"\n",
+                           timeout=210, reason=self.name + ":change_rejected")
+        require(reply == b"verified", self.name + ":change_unverified")
 
     def bind(self, options):
-        if options["change_unit"] == "delivery":
-            import bundle
-            return dict(options, files=bundle.payload(ROOT))
         bound = dict(options, hold_plan=self.hold_plan)
         if getattr(self, "resolution", ""):
             bound["resolution"] = self.resolution
@@ -256,6 +252,11 @@ class Remote:
                 time.sleep(5)
 
 
+def check_delivery(state, expected):
+    require(state["live"] and not state["pending"] and state["digest"] == expected,
+            "APP-01:operator_application")
+
+
 def review_plan(plan, facts, inputs, versions):
     # В квитанции нет адресов, исходного инвентаря, конфигураций и ключей.
     other = deepcopy(facts)
@@ -265,7 +266,8 @@ def review_plan(plan, facts, inputs, versions):
         host["services"].pop(item["service"], None)
         if item["unit"] == "forward":
             host.pop("forwarding")
-    return dict(origin=plan["fingerprint"], changes=plan["changes"], anchor=fingerprint([other, inputs, versions]))
+    return dict(origin=plan["fingerprint"], changes=plan["changes"], anchor=fingerprint([other, inputs, versions]),
+                previous=facts[APP].get("version"), inputs=fingerprint([inputs, versions]))
 
 
 def completed_apply(review, facts, inputs, versions, plan, approved):
@@ -285,7 +287,7 @@ def completed_apply(review, facts, inputs, versions, plan, approved):
             continue
         row = facts[node]["units"][unit]
         require(row["live"] and row["digest"] == item["after"] and row["label"] == item["label"], "stale_plan")
-        if inputs["release"] and unit != "delivery":
+        if inputs["release"]:
             require(row.get("held") == approved and row["pending"], "stale_checkpoint")
             held.append((node, unit, item["after"]))
         else:
@@ -306,7 +308,7 @@ def release_binding(context, plan):
 def receipt(context, plan, target, changes, facts):
     items = []
     for item in changes:
-        if item["unit"] in ("delivery", "forward"):
+        if item["unit"] == "forward":
             continue
         actual = facts[item["node"]]["units"][item["unit"]]
         require(actual.get("held") == plan and actual["pending"] and actual["live"] and actual["digest"] == item["after"]
@@ -314,6 +316,28 @@ def receipt(context, plan, target, changes, facts):
         items.append({**item, "checkpoint": actual["checkpoint"]})
     return dict(binding=release_binding(context, plan), previous=facts[APP]["version"], target=target, units=items,
                 application=facts[APP]["application"])
+
+
+def resume_confirmation(context, approved, release, review, facts, changes):
+    """Повтор после deploy. Допускается только завершение своих отложенных настроек."""
+    app = facts[APP]
+    require(context["workflow"] == "create-release" and fingerprint(review) == approved
+            and app.get("publishing") == app["version"] == release
+            and app.get("release_run") == "https://github.com/sirkor1/ImageBoard/actions/runs/" + context["run"]
+            and app.get("verified_plan") == context["candidate"] and review["previous"] != release,
+            "settlement_proof")
+    remaining = [i for i in review["changes"] if i["unit"] != "forward"
+                 and facts[i["node"]]["units"][i["unit"]]["pending"]]
+
+    def targets(items):
+        return [(i["node"], i["unit"], i["after"]) for i in items]
+
+    held = {(node, unit) for node, host in facts.items() for unit, row in host["units"].items() if row.get("held")}
+    require(targets(changes) == targets(remaining)
+            and held == {(item["node"], item["unit"]) for item in remaining}, "settlement_drift")
+    ticket = receipt(context, approved, release, remaining, facts)
+    ticket["previous"] = review["previous"]
+    return ticket if remaining else None
 
 
 def resolve(context, ticket, app, decision):
@@ -422,6 +446,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                                                destination=host.get("vpn")))
             nodes[name] = Remote(name, host, inventory, settings[name], user, ssh_key, context, approved, rights)
         desired = reconcile.desired_files(demo, nodes, files)
+        delivery = reconcile.revision(desired[APP].pop("delivery"))
 
         expected = reconcile.consumers(demo, nodes, files)
         for unit, name in reconcile.MON_FILES.items():
@@ -432,6 +457,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         def snapshot():
             nonlocal backup
             current = reconcile.snapshot(nodes, demo, files, None, lambda m, _: m.observe(files))
+            check_delivery(current[APP]["units"]["delivery"], delivery)
             backup = current[MON].pop("backup_status", "unknown")
             require(backup in ("unknown", "ok", "missing", "failed", "expired", "risk", "tls", "clock",
                                "watch_missing", "external_missing", "drift"), "backup_status")
@@ -446,7 +472,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                 reconcile.check_consumers(node, checked, mounted)
             require(all(remote.current_baseline for remote in nodes.values()),
                     next((m.separate for m in nodes.values() if m.separate), "operator_baseline"))
-            require(not current[APP].get("publishing") or decision in ("commit", "restore", "resolve"), "unfinished_release")
+            require(not current[APP].get("publishing") or decision in ("commit", "restore", "resolve")
+                    or (not planning and release and review and current[APP]["version"] == release), "unfinished_release")
             return current
 
         before = snapshot()
@@ -456,7 +483,8 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         if planning:
             health.https(demo["domain"])
         configuration = hashlib.sha256(("infra:" + context["sha"]).encode()).hexdigest()
-        if not decision and context["workflow"] == "create-release" and context["candidate"] != configuration:
+        confirming = bool(release and not decision and before[APP].get("publishing"))
+        if not confirming and not decision and context["workflow"] == "create-release" and context["candidate"] != configuration:
             reason = before[APP].get("capacity")
             require(reason in ("ok", "memory", "cpu", "disk", "connections", "runtime", "unavailable"),
                     "capacity_unknown")
@@ -467,6 +495,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
         admitted = os.getenv("IB_PERMIT") and context["workflow"] == "create-release"
         resumed = False
         proposed = None
+        checkpoint = None
         if decision:
             decision = resolve(context, ticket, before[APP], decision)
             items = settlement(context, approved, ticket, before, decision)
@@ -476,16 +505,19 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                      (ticket["units"] if decision == "restore" else items)], "settlement_drift")
             plan = dict(fingerprint=approved, changes=items)
         else:
-            require(not release or before[APP]["version"] != release, "release_already_active")
+            require(confirming or not release or before[APP]["version"] != release, "release_already_active")
             require(review or not any(row.get("held") for host in before.values() for row in host["units"].values()),
                     "pending_release_configuration")
             plan = reconcile.build_plan(desired, before, inputs, versions)
-            if admitted and planning:
+            if confirming:
+                require(admitted and review["inputs"] == fingerprint([inputs, versions]), "stale_inputs")
+                checkpoint = resume_confirmation(context, approved, release, review, before, plan["changes"])
+                resumed = True
+            elif admitted and planning:
                 proposed = review_plan(plan, before, inputs, versions)
             elif admitted:
                 require(isinstance(review, dict), "missing_review")
                 resumed = completed_apply(review, before, inputs, versions, plan, approved)
-        checkpoint = None
         if not planning:
             require((admitted and not decision) or (approved == plan["fingerprint"] and (decision or plan["changes"])), "stale_plan")
             for item in ([] if resumed else plan["changes"]):
@@ -507,7 +539,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                     Remote.verify_services(nodes, demo, before, any(i["unit"] in ("agent", "collector")
                                                                   for i in review["changes"]))
                     require(refresh() == before and guard.poll() is None, "stale_plan")
-                    if release:
+                    if release and not confirming:
                         held = receipt(context, approved, release, review["changes"], before)
                         checkpoint = held if held["units"] else None
                 elif decision:
@@ -527,8 +559,7 @@ def execute(config, context, scope, approved, wg_key, ssh_key, *, release="", de
                   "forward": ("DB · экспортёры", "пересылка останется выключенной"),
                   "collector": ("MON · Loki", "вернуть конфигурацию приёмника"),
                   "agent": ("APP → MON · mTLS и Collector", "вернуть конфигурацию агента"),
-                  "nginx": ("APP · API и Web", "вернуть файл и перечитать Nginx"),
-                  "delivery": ("APP · проверка команды", "до активации вернуть каталог, затем оставить проверенный")})
+                  "nginx": ("APP · API и Web", "вернуть файл и перечитать Nginx")})
         token = fingerprint(proposed) if proposed else (plan["fingerprint"] if planning else approved)
         return dict(fingerprint=token, review=proposed, resumed=resumed, result="planned" if planning else "verified",
                     settlement=checkpoint, resolution=decision, inputs=fingerprint(expected), backup=backup,

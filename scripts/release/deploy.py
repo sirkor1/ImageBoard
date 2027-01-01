@@ -119,7 +119,11 @@ def replace(root, data):
 def install(root, data, *, reviewed_schema=None, initial=False, ids=None):
     state = root / "state"
     if (state / "current.json").exists() and not (root / "switch.json").exists():
-        save(state / "previous.json", read(state / "current.json"))
+        active = read(state / "current.json")
+        # Повтор одного deploy может использовать результат configure прежней попытки.
+        if root == preview.ROOT and not initial and not (state / "schema-request.json").exists():
+            confirm(root, active, {k: preview.inspect("image", active["images"][k])["Id"] for k in ("api", "web")})
+        save(state / "previous.json", active)
     migrate(root, data, reviewed_schema=reviewed_schema, first_install=initial)
     if (not initial and root == preview.ROOT and (state / "current.json").exists()
             and not (state / "schema-request.json").exists()):
@@ -167,7 +171,7 @@ def rollback_schema(root, attempt):
     return current(root, image)
 
 
-def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, initial=False):
+def deploy(root, data, repository, rollback_run=None, *, failed_run=None, reviewed_schema=None, initial=False):
     state = root / "state"
     previous = read(state / "current.json") if (state / "current.json").exists() else {}
     event = dict(environment=root.name, source=previous.get("version"), target=data["version"],
@@ -204,6 +208,8 @@ def deploy(root, data, repository, rollback_run=None, *, reviewed_schema=None, i
             save(state / "current.json", data)
         event["result"] = "verified"
         event["actualVersion"] = data["version"]
+        if rollback_run and failed_run:
+            event.update(failedRun=failed_run, source=latest["version"])
     finally:
         if "actual" not in event:
             try:

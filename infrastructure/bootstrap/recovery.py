@@ -66,31 +66,34 @@ def validate_records(history, events):
                         and proof["source"] == record["version"], "rollback_history")
             requests[run] = record
     require(not returned, "rollback_history")
-    require(set(releases) == {run for run, request in requests.items() if "recovery" not in request},
-            "release_request")
+    require(all(run in releases or "recovery" in request for run, request in requests.items()), "release_request")
     published = {}
-    for name, content in history.items():
-        if not name.startswith("published/"):
-            continue
-        manifest = json.loads(content)
-        version = manifest["version"]
+    checked = {}
+    for run, verified in releases.items():
+        request = requests[run]
+        version = request["version"]
         folder = "verified/" + version + "/"
-        request = requests[manifest["run"]]
-        verified = json.loads(history[folder + "verification.json"])
-        require(verified == releases.pop(manifest["run"])
-                and name == "published/" + version + ".json" and request["version"] == version
-                and "recovery" not in request and verified["result"] == "verified"
-                and verified["run"] == manifest["run"] and verified["actualVersion"] == version
-                and json.loads(history[folder + "manifest.json"]) == manifest
+        manifest = json.loads(history[folder + "manifest.json"])
+        require(verified == json.loads(history[folder + "verification.json"])
+                and manifest["version"] == verified["actualVersion"] == version and manifest["run"] == run
                 and request["plan"] == fingerprint(dict(manifest=manifest, notes=history[folder + "notes.md"]))
                 and all(checksum(history[folder + k]) == v for k, v in request["inputs"].items()),
                 "published_history")
-        published[version] = manifest
-    require(not releases, "published_history")
+        checked[version] = manifest
+        if "recovery" in request:
+            # Проверенная пара могла быть возвращена до публикации. Журнал и схема остаются на MON.
+            require(manifest["previousRelease"] == verified["source"] == request["recovery"]["version"]
+                    and manifest["previousRelease"] in published,
+                    "rollback_history")
+        else:
+            require(json.loads(history["published/" + version + ".json"]) == manifest, "published_history")
+            published[version] = manifest
     for name in history:
         if name.startswith("verified/"):
-            require("published/" + name.split("/")[1] + ".json" in history, "publication_pending")
-    return published, requests, installation
+            require(name.split("/")[1] in checked, "publication_pending")
+        if name.startswith("published/"):
+            require(name.split("/")[1].removesuffix(".json") in published, "published_history")
+    return published, checked, requests, installation
 
 
 def bind(bundle, installation, host):
@@ -125,7 +128,7 @@ def validate(bundle, release, *, installation=None):
         require(json.loads(history["current.json"]) == release and
                 event["result"] == "verified" and event["actualVersion"] == release["version"],
                 "release_history")
-        published, requests, first = validate_records(history, events)
+        published, checked, requests, first = validate_records(history, events)
         if first is not None and not published:
             require(first["run"] == release["run"] and first["actualVersion"] == release["version"]
                     and first["target"] == release["version"], "installation_history")
@@ -141,7 +144,7 @@ def validate(bundle, release, *, installation=None):
         if schema != release["schema"]:
             require(bundle.get("format") == 2 and event["operation"] == "rollback"
                     and compatible(release["schema"], schema)
-                    and any(item["schema"] == schema for item in published.values()), "different_schema")
+                    and any(item["schema"] == schema for item in checked.values()), "different_schema")
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         raise Blocked("release_history") from None
 

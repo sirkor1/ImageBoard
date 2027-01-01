@@ -56,13 +56,15 @@ def prepare():
 def invoke(plan="", *, context=CONTEXT, issue=None, approved=True, **options):
     scope, user = ("infra-apply", "ib_apply") if plan else ("infra-plan", "ib_plan")
     cfg = json.loads((STATE / "actions.json").read_text())
+    original_permit = os.getenv("IB_PERMIT")
 
     def signer(env, message):
+        assert env.get("IB_PERMIT") == original_permit
         return signing.token(message, scope=issue or scope, workflow=context["workflow"])
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(actions, "proof", side_effect=signer))
-        if plan and not os.getenv("IB_PERMIT"):
+        if plan and not original_permit:
             from lab import status_trial
             entries = {}
             if context["workflow"] == "infrastructure":
@@ -75,8 +77,8 @@ def invoke(plan="", *, context=CONTEXT, issue=None, approved=True, **options):
                 original = actions.Remote.message
 
                 def message(remote, *args, **kwargs):
-                    with patch.dict(os.environ, IB_PERMIT=permit):
-                        return original(remote, *args, **kwargs)
+                    # Снимки трёх узлов запрашиваются параллельно. Окружение процесса общее.
+                    return original(remote, *args, permit=permit, **kwargs)
 
                 stack.enter_context(patch.object(actions.Remote, "message", message))
             stack.enter_context(status_trial.github(entries))
@@ -290,7 +292,7 @@ def release_permit():
                 entries[status_trial.PREFIX+url] = dict(status_trial.run_record(context, "create-release"),
                                                        id=int(run_id))
                 entries[status_trial.PREFIX+url+"/approvals"] = [
-                    dict(state="approved", environments=[dict(name="approval")])]
+                    dict(state="approved", user=dict(id=192714948), environments=[dict(name="approval")])]
 
                 def read(path):
                     return entries[status_trial.PREFIX+path]
@@ -356,6 +358,8 @@ def monitoring_inputs():
         pristine(context=context)
         current = maintenance.state(profile())
         reconcile.preserved(before, current, [dict(node=MON, service="prometheus")])
+        operator = maintenance.execute(profile(), plan=True)
+        assert operator["result"] == "planned" and not operator["changes"]
         assert before[MON]["services"]["prometheus"] != current[MON]["services"]["prometheus"]
         assert_revoked()
 
@@ -400,6 +404,8 @@ def failed_attempt(previous, version):
 set -eu
 cd /srv/imageboard/staging/state
 test ! -e pending-release.json && test ! -e {record} && test ! -e events.test || exit 1
+# После Install ещё не было deploy.prepare, который создаёт каталог запросов.
+runuser -u ib_release -- mkdir -p requests
 cp -p events.jsonl events.test
 echo '{json.dumps(pending)}' > pending-release.json
 cp pending-release.json {record}
@@ -429,6 +435,24 @@ def release_failure():
         config.write_text(original + "\n# approved change\n")
         plan = invoke(release=target)
         assert maintenance.targets(plan) == [(APP, "ib-telemetry", "recreate")]
+        # После реального HTTPS /login один раз имитируем отказ проверки API на APP.
+        original_call = actions.Remote.call
+        probes = []
+
+        def fail_first_probe(remote, operation, **args):
+            if operation == "nginx":
+                probes.append(remote.name)
+                if len(probes) == 1:
+                    raise actions.Blocked("APP-01:api_not_ready")
+            return original_call(remote, operation, **args)
+
+        with patch.object(actions.Remote, "call", fail_first_probe):
+            trial.denied(lambda: invoke(plan["fingerprint"], release=target), "api_not_ready:previous_verified")
+        restored = maintenance.state(profile())
+        assert probes == [APP, APP] and before[APP]["units"] == restored[APP]["units"]
+        reconcile.preserved(before, restored, plan["changes"])
+        print("OK отказ проверки API после /login, возврат параметров и проверка прежней пары", flush=True)
+        plan = invoke(release=target)
         change = invoke(plan["fingerprint"], release=target)
         ticket = change["settlement"]
         assert ticket["previous"] == before[APP]["version"] and ticket["target"] == target

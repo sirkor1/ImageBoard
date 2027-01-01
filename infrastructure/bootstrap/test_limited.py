@@ -35,6 +35,12 @@ class LimitedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             limited.authorize(self.request, self.context, 15)
 
+    def test_job_cannot_install_compose_or_its_own_handler_even_with_a_matching_grant(self):
+        opts = dict(change_unit="delivery", change_phase="apply")
+        grant = dict(self.context, node="APP-01", units={"delivery": limited.fingerprint(opts)})
+        with self.assertRaises(ValueError):
+            limited.authorize(dict(self.request, node="APP-01", options=opts), grant, 10)
+
     def test_no_unrestricted_sudo_and_forced_command_removed_after_interruption(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

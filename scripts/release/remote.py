@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from candidate import PREFIX, VERSION
 from deploy import locked, prepare, release, request_path
 from images import validate
-from identity import authenticate, check_active_run, credential_scope
+from identity import OWNER_ID, authenticate, check_active_run, configuration_confirmed, credential_scope
 from publish import GitHub, complete, published, verified
 from rollback import rollback
 from revision import checked_catalog
@@ -98,9 +98,12 @@ def check_policy(env, branches, *, worker=False):
     approvals = [rule.get("reviewers") for rule in protections if rule["type"] == "required_reviewers"]
     if worker and approvals:
         raise PolicyError("Повторное подтверждение вне approval")
-    if not worker and (len(approvals) != 1 or not isinstance(approvals[0], list) or not approvals[0]
-                       or not all(isinstance(entry, dict) for entry in approvals[0])):
-        raise PolicyError("Нужно правило с обязательным подтверждением")
+    if not worker:
+        match approvals:
+            case [[{"type": "User", "reviewer": {"id": reviewer}}]] if reviewer == OWNER_ID:
+                pass
+            case _:
+                raise PolicyError("Нужно обязательное подтверждение владельца")
     policy = env.get("deployment_branch_policy") or {}
     rules = branches["branch_policies"]
     if (env.get("can_admins_bypass") is not False
@@ -200,7 +203,8 @@ def status(root, query):
         stage = "attempt_failed" if result == "failed" else "applying"
         result, action = "pending", "retry_same"
     installed = state / "current.json"
-    if installed.exists() and (entry := read(installed)).get("run") == run:
+    entry = read(installed) if installed.exists() else {}
+    if entry.get("run") == run:
         version = entry["version"]
     if op not in ("rollback", "release") or (version and not re.fullmatch(VERSION, version, re.ASCII)):
         raise ValueError("Повреждён журнал выпуска")
@@ -211,6 +215,9 @@ def status(root, query):
             stage, result, action = "publication_pending", "verified", "publish"
         if published.exists() and read(published)["run"] == run:
             stage, result, action = "published", "verified", "none"
+        elif active and active["run"] == run and entry.get("build") and entry.get("run") == run and result == "verified":
+            if not configuration_confirmed(public, query, active["plan"]):
+                stage, result, action = "configuration_pending", "pending", "retry_confirmation"
     details = {}
     record = request_path(state, run)
     if record.exists() and read(record).get("recovery", {}).get("finished"):
@@ -226,6 +233,12 @@ def status(root, query):
                 op, version = "rollback", recovery["version"]
             stage, result, action = "recovering", "pending", "retry_rollback"
             details["rollback_run"] = number
+    challenge = state / "recovery-sync"
+    if action == "none" and challenge.exists():
+        token = read(challenge)
+        ack = RECOVERY_ACK / "confirmed.json"
+        if token.startswith(digest(query)[:32]) and (not ack.is_file() or read(ack) != token):
+            stage, result, action = "recovery_copy_pending", "pending", "check_copy"
     pending = state / "schema-request.json"
     if pending.exists() and (job := read(pending))["manifest"]["run"] == run:
         version = job["manifest"]["version"]
@@ -243,11 +256,12 @@ class RecoveryPending(ValueError):
     pass
 
 
-def recovery_request(root):
+def recovery_request(root, run):
     # Старые установки подключают подтверждения при принятии настройки владельцем.
     if not RECOVERY_ACK.is_dir():
         return None
-    token = secrets.token_hex(32)
+    # Сохраняем формат 64 hex для отправителя. Повтор требует свежей квитанции.
+    token = digest(run)[:32] + secrets.token_hex(16)
     save(root / "state/recovery-sync", token)
     return token
 
@@ -355,7 +369,9 @@ def receipt(root, msg):
     for name, value in (("manifest.json", data), ("verification.json", proof)):
         if assets[name] != "sha256:" + hashlib.sha256(json.dumps(value, indent=2).encode()).hexdigest():
             raise ValueError("Не подтверждены файлы публикации")
+    token = recovery_request(root, data["run"].rsplit("/", 1)[-1])
     published(root, data)
+    return token
 
 
 def dispatch(scope, msg):
@@ -384,13 +400,12 @@ def dispatch(scope, msg):
         if msg["operation"] == "proof":
             return receipt(root, msg)
         if msg["operation"] == "finalize":
-            receipt(root, msg)
-            return recovery_request(root)
+            return receipt(root, msg)
         if msg["operation"] == "rollback":
             run = f"https://github.com/{REPO}/actions/runs/{msg['run']}"
             rollback(root, msg["version"], REGISTRY, run, failed_run=msg.get("failed_run"),
-                     delivery=INSTALLED.name)
-            return recovery_request(root)
+                     delivery=INSTALLED.name, github=public)
+            return recovery_request(root, msg["run"])
         if re.fullmatch(HEX, INSTALLED.name):
             raise ValueError("Прежний протокол отключён")
         # Совместимость с прежним каталогом Git до перехода на роль application.

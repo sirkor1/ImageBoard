@@ -34,7 +34,7 @@ def decision(entries, message, workflow, *, valid=True, issued=None):
     from identity import decision_name
     name = decision_name(message, workflow)
     entries[PREFIX + "actions/runs/" + message["run"]] = run_record(message, workflow)
-    job = dict(name=name, run_id=int(message["run"]), head_sha=message["sha"],
+    job = dict(id=1, name=name, run_id=int(message["run"]), head_sha=message["sha"],
                conclusion="success" if valid else "failure", run_attempt=int(message["attempt"]),
                completed_at=datetime.fromtimestamp(issued or time.time()-10, timezone.utc).isoformat())
     entries[PREFIX + "actions/runs/" + message["run"] + "/jobs?filter=all&per_page=100"] = dict(
@@ -60,7 +60,7 @@ def github(entries, *, app=None):
 
     for scope in ("infra-plan", "approval", "infra-apply", "staging"):
         path = PREFIX + "environments/" + scope
-        review = dict(type="required_reviewers", reviewers=[dict(type="User")])
+        review = dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=dict(id=192714948))])
         entries[path] = dict(can_admins_bypass=False, deployment_branch_policy=dict(custom_branch_policies=True),
                              protection_rules=[review] if scope == "approval" else [])
         entries[path + "/deployment-branch-policies"] = dict(
@@ -96,10 +96,7 @@ def run_record(msg, name):
 
 
 def update():
-    plan = actions_trial.invoke()
-    if plan["changes"]:
-        assert [(a["node"], a["service"]) for a in plan["changes"]] == [(APP, "release-files")]
-        assert actions_trial.invoke(plan["fingerprint"])["result"] == "verified"
+    assert not actions_trial.invoke()["changes"]
     actions_trial.assert_revoked()
 
 

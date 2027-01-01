@@ -2,23 +2,28 @@
 - name: Ограничить цель ранее согласованной службой
   ansible.builtin.assert:
     that:
-      - target == 'demo'
+      - target == 'demo' and ansible_user == 'ib_infra'
       - change_phase in ['apply', 'rollback', 'finish']
-      - change_unit in {'APP-01':['agent','nginx','delivery'], 'MON-01':['collector'], 'DB-01':['forward']}[inventory_hostname]
 - name: Обновить команду APP отдельно от запущенного приложения
   ansible.builtin.include_role:
     name: application
     tasks_from: delivery
   when: change_unit == 'delivery'
-- name: Остановить только прежнего отправителя DB
+- name: Применить согласованное изменение тем же исполнителем, что и в Actions
   ansible.builtin.command:
-    argv: [docker, stop, "{{ forward_id }}"]
-  when: change_unit == 'forward' and change_phase == 'apply'
-- name: Обновить только согласованную конфигурацию
-  ansible.builtin.include_tasks: configuration.yml
-  vars:
-    stash: /var/lib/imageboard-reconcile
-    backup: "{{ stash }}/{{ change_unit }}.previous"
-    marker: "{{ stash }}/{{ change_unit }}.json"
-    destination: "{{ '/etc/nginx/conf.d/' + profile.project + '.conf' if change_unit == 'nginx' else profile.root + '/monitoring/' + change_unit + '.yml' }}"
-  when: change_unit not in ['forward','delivery']
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - -c
+      - |
+        import json, sys
+        sys.path.insert(0, "/usr/local/lib/imageboard-actions")
+        import limited
+        path = limited.HERE / "node.json"
+        cfg = json.loads(limited.regular(path))
+        limited.check(cfg["node"] == sys.argv[1])
+        limited.change(cfg, json.load(sys.stdin), lambda: limited.check(json.loads(limited.regular(path)) == cfg))
+      - "{{ inventory_hostname }}"
+    stdin: "{{ change_options | to_json }}"
+  no_log: true
+  when: change_unit != 'delivery'

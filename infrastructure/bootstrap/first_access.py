@@ -1,4 +1,4 @@
-"""Первичное подключение. Запись настроек узла выполняют только роли site.yml."""
+"""Первичное подключение и запуск операторских ролей site.yml."""
 import base64
 from contextlib import contextmanager, ExitStack
 import fcntl
@@ -115,6 +115,12 @@ def ssh_config(host, raw):
 
 
 def playbook(name, inventory, root, variables, phase, options):
+    if name == "MON-01" and phase == "install":
+        from limited import PANELS, validate_panel
+        for unit, (path, _) in PANELS.items():
+            validate_panel(unit, (ANSIBLE.parent / "monitoring/grafana" / Path(path).name).read_bytes())
+    if phase == "reconcile" and options.get("change_unit") != "delivery":
+        variables["change_options"] = options
     if name == "APP-01" and ((phase == "install" and options.get("install_id")) or
                              (phase == "reconcile" and options.get("change_unit") == "delivery")):
         import bundle
@@ -129,8 +135,7 @@ def playbook(name, inventory, root, variables, phase, options):
     (root / "vars.json").write_text(json.dumps(variables))
     # При замене MON включаем таймер только после проверки архивов и нового ключа.
     defer_timer = phase == "install" and name == "MON-01" and options.get("replacing")
-    transport = (f"-F {root}/ssh -o ControlMaster=no" if variables.get("ansible_user") == "ib_job" else
-                 f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s -o ControlPath={root}/socket")
+    transport = f"-F {root}/ssh -o ControlMaster=auto -o ControlPersist=5s -o ControlPath={root}/socket"
     result = subprocess.run(
         ["ansible-playbook", "-i", str(root / "inventory.yml"), "site.yml",
          *(["--skip-tags", "systemd"] if defer_timer else []),

@@ -13,6 +13,43 @@ from test_images import sample
 
 
 class ReleaseProgress(unittest.TestCase):
+    def test_only_confirmed_configuration_can_be_published(self):
+        state = self.state
+        folder = state / "verified" / self.data["version"]
+        folder.mkdir(parents=True)
+        plan = "a"*64
+        save(folder / "verification.json", dict(result="verified", run=self.data["run"]))
+        save(state / "current.json", dict(self.data, build={"id": 11}))
+        save(state / "pending-release.json", dict(run=self.data["run"], version=self.data["version"], plan=plan))
+        job = dict(id=1, run_attempt=1, run_id=157, name="configuration-confirmed-" + plan, conclusion="skipped")
+        with patch.object(remote, "public", return_value=dict(total_count=1, jobs=[job])):
+            result = remote.status(self.root, "157")
+            self.assertEqual((result["stage"], result["next"]), ("configuration_pending", "retry_confirmation"))
+            job["conclusion"] = "success"
+            self.assertEqual(remote.status(self.root, "157")["next"], "publish")
+            job["run_id"] = 158
+            with self.assertRaises(ValueError):
+                remote.status(self.root, "157")
+
+    def test_status_tracks_mon_receipt_for_release_and_rollback(self):
+        ack = self.root / "ack"
+        ack.mkdir()
+        save(self.state / "current.json", self.data)
+        (self.state / "published").mkdir()
+        save(self.state / "published/v1.0.0.json", self.data)
+        event = dict(operation="rollback", run=self.data["run"] + "1", target="v1.0.0", result="verified")
+        (self.state / "events.jsonl").write_text(json.dumps(event) + "\n")
+        with patch.object(remote, "RECOVERY_ACK", ack):
+            for run in ("157", "1571"):
+                token = remote.recovery_request(self.root, run)
+                self.assertEqual(remote.status(self.root, run)["next"], "check_copy")
+                with self.assertRaises(remote.RecoveryPending):
+                    remote.wait_recovery(token, timeout=0)
+                self.assertEqual(remote.status(self.root, run)["stage"], "recovery_copy_pending")
+                save(ack / "confirmed.json", token)
+                self.assertEqual(remote.status(self.root, run)["next"], "none")
+            self.assertEqual(remote.status(self.root, "157")["stage"], "published")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

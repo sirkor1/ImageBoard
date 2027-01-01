@@ -211,8 +211,7 @@ def consumer_files(services):
                                ("prometheus", "prometheus.yml", "/etc/prometheus/prometheus.yml"),
                                ("prometheus", "rules.yml", "/etc/prometheus/rules.yml")):
         result[name] = digest(source(name, unit, target))
-    for file in ("dashboards/overview.json", "dashboards/ImageBoard/api.json",
-                 "dashboards/ImageBoard/dotnet-runtime.json", "provisioning/dashboards/provider.yml",
+    for file in (*(f"dashboards/{path}" for path, _ in PANELS.values()), "provisioning/dashboards/provider.yml",
                  "provisioning/datasources/sources.yml"):
         folder, name = file.split("/", 1)
         destination = "/etc/imageboard/" if folder == "dashboards" else "/etc/grafana/provisioning/"
@@ -239,16 +238,15 @@ def signature(board):
     return [(p.get("id"), p["title"], p.get("datasource"),
              [(t.get("refId"), t.get("expr"), t.get("datasource")) for t in p.get("targets", [])])
             for p in board["panels"]]
-for file in ("overview.json", "ImageBoard/api.json", "ImageBoard/dotnet-runtime.json"):
+for file, key in %r:
     expected = json.loads((folder/"dashboards"/file).read_bytes())
-    key = expected["uid"]
-    assert key in ("ib-api","ib-overview","ib-dotnet-runtime")
+    assert expected["uid"] == key
     current = read("dashboards/uid/" + key)
     assert current["meta"]["provisioned"] and current["dashboard"]["title"] == expected["title"]
     assert signature(current["dashboard"]) == signature(expected)
 assert any(r["uid"]=="ib-chat" and r["type"]=="telegram" for r in read("v1/provisioning/contact-points"))
 assert any(r["uid"]=="ib-incident" for r in read("v1/provisioning/alert-rules"))
-""" % str(mon))
+""" % (str(mon), list(PANELS.values())))
     running_consumer(services, "prometheus", """
 from urllib.request import urlopen
 import json
@@ -352,9 +350,8 @@ def collect():
             subprocess.run(["nginx", "-t"], check=True, capture_output=True, timeout=10)
         if not app and not db:
             result["rules_image"] = services["prometheus"]["Config"]["Image"]
-            for unit, name in (("rules", "rules.yml"), ("overview", "dashboards/overview.json"),
-                               ("api_panel", "dashboards/ImageBoard/api.json"),
-                               ("runtime_panel", "dashboards/ImageBoard/dotnet-runtime.json")):
+            files = {"rules": "rules.yml", **{unit: "dashboards/" + path for unit, (path, _) in PANELS.items()}}
+            for unit, name in files.items():
                 item = settings(unit, mon / name)
                 if unit == "rules":
                     item["label"] = services["prometheus"]["Config"]["Labels"]["ib.config"]
@@ -470,6 +467,8 @@ def collect():
 if __name__ == "__main__":
     node, address, raw, device, *options = sys.argv[1:]
     retry = options[0] if options else None
+    if retry == "consumers":
+        PANELS = json.loads(options[1])
     profile = json.loads(raw)
     app, db = node == "APP-01", node == "DB-01"
     project = profile["project"]

@@ -7,12 +7,41 @@ from unittest import mock
 import run
 import actions
 import manifest
+import limited
 from manifest import APP, DB, MON
 from operations import Blocked
 import reconcile
 
 
 class Consumers(unittest.TestCase):
+    def test_dashboard_files_and_ids_match_the_installation_role(self):
+        import json
+        from pathlib import Path
+        root = manifest.ROOT / "infrastructure"
+        panels = json.loads((root / "ansible/dashboards.json").read_text())
+        self.assertEqual(limited.UNITS[MON], {"rules", "collector", *panels})
+        self.assertEqual(len(panels), len({uid for path, uid in panels.values()}))
+        registered = manifest.build()
+        for unit, (path, uid) in panels.items():
+            source = root / "monitoring" / reconcile.MON_FILES[unit]
+            self.assertEqual(source.name, Path(path).name)
+            self.assertRegex(path, r"^(ImageBoard/)?[a-z0-9-]+\.json$")
+            self.assertEqual(registered["infrastructure/monitoring/" + reconcile.MON_FILES[unit]]["nodes"], [MON])
+            limited.validate_panel(unit, source.read_bytes())
+            wrong = dict(uid=uid, title="Test", panels=[{}])
+            for change in (dict(uid="other"), dict(panels=[]), dict(panels="empty"), dict(title="")):
+                with self.assertRaises(ValueError):
+                    limited.validate_panel(unit, json.dumps({**wrong, **change}))
+
+    def test_dashboard_content_and_new_destinations_have_different_permissions(self):
+        files = manifest.build()
+        for path, privileged in (("monitoring/grafana/api.json", False), ("ansible/dashboards.json", True),
+                                 ("ansible/roles/monitoring/tasks/main.yml", True),
+                                 ("ansible/roles/monitoring/tasks/dashboards.yml", True)):
+            changed = deepcopy(files)
+            changed["infrastructure/" + path]["sha256"] = "1"*64
+            self.assertEqual(actions.baseline(files) != actions.baseline(changed), privileged)
+
     def setUp(self):
         nodes = {name: SimpleNamespace(config={"ansible_host": f"10.0.0.{i}"})
                  for i, name in enumerate(manifest.ALL, 1)}

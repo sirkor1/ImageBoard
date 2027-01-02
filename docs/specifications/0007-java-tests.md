@@ -4,7 +4,7 @@
 
 ## Результат
 
-Команда тестирования может добавлять сценарии в Maven-проекты ImageBoard и запускать их отдельно от продуктовой сборки. На время активной разработки быстрые HTTP-проверки запускаются вручную, как и Gatling.
+Команда тестирования может добавлять сценарии в Maven-проекты ImageBoard и запускать их отдельно от продуктовой сборки. По [DVP-208](https://sirkor.atlassian.net/browse/DVP-208) быстрые HTTP-проверки обязательны в каждом PR. Gatling запускается вручную.
 
 ## Границы
 
@@ -18,6 +18,6 @@
 
 ## Приёмка
 
-- `./scripts/test-java.ps1 -Suite Fast` выполняет обе HTTP-проверки. [ImageBoard Java HTTP](../../.github/workflows/imageboard-java-http.yml) запускается по метке `run-java-http-checks` в PR или вручную из Actions и публикует отчёт JUnit. Запуск по метке виден во вкладке **Checks** этого PR. GitHub автоматически снимает метку после завершения прогона.
+- `./scripts/test-java.ps1 -Suite Fast` выполняет обе HTTP-проверки. [Java HTTP checks](../../.github/workflows/java-http-checks.yml) публикует отчёт JUnit. [ImageBoard CI](../../.github/workflows/imageboard-ci.yml) вызывает проверку автоматически для PR, а [Run Tests](../../.github/workflows/run-tests.yml) — для групп `java` и `all`. Ошибка, пропуск Java или отсутствие выполненных тестов блокируют итог PR.
 - `./scripts/test-java.ps1 -Suite Load` выполняет симуляцию и возвращает ошибку, если число успешных ответов отличается от 20. [Ручное задание](../../.github/workflows/imageboard-load.yml) публикует отчёт Gatling.
 - Оба процесса API останавливаются после прогона. Команды и пути отчётов описаны рядом с исходниками тестов.

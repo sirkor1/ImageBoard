@@ -67,7 +67,7 @@ jobs:
           path: artifacts/*/*.trx
           if-no-files-found: error
       - id: complete
-        run: echo "receipt=verify:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: echo "receipt=verify:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   sql:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'sql'
@@ -99,7 +99,7 @@ jobs:
           $env:PATH = (Join-Path (go env GOPATH) bin) + [IO.Path]::PathSeparator + $env:PATH
           ./scripts/check-migrations.ps1 -BaseRef HEAD^1
       - id: complete
-        run: echo "receipt=sql:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: echo "receipt=sql:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   docs:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'docs'
@@ -121,7 +121,7 @@ jobs:
       - if: github.event_name == 'workflow_dispatch'
         run: python3 -B -m unittest discover -s scripts/release -v
       - id: complete
-        run: echo "receipt=docs:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: echo "receipt=docs:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   web:
     if: github.event_name == 'pull_request' || inputs.group == 'all' || inputs.group == 'web'
@@ -179,12 +179,20 @@ jobs:
             frontend/web/production.log
           if-no-files-found: error
       - id: complete
-        run: echo "receipt=web:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: echo "receipt=web:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  java:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/java-http-checks.yml
+    with:
+      sha: ${{ github.sha }}
 
   infrastructure:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -192,11 +200,15 @@ jobs:
       - name: Проверить все workflow
         run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.9@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94 -color=false -ignore '^unexpected key "queue" for "concurrency" section\.'
       - uses: ./.github/actions/check-infrastructure
+      - id: complete
+        run: echo "receipt=infrastructure:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   images:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      receipt: ${{ steps.complete.outputs.receipt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -207,11 +219,13 @@ jobs:
             docker build --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               -f "infrastructure/release/$image.Dockerfile" -t "local/$image:pr" .
           done
+      - id: complete
+        run: echo "receipt=images:$(git rev-parse HEAD):$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   required:
     name: verify
     if: always() && github.event_name == 'pull_request'
-    needs: [verify, sql, docs, web, infrastructure, images]
+    needs: [verify, sql, docs, web, infrastructure, images, java]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

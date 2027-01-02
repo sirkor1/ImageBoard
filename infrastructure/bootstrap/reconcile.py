@@ -393,6 +393,7 @@ def review_files(installed, files):
     retired = {roles + "/" + name for name in ("base/tasks/configuration.yml",
                "application/tasks/reconcile.yml", "monitoring/tasks/reconcile.yml")}
     retired.add("scripts/release/check_environments.py")
+    retired.update({".github/workflows/imageboard-java-http.yml", ".github/workflows/imageboard-java-http-label.yml"})
     diff = [item for item in compare(installed, files)
             if item["action"] != "removed" or item["file"] not in retired]
     require(not any(item["review"] for item in diff), "review_removed_or_reassigned")

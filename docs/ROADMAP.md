@@ -35,7 +35,7 @@
 
 В [DVP-104](https://sirkor.atlassian.net/browse/DVP-104) веб-клиент проверяет владельца черновиков и восстанавливает фокус после навигации. API проверяет ожидаемого автора до создания поста и сообщества. В PR добавлена отдельная [проверка Web](specifications/0004-github-actions.md). [Измерения и решения](audits/dvp-104/README.md) · [План](superpowers/plans/2026-12-27-dvp-104.md).
 
-[Каркас Java-тестов](specifications/0007-java-tests.md) поддерживает ручной запуск HTTP-проверок из PR и запуск Gatling из Actions.
+В [DVP-208](https://sirkor.atlassian.net/browse/DVP-208) [Java HTTP](specifications/0007-java-tests.md) входит в [семь обязательных групп PR](specifications/0027-cicd-operations.md#проверка-pr-и-полномочий). Ручной запуск доступен через Run Tests. Gatling запускается отдельно.
 
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
 2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md), [публикация в сообществе или без него, все доступные посты автора в профиле и чтение по ссылке](specifications/0013-text-posts.md).

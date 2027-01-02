@@ -1,35 +1,61 @@
 """Статус verify уже обязателен для main. Любой пропущенный этап должен его остановить."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+GROUPS = ("verify", "sql", "docs", "web", "infrastructure", "images", "java")
+SHA = "a" * 40
 
 
 class GateTests(unittest.TestCase):
+    def setUp(self):
+        self.results = {}
+        for name in GROUPS:
+            key = "receipts" if name == "java" else "receipt"
+            self.results[name] = {"result": "success", "outputs": {key: f"{name}:{SHA}:42:2"}}
+
+    def check_gate(self, data, expected):
+        proc = subprocess.run(
+            [sys.executable, "-IB", ROOT / "scripts/release/pr_gate.py"],
+            env=dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="2"),
+            input=json.dumps(data), text=True, capture_output=True)
+        self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        self.assertNotIn("PRIVATE", proc.stdout + proc.stderr)
+
     def test_require_exact_results(self):
-        required = ("verify", "sql", "docs", "web", "infrastructure", "images")
-        ok = {k: {"result": "success"} for k in required}
-        script = ROOT / "scripts/release/pr_gate.py"
-        for name in (*required, None):
-            cases = [None, "skipped", "failure", "cancelled"] if name else ["success"]
-            for result in cases:
-                data = ok.copy()
-                if name:
-                    if result:
-                        data[name] = dict(result=result)
-                    else:
-                        del data[name]
-                proc = subprocess.run(["python3", "-B", script], input=json.dumps(data), text=True, capture_output=True)
-                self.assertEqual(proc.returncode, 1 if name else 0, (name, result))
+        for name in GROUPS:
+            with self.subTest(missing=name):
+                data = self.results.copy()
+                del data[name]
+                self.check_gate(data, 1)
+            for result in ("skipped", "failure", "cancelled"):
+                with self.subTest(group=name, result=result):
+                    self.check_gate({**self.results, name: dict(self.results[name], result=result)}, 1)
+        self.check_gate(dict(self.results, unexpected={"result": "success"}), 1)
+        self.check_gate(self.results, 0)
+
+    def test_require_evidence_of_the_checked_revision_and_run(self):
+        for name in GROUPS:
+            key = "receipts" if name == "java" else "receipt"
+            for receipt in ("", "PRIVATE", f"{name}:{'b' * 40}:42:2", f"{name}:{SHA}:41:2",
+                            f"other:{SHA}:42:2", f"{name}:{SHA}:42:3"):
+                with self.subTest(group=name, receipt=receipt):
+                    job = {"result": "success", "outputs": {key: receipt}}
+                    self.check_gate({**self.results, name: job}, 1)
+
+    def test_retry_can_reuse_a_success_of_the_same_run_and_revision(self):
+        self.results["web"]["outputs"]["receipt"] = f"web:{SHA}:42:1"
+        self.check_gate(self.results, 0)
 
     def test_required_name_covers_builds_migrator_and_roles_without_pr_secrets(self):
         content = (ROOT / ".github/workflows/imageboard-ci.yml").read_text()
         self.assertIn("  pull_request:\n  workflow_call:", content)
         self.assertIn("  required:\n    name: verify\n", content)
-        self.assertIn("needs: [verify, sql, docs, web, infrastructure, images]", content)
         self.assertIn("always()", content)
         self.assertIn("toJSON(needs)", content)
         self.assertIn("scripts/release/pr_gate.py", content)

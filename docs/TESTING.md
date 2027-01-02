@@ -149,7 +149,9 @@ Invoke-WebRequest "$api/api/communities/$([guid]::NewGuid())" -Headers $headers 
 
 ### Java-проверки
 
-Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. Для ручного запуска из PR добавь метку `run-java-http-checks` и открой вкладку **Checks**. Запуск из Actions, примеры HTTP-тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).
+Из корня выполни `./scripts/test-java.ps1 -Suite Fast`. В PR открой **Checks** и проверь, что Java HTTP запущена параллельно с остальными группами. В [Run Tests](../.github/workflows/run-tests.yml) для `java` и `all` должен быть ровно один прогон Java HTTP и один отчёт JUnit на попытку. Примеры тестов и правила запуска Playwright описаны в [EndToEnd](../tests/EndToEnd/README.md).
+
+Для DVP-208 запусти из корня `python3 -B -m unittest discover -s scripts/release -p 'test_pr_gate.py' -v` и `python3 -B -m unittest discover -s infrastructure/ansible -p 'test_workflows.py' -v` с PyYAML и Bash. Сверь успешный `verify` с отказом при отсутствии, пропуске, отмене или ошибке Java и при чужом SHA. [Проверка отчётов](../scripts/release/test_reports.py) должна отклонить пустой JUnit и набор из одних пропусков. [Проверки манифеста](../infrastructure/bootstrap/test_manifest.py) и [перехода со старого комплекта](../infrastructure/bootstrap/test_reconcile.py) входят в `./infrastructure/bootstrap/Test.ps1`.
 
 Gatling запускается вручную через [workflow](../.github/workflows/imageboard-load.yml) или командой `./scripts/test-java.ps1 -Suite Load`. Параметры запуска на изолированном стенде и путь к отчёту описаны в [Load](../tests/Load/README.md).
 

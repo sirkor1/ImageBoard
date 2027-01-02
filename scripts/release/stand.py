@@ -1,4 +1,5 @@
 """Временный проект Compose. Все команды ограничены одним уникальным проектом."""
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -48,6 +49,28 @@ def browser(env, container):
     browser_count(count(ET.parse(report).getroot()))
 
 
+def proxy_failure(compose, origin):
+    def web_logs():
+        return compose("logs", "--no-color", "--no-log-prefix", "web",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    compose("stop", "-t", "5", "api")
+    before = web_logs()
+    connection = HTTPConnection(origin.removeprefix("http://"), timeout=30)
+    try:
+        connection.request("GET", "/api/feed/fresh?cursor=PrivateMarker",
+                           headers={"Cookie": "session=PrivateMarker"})
+        response = connection.getresponse()
+        response.read()
+    finally:
+        connection.close()
+    # Дождаться и второй записи роутера, даже если ответ уже отправлен.
+    compose("stop", "-t", "5", "web")
+    if response.status != 500 or "WebProxyFailed" in before or web_logs() != before + "WebProxyFailed\n":
+        raise ValueError("Не подтверждён безопасный отказ Web при недоступном API")
+    print("Web при отказе API: HTTP 500, одно событие WebProxyFailed")
+
+
 def check(data, repo, in_container=False):
     validate(data, repo)
     project = "candidate-" + secrets.token_hex(8)
@@ -64,7 +87,7 @@ def check(data, repo, in_container=False):
     def address(service, port):
         return "http://" + compose("port", service, port, capture_output=True).stdout.strip()
 
-    try:
+    def run_browser():
         compose("up", "-d", "--wait", "--wait-timeout", "60", "db")
         with (logs / "migrator.log").open("w") as log:
             compose("run", "--rm", "-T", "migrator", stdout=log, stderr=subprocess.STDOUT)
@@ -74,12 +97,17 @@ def check(data, repo, in_container=False):
         wait_http(env["IMAGEBOARD_WEB_URL"] + "/login")
         web = compose("ps", "-q", "web", capture_output=True).stdout.strip()
         browser(env, web if in_container else None)
-    finally:
+
+    try:
         try:
+            run_browser()
+        finally:
+            # Даже при регрессии не включать запрос и исходную ошибку в артефакт.
             with (logs / "services.log").open("w") as log:
                 compose("logs", "--no-color", "--tail", "100", stdout=log, stderr=subprocess.STDOUT)
-        finally:
-            compose("down", "-v", "--remove-orphans", "--timeout", "5")
+        proxy_failure(compose, env["IMAGEBOARD_WEB_URL"])
+    finally:
+        compose("down", "-v", "--remove-orphans", "--timeout", "5")
 
 
 if __name__ == "__main__":

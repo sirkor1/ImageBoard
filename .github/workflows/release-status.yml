@@ -8,6 +8,10 @@ on:
         required: false
 
 permissions: {}
+# Все подключения staging используют одного пира WireGuard, включая чтение.
+concurrency:
+  group: imageboard-staging
+  queue: max
 
 jobs:
   status:

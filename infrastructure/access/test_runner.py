@@ -91,10 +91,20 @@ class Runner(unittest.TestCase):
                     transmit(cfg, execute)
                 self.assertEqual(summary.read_text(), original)
 
+    @patch("runner.proof")
+    def test_invalid_key_fails_before_oidc_without_echoing_input(self, proof):
+        for name, value, reason in (("SSH_HOST_PUBLIC_KEY", "ssh-ed25519 invalid\n* private-marker", "ssh_host_key"),
+                                    ("DEPLOY_SSH_PRIVATE_KEY", "", "ssh_key_rejected"),
+                                    ("WG_SERVER_PUBLIC_KEY", "private-marker", "vpn_key_invalid"),
+                                    ("WIREGUARD_PRIVATE_KEY", "", "vpn_key_invalid")):
+            with self.subTest(field=name), self.assertRaisesRegex(RuntimeError, "^" + reason + "$"):
+                transmit(env(OPERATION="status", QUERY="", **{name: value}))
+        proof.assert_not_called()
+
     def test_denies_fork_pr_branch_and_unknown_profile_before_vpn(self):
         for change in (dict(GITHUB_REPOSITORY="fork/ImageBoard"), dict(GITHUB_REF="refs/heads/dev"),
                        dict(GITHUB_EVENT_NAME="pull_request"), dict(SCOPE="other"),
-                       dict(WG_ENDPOINT="example:80"), dict(SSH_HOST_PUBLIC_KEY="ssh-ed25519 invalid\n* key")):
+                       dict(WG_ENDPOINT="example:80")):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 connection(env(**change))
 

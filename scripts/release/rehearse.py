@@ -5,9 +5,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
-import tempfile
 import time
 
+from postgres import rehearsal_directory
 from schema import catalog, current, digest, migrate, migrator, read, release_plan, save
 
 
@@ -25,8 +25,7 @@ def sandbox():
                       "-U", "postgres", "-d", "imageboard", input=statement,
                       text=True, stdout=subprocess.PIPE).stdout.strip()
 
-    with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as folder:
-        root = Path(folder)
+    with rehearsal_directory() as root:
         (root / "state").mkdir()
         docker("network", "create", network)
         try:

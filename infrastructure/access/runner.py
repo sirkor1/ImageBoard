@@ -12,7 +12,7 @@ import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from access import PEERS, render
+from access import PEERS, validate_ssh, validate_wireguard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/release"))
 from identity import audience
@@ -21,15 +21,27 @@ SERVER = "10.20.0.1"
 DEVICE = "ib-release"
 
 
+class ConnectionFailure(RuntimeError):
+    """Только фиксированный код причины, без адресов и вывода SSH."""
+
+
 def connection(env):
     scope = env["SCOPE"]
     if (env["GITHUB_EVENT_NAME"] != "workflow_dispatch" or env["GITHUB_REF"] != "refs/heads/main"
             or env["GITHUB_REPOSITORY"] != "sirkor1/ImageBoard" or scope not in PEERS):
         raise ValueError("Ожидается ручной запуск из main")
     endpoint = ipaddress.IPv4Address(env["WG_ENDPOINT"])
-    render({scope: {"wireguard": env["WG_SERVER_PUBLIC_KEY"], "ssh": env["SSH_HOST_PUBLIC_KEY"]}})
-    if not env["DEPLOY_SSH_PRIVATE_KEY"].strip() or not env["WIREGUARD_PRIVATE_KEY"].strip():
-        raise ValueError("Отсутствуют ключи")
+    try:
+        validate_wireguard(env.get("WG_SERVER_PUBLIC_KEY", ""))
+        validate_wireguard(env.get("WIREGUARD_PRIVATE_KEY", "").strip())
+    except ValueError:
+        raise ConnectionFailure("vpn_key_invalid") from None
+    try:
+        validate_ssh(env.get("SSH_HOST_PUBLIC_KEY", ""))
+    except ValueError:
+        raise ConnectionFailure("ssh_host_key") from None
+    if not env.get("DEPLOY_SSH_PRIVATE_KEY", "").strip():
+        raise ConnectionFailure("ssh_key_rejected")
     return *PEERS[scope], f"{endpoint}:51820"
 
 
@@ -71,10 +83,6 @@ def proof(env, cmd):
     auth = "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
     with urlopen(Request(url, headers={"Authorization": auth}), timeout=20) as response:
         return json.load(response)["value"]
-
-
-class ConnectionFailure(RuntimeError):
-    """Только фиксированный код причины, без адресов и вывода SSH."""
 
 
 def connection_failure(stderr, run, options):

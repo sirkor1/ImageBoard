@@ -229,7 +229,13 @@ class ActionsTests(unittest.TestCase):
         self.assertEqual(reconcile.review_files(before, files), [])
         self.assertNotEqual(actions.baseline(files), actions.baseline(before))
         before["infrastructure/access/access.py"]["sha256"] = "2"*64
-        self.assertEqual(reconcile.review_files(before, files), ["infrastructure/access/access.py"])
+        before[".github/workflows/check-access.yml"] = dict(unit="pipeline", nodes=[], sha256="3"*64)
+        before["infrastructure/access/controller.ssh.example"] = dict(unit="transport", nodes=[], sha256="4"*64)
+        self.assertEqual(reconcile.review_files(before, files), [])
+        self.assertEqual(actions.deferred_monitoring(before, files), [])
+        before["infrastructure/access/access.py"]["nodes"] = [DB]
+        with self.assertRaisesRegex(Blocked, "review_removed_or_reassigned"):
+            actions.deferred_monitoring(before, files)
 
     def test_baseline_rejects_unsupported_changes(self):
         files = build()

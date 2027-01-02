@@ -10,14 +10,32 @@ PEERS = {
 }
 
 
+def validate_wireguard(value):
+    if not re.fullmatch(r"[a-zA-Z0-9+/]{43}=", value):
+        raise ValueError("Неверный формат ключа WireGuard")
+    raw = base64.b64decode(value, validate=True)
+    if base64.b64encode(raw).decode() != value or not any(raw):
+        raise ValueError("Неверный ключ WireGuard")
+
+
+def validate_ssh(value):
+    if not re.fullmatch(r"ssh-ed25519 [a-zA-Z0-9+/]{68}", value) or not base64.b64decode(
+            value.split()[1], validate=True).startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20"):
+        raise ValueError("Неверный ключ SSH")
+
+
 def render(keys):
-    if not keys or not isinstance(keys, dict) or set(keys) - PEERS.keys():
+    if not isinstance(keys, dict) or keys.keys() != PEERS.keys():
         raise ValueError("Неизвестный профиль")
-    seen = set()
-    files = {"peers.conf": "", "sshd.conf": ""}
-    for scope, (address, user) in PEERS.items():
-        # Закрываем вход и для отключённых профилей.
-        files["sshd.conf"] += f"""
+    scope = "staging"
+    address, user = PEERS[scope]
+    entry = keys[scope]
+    if not isinstance(entry, dict) or set(entry) != {"wireguard", "ssh"}:
+        raise ValueError("Нужны только открытые ключи")
+    wg, ssh = entry["wireguard"], entry["ssh"]
+    validate_wireguard(wg)
+    validate_ssh(ssh)
+    config = f"""
 Match Address {address}
     AllowUsers {user}
     AuthenticationMethods publickey
@@ -29,26 +47,9 @@ Match Address {address}
     PermitUserRC no
     ForceCommand /opt/imageboard/current/infrastructure/access/entry.sh {scope}
 """
-        files[scope] = ""
-        if scope not in keys:
-            continue
-        entry = keys[scope]
-        if set(entry) != {"wireguard", "ssh"}:
-            raise ValueError("Нужны только открытые ключи")
-        wg, ssh = entry["wireguard"], entry["ssh"]
-        if (wg in seen or ssh in seen or not re.fullmatch(r"[a-zA-Z0-9+/]{43}=", wg)
-                or not re.fullmatch(r"ssh-ed25519 [a-zA-Z0-9+/]{68}", ssh)):
-            raise ValueError("Неверный формат или повтор ключа")
-        raw = base64.b64decode(wg, validate=True)
-        if base64.b64encode(raw).decode() != wg or not any(raw):
-            raise ValueError("Неверный ключ WireGuard")
-        if not base64.b64decode(ssh.split()[1], validate=True).startswith(
-                b"\0\0\0\x0bssh-ed25519\0\0\0\x20"):
-            raise ValueError("Неверный тип SSH-ключа")
-        seen.update((wg, ssh))
-        files["peers.conf"] += f"\n[Peer]\nPublicKey = {wg}\nAllowedIPs = {address}/32\n"
-        files[scope] = f'from="{address}",restrict {ssh}\n'
-    return files
+    return {"sshd.conf": config,
+            "peers.conf": f"\n[Peer]\nPublicKey = {wg}\nAllowedIPs = {address}/32\n",
+            scope: f'from="{address}",restrict {ssh}\n'}
 
 
 if __name__ == "__main__":

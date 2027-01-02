@@ -180,7 +180,9 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(policy["queue"], "max", path.name)
                     groups.append(path.stem)
         self.assertCountEqual(groups, ["create-release", "publish-release", "rollback",
-                                       "schema-approval", "infrastructure", "install"])
+                                       "schema-approval", "infrastructure", "install", "release-status"])
+        status = yaml.load((WORKFLOWS / "release-status.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(status["concurrency"], {"group": "imageboard-staging", "queue": "max"})
 
     def test_exact_profiles_and_single_manual_decision(self):
         def read(name):

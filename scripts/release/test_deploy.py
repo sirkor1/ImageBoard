@@ -76,6 +76,15 @@ class Deploy(unittest.TestCase):
             wait.assert_not_called()
             run.assert_not_called()
 
+    def test_similar_temporary_path_cannot_enable_rehearsal(self):
+        from postgres import is_rehearsal, rehearsal_directory
+        with rehearsal_directory() as root, tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as folder:
+            self.assertTrue(is_rehearsal(root))
+            with self.assertRaises(ValueError):
+                is_rehearsal(Path(folder))
+        with self.assertRaises(ValueError):
+            is_rehearsal(root)
+
     def test_unknown_profile_cannot_use_local_http_tls_or_run_migrator(self):
         from deploy import api_connection, checked_config
         with tempfile.TemporaryDirectory() as folder, patch("schema.subprocess.run") as run:

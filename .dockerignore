@@ -10,6 +10,7 @@
 !frontend/web/package*.json
 !frontend/web/tsconfig.json
 !frontend/web/next.config.ts
+!frontend/web/instrumentation.ts
 **/bin
 **/obj
 **/.env*

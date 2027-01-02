@@ -91,15 +91,23 @@ def select(api, run_id, attempt, *, fetch=None):
     items = {a["name"]: a for a in response["artifacts"]}
     require(len(items) == response["total_count"] and name in items, "Не найден однозначный комплект")
     suffix = "-" + str(run["run_attempt"])
-    names = [name, "stand-" + run["head_sha"] + suffix] + [
-        s + "-results" + suffix for s in ("dotnet", "java-http", "web")]
-    require(all(k in items and items[k]["expired"] is False and items[k]["size_in_bytes"] > 0
-                and items[k]["workflow_run"]["id"] == run["id"]
-                and items[k]["workflow_run"]["head_sha"] == run["head_sha"]
-                and re.fullmatch("sha256:[0-9a-f]{64}", items[k]["digest"]) for k in names),
-            "Истёк срок хранения или нет обязательного отчёта")
+    names = [name, "stand-" + run["head_sha"] + suffix]
+
+    def check_artifacts(required):
+        require(all(k in items and items[k]["expired"] is False and items[k]["size_in_bytes"] > 0
+                    and items[k]["workflow_run"]["id"] == run["id"]
+                    and items[k]["workflow_run"]["head_sha"] == run["head_sha"]
+                    and re.fullmatch("sha256:[0-9a-f]{64}", items[k]["digest"]) for k in required),
+                "Истёк срок хранения или нет обязательного отчёта")
+
+    check_artifacts(names)
     meta = items[name]
-    return unpack(meta, (fetch or download)(number(meta["id"])), run), meta, min(items[k]["expires_at"] for k in names)
+    record = unpack(meta, (fetch or download)(number(meta["id"])), run)
+    if record["format"] == 1:
+        extra = [s + "-results" + suffix for s in ("dotnet", "java-http", "web")]
+        check_artifacts(extra)
+        names.extend(extra)
+    return record, meta, min(items[k]["expires_at"] for k in names)
 
 
 def latest(api, *, initial=False):

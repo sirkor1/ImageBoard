@@ -12,18 +12,23 @@ from manifest import ROOT
 
 
 class Source:
-    def __init__(self, images, sha, *, previous=None, run=19):
-        self.run = dict(id=run, run_attempt=2, head_sha=sha, head_branch="main", event="push",
+    def __init__(self, images, sha, *, previous=None, run=19, pr=None):
+        attempt = 1 if pr else 2
+        self.run = dict(id=run, run_attempt=attempt, head_sha=sha, head_branch="main", event="push",
                         path=build_record.WORKFLOW, status="completed", conclusion="success",
                         repository=dict(full_name=build_record.REPO, id=build_record.REPO_ID),
                         head_repository=dict(id=build_record.REPO_ID))
         catalog = json.loads((ROOT / "infrastructure/release/migrations.json").read_text())
-        receipts = [f"{group}:{sha}:{run}:2" for group in build_record.GROUPS]
+        groups = build_record.MAIN if pr else build_record.GROUPS
+        receipts = [f"{group}:{sha}:{run}:{attempt}" for group in groups]
         with patch.object(build_record, "catalog", return_value=catalog):
-            record = build_record.make_record(self.run, dict(images=images, sha=sha), receipts)
+            record = build_record.make_record(self.run, dict(images=images, sha=sha), receipts, pr=pr)
         self.files = {}
         self.artifacts = []
-        for name in ("build-" + sha, "stand-" + sha, "dotnet-results", "web-results", "java-http-results"):
+        names = ["build-" + sha, "stand-" + sha]
+        if not pr:
+            names.extend(["dotnet-results", "web-results", "java-http-results"])
+        for name in names:
             key = len(self.artifacts) + 71
             buffer = BytesIO()
             with ZipFile(buffer, "w") as archive:
@@ -33,7 +38,7 @@ class Source:
                     archive.writestr("report", "ok")
             raw = buffer.getvalue()
             self.files[f"actions/artifacts/{key}/zip"] = raw
-            self.artifacts.append(dict(name=name + "-2", id=key, expired=False, size_in_bytes=len(raw),
+            self.artifacts.append(dict(name=f"{name}-{attempt}", id=key, expired=False, size_in_bytes=len(raw),
                                        digest="sha256:" + hashlib.sha256(raw).hexdigest(),
                                        workflow_run=dict(id=run, head_sha=sha), expires_at="2099-01-01T00:00:00Z"))
         self.refs = {}

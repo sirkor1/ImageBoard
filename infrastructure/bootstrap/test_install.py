@@ -257,6 +257,20 @@ class InstallTests(unittest.TestCase):
                 source.api().bundle("19/2")
             self.assertFalse(source.writes)
 
+    def test_install_pr_candidate_needs_stand_but_no_duplicate_reports(self):
+        from lab.build_source import Source
+        from test_build_record import evidence, fixture
+
+        _, images, _ = fixture()
+        source = Source(images["images"], images["sha"], pr=evidence())
+        self.assertEqual([a["name"] for a in source.artifacts],
+                         [f"{kind}-{'a'*40}-1" for kind in ("build", "stand")])
+        self.assertEqual(source.api().bundle("19/1")[0]["images"], images["images"])
+        source.artifacts.pop()
+        with self.assertRaises(Blocked):
+            source.api().bundle("19/1")
+        self.assertFalse(source.writes)
+
     def test_occupied_number_or_changed_base(self):
         source = self.source("v1.2.2")
         source.refs["heads/release-candidates/v1.2.3"] = "3"*40

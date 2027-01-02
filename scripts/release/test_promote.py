@@ -6,11 +6,40 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from build_record import make_record
-from test_build_record import fixture
+from test_build_record import evidence, fixture
 import promote
 
 
 class PromotionTests(unittest.TestCase):
+    def test_select_requires_reports_of_the_recorded_mode_and_attempt(self):
+        for attempt, pr in ((1, evidence()), (1, None), (2, None)):
+            run, images, receipts = fixture(attempt=attempt)
+            record = make_record(run, images, receipts[-2:] if pr else receipts, pr=pr)
+            stream = io.BytesIO()
+            with ZipFile(stream, "w") as archive:
+                archive.writestr("build.json", json.dumps(record))
+            raw = stream.getvalue()
+            names = ["build-" + run["head_sha"], "stand-" + run["head_sha"]]
+            if not pr:
+                names.extend(["java-http-results", "web-results", "dotnet-results"])
+            items = [dict(name=f"{name}-{attempt}", id=i, expired=False, expires_at=f"2027-01-0{i}",
+                          workflow_run=dict(id=11, head_sha=run["head_sha"]), size_in_bytes=len(raw),
+                          digest="sha256:" + hashlib.sha256(raw).hexdigest()) for i, name in enumerate(names, 1)]
+            api = Mock()
+            api.request.side_effect = {f"actions/runs/11/attempts/{attempt}": run,
+                                       "actions/runs/11/artifacts?per_page=100":
+                                           dict(total_count=len(items), artifacts=items)}.__getitem__
+
+            def choose():
+                return promote.select(api, 11, attempt, fetch={1: raw}.__getitem__)
+
+            self.assertEqual(choose(), (record, items[0], "2027-01-01"))
+            for item in items[1:]:
+                for bad in (dict(expired=True), dict(size_in_bytes=0), dict(name=item["name"] + "2"),
+                            dict(workflow_run=dict(id=20, head_sha=run["head_sha"]))):
+                    with patch.dict(item, bad), self.assertRaises(ValueError):
+                        choose()
+
     def test_configuration_only_binds_the_main_sha_without_a_build(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

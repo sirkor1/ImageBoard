@@ -22,13 +22,18 @@ groups:
       - alert: BackupFailed
         expr: imageboard_backup_last_run_success == 0
       - alert: BackupAtRisk
-        expr: (time() - imageboard_backup_last_success_seconds >= 82800) and (time() - imageboard_backup_last_success_seconds <= 86400)
+        expr: |
+          (time() - imageboard_backup_last_success_seconds >= 82800)
+          and (time() - imageboard_backup_last_success_seconds <= 86400)
+          and (
+            imageboard_backup_last_run_success == 0
+            or imageboard_backup_timer == 0
+            or imageboard_backup_configuration == 0
+          )
       - alert: BackupExpired
         expr: (time() - imageboard_backup_last_success_seconds > 86400) or absent(imageboard_backup_last_success_seconds) or imageboard_backup_present == 0
       - alert: BackupMonitor
         expr: imageboard_backup_timer == 0 or imageboard_backup_configuration == 0 or (time() - imageboard_backup_watch_seconds > 180) or absent(imageboard_backup_watch_seconds)
-      - alert: BackupExternal
-        expr: imageboard_backup_external == 0
       - alert: CertificateExpiry
         expr: imageboard_backup_tls_seconds < 1209600
       - alert: BackupClock

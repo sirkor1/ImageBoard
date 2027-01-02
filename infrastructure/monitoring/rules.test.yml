@@ -92,15 +92,29 @@ tests:
         alertname: BackupExpired
         exp_alerts:
           - exp_labels: {}
+  # Без внешнего получателя. В 24 ч 01 мин копия просрочена, через минуту получена новая.
   - interval: 1m
     input_series:
       - series: imageboard_backup_last_success_seconds
         values: '0+0x1441 86520+0x3'
+      - series: imageboard_backup_last_run_success
+        values: '1+0x1445'
+      - series: imageboard_backup_timer
+        values: '1+0x1445'
+      - series: imageboard_backup_configuration
+        values: '1+0x1445'
+      - series: imageboard_backup_external
+        values: '0+0x1445'
     alert_rule_test:
+      - eval_time: 1m
+        alertname: BackupExternal
+        exp_alerts: []
       - eval_time: 23h
         alertname: BackupAtRisk
-        exp_alerts:
-          - exp_labels: {}
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: BackupAtRisk
+        exp_alerts: []
       - eval_time: 24h
         alertname: BackupExpired
         exp_alerts: []
@@ -111,8 +125,52 @@ tests:
       - eval_time: 24h3m
         alertname: BackupExpired
         exp_alerts: []
+  # В 23 ч последняя попытка неудачна. Спустя минуту отключён таймер, ещё через минуту
+  # всё исправно. В 24 ч нарушена конфигурация. Сбой на другом узле не влияет на mon.
   - interval: 1m
     input_series:
+      - series: 'imageboard_backup_last_success_seconds{instance="mon"}'
+        values: '0+0x1441'
+      - series: 'imageboard_backup_last_run_success{instance="mon"}'
+        values: '0+0x1380 1+0x60'
+      - series: 'imageboard_backup_timer{instance="mon"}'
+        values: '1+0x1380 0 1+0x59'
+      - series: 'imageboard_backup_configuration{instance="mon"}'
+        values: '1+0x1439 0 0'
+      - series: 'imageboard_backup_timer{instance="other"}'
+        values: '0+0x1441'
+    alert_rule_test:
+      - eval_time: 22h59m
+        alertname: BackupAtRisk
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: BackupAtRisk
+        exp_alerts:
+          - exp_labels: {instance: mon}
+      - eval_time: 23h1m
+        alertname: BackupAtRisk
+        exp_alerts:
+          - exp_labels: {instance: mon}
+      - eval_time: 23h2m
+        alertname: BackupAtRisk
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: BackupAtRisk
+        exp_alerts:
+          - exp_labels: {instance: mon}
+      - eval_time: 24h1m
+        alertname: BackupAtRisk
+        exp_alerts: []
+      - eval_time: 24h1m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {instance: mon}
+  - interval: 1m
+    input_series:
+      - series: imageboard_backup_last_success_seconds
+        values: '0+0x3'
+      - series: imageboard_backup_present
+        values: '0 1 1 1'
       - series: imageboard_backup_configuration
         values: '0 1 1 1'
       - series: imageboard_backup_watch_seconds
@@ -122,6 +180,13 @@ tests:
       - series: imageboard_backup_tls_seconds
         values: '200 1500000 1500000'
     alert_rule_test:
+      - eval_time: 0m
+        alertname: BackupExpired
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 1m
+        alertname: BackupExpired
+        exp_alerts: []
       - eval_time: 0m
         alertname: BackupMonitor
         exp_alerts:

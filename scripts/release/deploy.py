@@ -13,7 +13,7 @@ import time
 
 from candidate import VERSION
 from images import validate, verify
-from postgres import CA_PATH, postgres_ca
+from postgres import CA_PATH, is_rehearsal, postgres_ca
 import preview
 from schema import compatible, current, digest, migrate, read, save
 from stand import wait_http
@@ -32,6 +32,7 @@ def locked(root):
 
 
 def api_connection(root):
+    local = is_rehearsal(root)
     # Единственный адрес БД для API и мигратора. Пароль остаётся в отдельном файле.
     secret = (root / "api.env").read_text(encoding="utf-8").splitlines()
     if not secret or not re.fullmatch(r"PGPASSWORD=.+", secret[0]) or secret[1:] not in (
@@ -43,7 +44,7 @@ def api_connection(root):
     pattern = (r"IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:[^@/?#]+@([a-zA-Z0-9.-]+)"
                r"(?::([0-9]+))?/([a-zA-Z0-9_]+)\?sslmode=(verify-full|disable)")
     match = re.fullmatch(pattern, candidates[0]) if len(candidates) == 1 else None
-    if not match or (match[4] == "disable" and root.name in ("staging", "production")):
+    if not match or (match[4] == "disable" and not local):
         raise ValueError("Недопустимый адрес БД или режим TLS")
     mode = "VerifyFull" if match[4] == "verify-full" else "Disable"
     return (f"Host={match[1]};Port={match[2] or 5432};Database={match[3]};"
@@ -88,10 +89,11 @@ def actual(root, data):
 
 
 def checked_config(root):
+    rehearsal = is_rehearsal(root)
     config = read(root / "config.json")
     login = config["login"]
     # HTTP разрешён только на одноразовом локальном стенде.
-    local = root.name not in ("staging", "production") and re.fullmatch(
+    local = rehearsal and re.fullmatch(
         r"http://127\.0\.0\.1:[0-9]+/login", login)
     if not local and not re.fullmatch(r"https://(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]+(?::[0-9]+)?/login", login):
         raise ValueError("Проверьте внешний адрес входа HTTPS")

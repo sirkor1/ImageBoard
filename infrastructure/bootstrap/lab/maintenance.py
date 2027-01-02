@@ -110,12 +110,25 @@ def old_stand(profile):
 def legacy_controller(original, folder):
     """Формат обработчика, Match Address и фильтр restrict до DVP-157."""
     import base64
-    import runpy
     import yaml
     assert ROOT.is_relative_to(Path("/tmp")) and Path("/.dockerenv").exists()
     policy = run.read_yaml(folder / "adoption.yml")
-    render = runpy.run_path(str(ROOT / "infrastructure/access/access.py"))["render"]
-    old = render({"infra-plan": policy["peers"]["ib_plan"], "infra-apply": policy["peers"]["ib_apply"]})
+    # Снимок прежней установки только для проверки перехода, вне генератора рабочих ключей.
+    old = {"sshd.conf": ""}
+    for name, user, address in (("infra-plan", "ib_plan", "10.20.0.5"), ("infra-apply", "ib_apply", "10.20.0.6")):
+        old[name] = f'from="{address}",restrict ' + policy["peers"][user]["ssh"] + "\n"
+        old["sshd.conf"] += f"""
+Match Address {address}
+    AllowUsers ib_control
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/imageboard/access/{name}
+    AuthorizedKeysCommand none
+    TrustedUserCAKeys none
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+    ForceCommand /opt/imageboard/current/infrastructure/access/entry.sh {name}
+"""
     payload = base64.b64encode(json.dumps(old).encode()).decode()
     with connected(original) as machines:
         for node in machines:
@@ -245,6 +258,8 @@ def resume_adoption(original, folder, old):
                 inspect(db, "docker rm -f legacy-forward", "cleanup")
         jobs.pristine(context=context)
     assert before == (snapshot(original), keys())
+    from lab import status_trial
+    status_trial.exercise()
 
 
 def refusals(profile):

@@ -10,6 +10,8 @@
 
 ## Приёмка проекта CI/CD
 
+Для [DVP-218](adr/0014-direct-infrastructure.md) выполните [автономные проверки](../infrastructure/access/README.md#проверка-без-vps), `./infrastructure/bootstrap/Test.ps1` и на изолированных ВМ `./infrastructure/bootstrap/Test-VM.ps1 -Reconcile`. В Infrastructure проверьте plan и apply на demo, отказ при снятом допуске, неизвестном режиме и передаче старых полей. План без записи не должен запрашивать решение владельца. В Release Status проверьте пустой и числовой run_id, отсутствие установленной версии, отказ VPN и ошибку ключа SSH. При смене манифеста допускается исчезновение только известных входов без назначения на узлы. Не запускайте нагрузку через demo.
+
 Для DVP-189 в [проверках workflow](../infrastructure/ansible/test_workflows.py) сверьте единственный прогон тестов выпуска в PR и при полном повторе main. Он входит в check-infrastructure. В Infrastructure чтение работает без сборки, а для записи требуется успешный Build Candidate того же SHA. В ручном Run Tests с группой docs или all его выполняет docs. Новый коммит отменяет CI только своего PR.
 
 Для [DVP-211](specifications/0024-release.md#сборка-main) проверьте [допуск](../scripts/release/test_build_record.py), [выбор](../scripts/release/test_promote.py) и [Install](../infrastructure/bootstrap/test_install.py). Сверьте отказ при чужом workflow, другой базе SQL, несовпадении дерева, пропуске verify и смешивании попыток. На [временном стенде](specifications/0024-release.md#временный-стенд) после двух тестов Chromium нужны 500 и одна строка WebProxyFailed. Проверьте отсутствие маркера в сохранённых журналах.

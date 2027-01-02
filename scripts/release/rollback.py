@@ -178,7 +178,7 @@ def perform(root, data, repository, run, *, failed_run=None):
 if __name__ == "__main__":
     require_main(os.environ["GITHUB_REF"])
     target = os.environ["TARGET"]
-    if target not in ("staging", "production"):
+    if target != "staging":
         raise ValueError("Неизвестное окружение")
     root = Path("/srv/imageboard") / target
     repo = os.environ["GITHUB_REPOSITORY"]

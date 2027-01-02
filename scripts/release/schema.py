@@ -10,7 +10,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from postgres import check_migration_tls, postgres_ca
+from postgres import check_migration_tls, is_rehearsal, postgres_ca
 
 
 def digest(value):
@@ -362,6 +362,7 @@ def review(root, msg):
 
 
 def migrate(root, data, *, reviewed_schema=None, first_install=False):
+    rehearsal = is_rehearsal(root)
     image = data["images"]["migrator"]
     target = data["schema"]
     if target != (catalog() if reviewed_schema is None else reviewed_schema):
@@ -398,7 +399,7 @@ def migrate(root, data, *, reviewed_schema=None, first_install=False):
         incident["plan"] = read(pending_release)["plan"]
     proof = None
     if not first_install and any(target[k]["risk"] == "breaking" for k in pending):
-        if root.name in ("staging", "production"):
+        if not rehearsal:
             path = state / "schema-request.json"
             ensure(root.name == "staging" and pending_release.exists() and path.exists())
             job = read(path)

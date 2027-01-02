@@ -16,15 +16,16 @@ class Identity(unittest.TestCase):
         cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     def setUp(self):
-        self.command = dict(run="42", sha="a"*40, attempt="2", action="database",
-                            role="database", plan="b"*64, operation="infrastructure", target="demo")
+        self.command = dict(run="42", sha="a"*40, attempt="2", node="DB-01",
+                            plan="b"*64, operation="grant", target="demo")
         self.claims = dict(workflow_sha="a"*40, environment="infra-apply", run_id="42", run_attempt="2", sha="a"*40,
                            repository="sirkor1/ImageBoard", repository_id="1511668061",
                            runner_environment="github-hosted", event_name="workflow_dispatch",
                            ref="refs/heads/main", workflow_ref="sirkor1/ImageBoard/.github/workflows/"
                            "infrastructure.yml@refs/heads/main", iss="https://token.actions.githubusercontent.com",
                            exp=int(time.time())+120, iat=int(time.time())-1, nbf=int(time.time())-1,
-                           aud=audience(self.command))
+                           job_workflow_ref="sirkor1/ImageBoard/.github/workflows/direct-ansible.yml@refs/heads/main",
+                           job_workflow_sha=self.command["sha"], aud=audience(self.command))
 
     def submit(self, override=None, cmd=None, key=None):
         token = jwt.encode(dict(self.claims, **(override or {})), self.key, algorithm="RS256")
@@ -55,6 +56,11 @@ class Identity(unittest.TestCase):
     def test_foreign_reusable_workflow_is_not_a_direct_job(self):
         with self.assertRaises(ValueError):
             self.submit(dict(job_workflow_ref="other", job_workflow_sha=self.command["sha"]))
+
+    def test_retired_operation_is_rejected_even_with_matching_claims(self):
+        old = dict(self.command, operation="infrastructure")
+        with self.assertRaises(ValueError):
+            self.submit(dict(aud=audience(old)), old)
 
     def test_correct_job(self):
         self.submit()

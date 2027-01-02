@@ -2,26 +2,12 @@ name: Infrastructure
 on:
   workflow_dispatch:
     inputs:
-      target:
+      mode:
+        description: Сверить три узла demo или применить изменения после подтверждения плана
         type: choice
-        options: [demo, load-test]
+        options: [plan, apply]
         required: true
-      apply:
-        description: Применить согласованный план трёх узлов после подтверждения в approval
-        type: boolean
-        default: false
-      role:
-        type: choice
-        options: [all, application, database, monitoring]
-        required: true
-      operation:
-        type: choice
-        options: [reconcile, address, bootstrap, restrict, maintain, database, application, monitoring, backup]
-        required: true
-      plan:
-        type: string
-        description: Оставить пустым для плана или указать согласованную контрольную сумму
-        required: false
+        default: plan
 
 permissions:
   contents: read
@@ -40,20 +26,16 @@ jobs:
         env:
           DIRECT: ${{ vars.IMAGEBOARD_DIRECT_ANSIBLE }}
           CHANGE: ${{ vars.IMAGEBOARD_APPROVED_CHANGE }}
-          TARGET: ${{ inputs.target }}
-          OPERATION: ${{ inputs.operation }}
-          ROLE: ${{ inputs.role }}
-          APPROVE: ${{ inputs.apply }}
-          LEGACY_PLAN: ${{ inputs.plan }}
+          INPUTS: ${{ toJSON(github.event.inputs) }}
         run: |
-          test "$GITHUB_REF/$GITHUB_REF_PROTECTED/$CHANGE" = refs/heads/main/true/DVP-138
-          if [[ "$DIRECT" == true ]]; then
-            [[ "$TARGET" == demo && "$OPERATION" == reconcile && "$ROLE" == all && -z "$LEGACY_PLAN" ]]
-          else
-            [[ "$OPERATION" != reconcile && "$ROLE" != all && "$APPROVE" != true ]]
-          fi
+          test "$GITHUB_REF/$GITHUB_REF_PROTECTED/$CHANGE/$DIRECT" = refs/heads/main/true/DVP-138/true
+          python3 - <<'PY'
+          import json, os
+          if json.loads(os.environ["INPUTS"]) not in ({"mode": "plan"}, {"mode": "apply"}):
+              raise SystemExit("Для Reconcile на demo выберите plan или apply без прежних параметров")
+          PY
       - name: Перед изменениями проверить результат Build Candidate для этой ревизии
-        if: inputs.apply || inputs.plan != ''
+        if: inputs.mode == 'apply'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -65,7 +47,6 @@ jobs:
 
   inspect:
     needs: validate
-    if: inputs.operation == 'reconcile'
     permissions:
       contents: read
       id-token: write
@@ -76,7 +57,7 @@ jobs:
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: infrastructure
-      target: ${{ inputs.target }}
+      target: demo
       apply: false
 
   approve:
@@ -84,7 +65,7 @@ jobs:
     needs: inspect
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.apply &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true' && inputs.mode == 'apply' &&
       needs.inspect.outputs.changed == 'true' && needs.inspect.outputs.fingerprint != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -117,74 +98,6 @@ jobs:
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     with:
       caller: infrastructure
-      target: ${{ inputs.target }}
+      target: demo
       apply: true
       approved: ${{ needs.inspect.outputs.fingerprint }}
-
-  approve-control:
-    name: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
-    needs: validate
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' &&
-      inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply && inputs.plan != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: approval
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Проверить решение владельца
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IB_ENVIRONMENT: staging
-          IB_DECISION: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
-        run: python3 -B scripts/release/approval.py operation
-
-  control:
-    needs: [validate, approve-control]
-    if: >-
-      !cancelled() && needs.validate.result == 'success' &&
-      ((inputs.plan == '' && needs.approve-control.result == 'skipped') ||
-       (inputs.plan != '' && needs.approve-control.result == 'success')) &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DIRECT_ANSIBLE != 'true' &&
-      inputs.operation != 'reconcile' && inputs.role != 'all' && !inputs.apply
-    runs-on: ubuntu-24.04
-    environment: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Сверить подтверждение операции и срок
-        if: inputs.plan != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IB_ENVIRONMENT: staging
-          IB_DECISION: control-approved-${{ inputs.target }}-${{ inputs.role }}-${{ inputs.operation }}-${{ inputs.plan }}
-        run: python3 -B scripts/release/approval.py check-operation
-      - uses: ./.github/actions/wireguard
-        with:
-          scope: ${{ inputs.plan == '' && 'infra-plan' || 'infra-apply' }}
-          operation: infrastructure
-          endpoint: ${{ vars.WG_ENDPOINT }}
-          server: ${{ vars.WG_SERVER_PUBLIC_KEY }}
-          host: ${{ vars.SSH_HOST_PUBLIC_KEY }}
-          wg-key: ${{ secrets.WIREGUARD_PRIVATE_KEY }}
-          ssh-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-        env:
-          TARGET: ${{ inputs.target }}
-          ROLE: ${{ inputs.role }}
-          ACTION: ${{ inputs.operation }}
-          PLAN: ${{ inputs.plan }}

@@ -68,6 +68,12 @@ class Gate(unittest.TestCase):
         import identity
         with self.assertRaises(ValueError):
             identity.decision_name(dict(operation="install", request="f"*64), "create-release")
+        for plan in ("", "b"*64):
+            with self.assertRaises(ValueError):
+                identity.decision_name(dict(operation="infrastructure", target="demo", role="database",
+                                            action="backup", plan=plan), "infrastructure")
+        with self.assertRaises(ValueError):
+            approval.operation_workflow("control-approved-demo-database-backup-"+"b"*64)
         cases = [
             ("install", dict(operation="install", request="f"*64), "install-approved-"+"f"*64),
             ("rollback", dict(operation="rollback", version="v1.0.2"), "rollback-approved-v1.0.2-0"),
@@ -76,8 +82,6 @@ class Gate(unittest.TestCase):
             ("schema-approval", dict(operation="schema", action="hold", version="v1.0.2", checksum="a"*64),
              "schema-approved-hold-v1.0.2-"+"a"*64),
             ("infrastructure", dict(operation="grant", plan="b"*64), "infra-approved-"+"b"*64),
-            ("infrastructure", dict(operation="infrastructure", target="demo", role="database", action="backup",
-                                    plan="b"*64), "control-approved-demo-database-backup-"+"b"*64),
         ]
         for workflow, command, name in cases:
             with self.subTest(operation=name), patch("identity.urlopen") as get, \

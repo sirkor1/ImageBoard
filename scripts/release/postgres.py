@@ -1,10 +1,27 @@
 """Подключение контейнеров выпуска к PostgreSQL с проверкой имени сервера."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import os
 import re
 import ssl
+import tempfile
+from pathlib import Path
 
 CA_PATH = "/run/pg-ca.pem"
+_REHEARSAL = ContextVar("rehearsal", default=None)
+
+
+@contextmanager
+def rehearsal_directory():
+    """Выдать исключение только для нового каталога на время локальной репетиции."""
+    with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as folder:
+        root = Path(folder)
+        token = _REHEARSAL.set(root)
+        try:
+            yield root
+        finally:
+            _REHEARSAL.reset(token)
 
 
 def postgres_ca(root):
@@ -31,8 +48,17 @@ def postgres_ca(root):
     return path.resolve()
 
 
+def is_rehearsal(root):
+    """Исключения TLS разрешены только временному каталогу из rehearse.sandbox."""
+    if root.name == "staging":
+        return False
+    if root == _REHEARSAL.get() and not root.is_symlink():
+        return True
+    raise ValueError("Неизвестное окружение выпуска")
+
+
 def check_migration_tls(root):
-    if root.name not in ("staging", "production"):
+    if is_rehearsal(root):
         return
     for line in (root / "roles.env").read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):

@@ -29,6 +29,12 @@
       ansible.builtin.assert:
         that:
           - target in ['demo', 'load-test']
+          # До первого подключения проверяем весь выбор, включая следующие партии serial.
+          - >-
+            target != 'load-test' or
+            operation in ['address', 'restrict', 'bootstrap', 'maintain'] or
+            (operation in ['application', 'monitoring'] and ansible_play_hosts_all == groups.application) or
+            (operation == 'database' and ansible_play_hosts_all == groups.database)
           - change_approved | default(false) | bool
           - not profile.domain.endswith('.example.org')
     - name: Обслужить задания по отдельному плану владельца без замены ключей

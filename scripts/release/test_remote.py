@@ -54,7 +54,6 @@ class Remote(unittest.TestCase):
                 patch.object(remote, "authenticate"), \
                 patch.object(remote, "public"), patch.object(remote, "check_run"), \
                 patch.object(remote, "rollback") as rollback, patch.object(remote, "receipt") as receipt, \
-                patch.object(remote, "control") as control, \
                 patch.object(remote, "INSTALLED", Path("/opt/imageboard") / pinned):
             root = Path(folder) / "staging"
             root.mkdir()
@@ -70,15 +69,6 @@ class Remote(unittest.TestCase):
                 remote.dispatch("staging", dict(msg, operation="proof", caller="create-release"))
             rollback.assert_called_once()
             receipt.assert_called_once()
-            for scope in ("infra-plan", "infra-apply"):
-                infra = dict(msg, operation="infrastructure")
-                with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""]), \
-                        self.assertRaisesRegex(ValueError, "ревиз"):
-                    remote.dispatch(scope, infra)
-                control.assert_not_called()
-            with patch("remote.subprocess.check_output", side_effect=[pinned+"\n", ""]):
-                remote.dispatch("infra-plan", dict(infra, sha=pinned))
-            control.assert_called_once()
 
     def test_scope_binds_peer_command_and_request(self):
         data = request()
@@ -96,22 +86,20 @@ class Remote(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote.parse("staging", "imageboard", io.BytesIO(value))
 
-    def test_rollback_and_infra_are_disjoint(self):
+    def test_reject_retired_peers_and_controller_even_with_valid_fields(self):
         common = dict(oidc="test", sha="a"*40, run="42", attempt="1")
-        msg = dict(common, operation="rollback", target="production", version="v0.1.0")
-        self.assertEqual(remote.parse("production", "imageboard", encoded(msg)), msg)
-        with self.assertRaises(ValueError):
-            remote.parse("production", "imageboard", encoded(dict(msg, version="../bad")))
-        msg = dict(common, operation="infrastructure", target="demo", role="database",
-                   action="backup", plan="")
-        self.assertEqual(remote.parse("infra-plan", "imageboard", encoded(msg)), msg)
-        with self.assertRaises(ValueError):
-            remote.parse("infra-apply", "imageboard", encoded(msg))
-        msg["plan"] = "b"*64
-        self.assertEqual(remote.parse("infra-apply", "imageboard", encoded(msg)), msg)
-        for scope in ["infra-plan", "staging"]:
-            with self.assertRaises(ValueError):
+        for scope in ("production", "other", "infra-plan", "infra-apply"):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                msg = dict(common, operation="rollback", target=scope, version="v0.1.0")
                 remote.parse(scope, "imageboard", encoded(msg))
+            with patch.dict(os.environ, SSH_ORIGINAL_COMMAND="imageboard-check"), self.assertRaises(ValueError):
+                remote.main(scope)
+        for scope, plan in (("infra-plan", ""), ("infra-apply", "b"*64), ("staging", "")):
+            for target in ("demo", "load-test"):
+                msg = dict(common, operation="infrastructure", target=target, role="database",
+                           action="backup", plan=plan)
+                with self.assertRaises(ValueError):
+                    remote.parse(scope, "imageboard", encoded(msg))
 
     def test_only_active_main_dispatch_of_the_right_workflow(self):
         run = dict(id=123, head_sha="a"*40, head_branch="main", event="workflow_dispatch",
@@ -132,10 +120,10 @@ class Remote(unittest.TestCase):
                 remote.parse("staging", "imageboard", encoded(msg))
 
     @unittest.skipIf(os.name == "nt", "flock используется на Linux")
-    def test_control_and_release_contend_on_staging(self):
+    def test_commands_contend_on_staging(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "staging").mkdir()
             with locked(root / "staging"), self.assertRaises(BlockingIOError):
-                with remote.operation_lock(root, "infra-apply"):
+                with remote.operation_lock(root, "staging"):
                     self.fail("Одновременный доступ к стенду")

@@ -24,9 +24,7 @@ def operation_workflow(decision):
             ("publish-approved-" + version, "publish-release"),
             ("rollback-approved-" + version + "-(0|[1-9][0-9]{0,19})", "rollback"),
             ("schema-approved-(approve|hold|cancel|reconcile)-" + version + "-" + digest, "schema-approval"),
-            ("infra-approved-" + digest, "infrastructure"),
-            ("control-approved-(demo|load-test)-(application|database|monitoring)-"
-             "(address|bootstrap|restrict|maintain|database|application|monitoring|backup)-" + digest, "infrastructure")):
+            ("infra-approved-" + digest, "infrastructure")):
         if re.fullmatch(pattern, decision):
             return workflow
     raise ValueError("Неизвестный план операции")

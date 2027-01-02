@@ -22,12 +22,14 @@ class Access(unittest.TestCase):
                 render(invalid)
 
     def test_server_fixes_scopes_and_no_private_key_is_rendered(self):
-        files = render({"staging": keys(2), "infra-plan": keys(3)})
+        for scope in ("production", "infra-plan", "infra-apply"):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                render({scope: keys(3)})
+        files = render({"staging": keys(2)})
+        self.assertEqual(set(files), {"peers.conf", "sshd.conf", "staging"})
         self.assertIn("AllowedIPs = 10.20.0.3/32", files["peers.conf"])
-        self.assertIn("AllowedIPs = 10.20.0.5/32", files["peers.conf"])
         self.assertNotIn("PrivateKey", files["peers.conf"])
-        self.assertNotIn("ib_control", files["staging"])
-        self.assertNotIn(keys(3)["ssh"], files["staging"])
-        self.assertNotIn(keys(2)["ssh"], files["infra-plan"])
-        self.assertEqual(files["production"], "")
-        self.assertEqual(files["infra-apply"], "")
+        self.assertIn("ForceCommand /opt/imageboard/current/infrastructure/access/entry.sh staging",
+                      files["sshd.conf"])
+        self.assertNotIn("ib_control", files["sshd.conf"])
+        self.assertIn("restrict ", files["staging"])

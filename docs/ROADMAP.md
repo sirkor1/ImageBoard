@@ -35,6 +35,8 @@
 
 В [DVP-104](https://sirkor.atlassian.net/browse/DVP-104) веб-клиент проверяет владельца черновиков и восстанавливает фокус после навигации. API проверяет ожидаемого автора до создания поста и сообщества. В PR добавлена отдельная [проверка Web](specifications/0004-github-actions.md). [Измерения и решения](audits/dvp-104/README.md) · [План](superpowers/plans/2026-12-27-dvp-104.md).
 
+В [DVP-218](https://sirkor.atlassian.net/browse/DVP-218) для [Infrastructure](adr/0014-direct-infrastructure.md) оставлены прямой план и применение на demo. Диагностика подключения перенесена в Release Status. Изменения на действующих узлах и отзыв старых ключей требуют отдельного допуска.
+
 В [DVP-208](https://sirkor.atlassian.net/browse/DVP-208) [Java HTTP](specifications/0007-java-tests.md) входит в [семь обязательных групп PR](specifications/0027-cicd-operations.md#проверка-pr-и-полномочий). Ручной запуск доступен через Run Tests. Gatling запускается отдельно.
 
 В [DVP-211](https://sirkor.atlassian.net/browse/DVP-211) [сборка main](specifications/0024-release.md#сборка-main) сверяет попытку PR и проверяет журнал собранного Web при отказе API. На локальном стенде проверены три образа, Chromium и повтор SQL. [Замеры](superpowers/plans/2027-01-02-dvp-211.md) новой сборки и полного повтора на GitHub остаются до приёмки после слияния.

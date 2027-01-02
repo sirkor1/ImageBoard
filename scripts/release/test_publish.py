@@ -100,11 +100,11 @@ class Publish(unittest.TestCase):
         with patch("deploy.read", return_value={"apiPort": 8080, "login": "https://example.org/login"}), \
                 patch("deploy.actual", return_value={}), patch("deploy.wait_http") as wait:
             with self.assertRaises(ValueError):
-                confirm(Path("."), sample(), {"api": "x"})
+                confirm(Path("staging"), sample(), {"api": "x"})
             for failure in ([None, TimeoutError("503")], [None, None, TimeoutError("login")]):
                 wait.side_effect = failure
                 with self.assertRaises(TimeoutError):
-                    confirm(Path("."), sample(), {})
+                    confirm(Path("staging"), sample(), {})
 
     def test_partial_deploy_blocks_stale_publication(self):
         with tempfile.TemporaryDirectory() as folder:

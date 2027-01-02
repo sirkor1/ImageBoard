@@ -70,8 +70,9 @@ python -B infrastructure/access/runner.py
 # Для отрицательной пробы сохраняем тот же туннель до завершения проверок.
 python -B - <<'PY'
 import os, socket, subprocess, sys
+from pathlib import Path
 sys.path.insert(0, "infrastructure/access")
-from runner import transmit
+from runner import ConnectionFailure, transmit
 
 
 def check_ports(argv, **kwargs):
@@ -88,6 +89,21 @@ def check_ports(argv, **kwargs):
 
 
 transmit(os.environ, check_ports)
+
+# Временные ключи действуют только в этой сети. Не печатаем сообщения SSH или адреса.
+other_host = " ".join(Path("/keys/client.pub").read_text().split()[:2])
+own_peer = subprocess.check_output(["wg", "pubkey"], input=os.environ["WIREGUARD_PRIVATE_KEY"], text=True).strip()
+other_peer = subprocess.check_output(["wg", "pubkey"], input=subprocess.check_output(["wg", "genkey"])).decode().strip()
+for changes, expected in ((dict(SSH_HOST_PUBLIC_KEY=other_host), "ssh_host_key"),
+                          (dict(WG_SERVER_PUBLIC_KEY=own_peer), "vpn_unavailable"),
+                          (dict(WG_SERVER_PUBLIC_KEY=other_peer), "vpn_unavailable")):
+    try:
+        transmit(dict(os.environ, **changes))
+    except ConnectionFailure as error:
+        assert str(error) == expected, str(error)
+    else:
+        raise AssertionError("Принят неверный ключ")
+    print("OK", expected)
 PY
 test -z "$(wg show interfaces)"
 echo "WireGuard и SSH: staging подтверждён, интерфейс клиента удалён."

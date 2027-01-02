@@ -60,7 +60,7 @@ class Schema(unittest.TestCase):
 
     def test_migrator_sets_database_limits_for_each_connection(self):
         import schema
-        with tempfile.TemporaryDirectory() as tmp, patch("schema.subprocess.run") as run:
+        with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as tmp, patch("schema.subprocess.run") as run:
             root = Path(tmp)
             schema.save(root / "config.json", {"network": "test"})
             schema.migrator(root, "image", "release")
@@ -79,7 +79,7 @@ class Schema(unittest.TestCase):
 
     def test_incomplete_or_divergent_plan_cannot_start_ddl(self):
         import schema
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as tmp:
             root = Path(tmp)
             (root / "state").mkdir()
             item = dict(risk="expand", file="x.sql")
@@ -119,8 +119,18 @@ class Schema(unittest.TestCase):
             with self.assertRaises(ValueError):
                 require_approval(proof, "x")
 
+    def test_unknown_profile_cannot_use_fixture_approval(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("schema.migrator") as run:
+            for name in ("production", "other", "trial"):
+                root = Path(tmp) / name
+                root.mkdir()
+                (root / "approval.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError, "окружение"):
+                    migrate(root, dict(sample(), schema={}), reviewed_schema={})
+            run.assert_not_called()
+
     def test_partial_ddl_interlocks_rollback_until_reconciled(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as folder:
             root = Path(folder)
             (root / "state").mkdir()
             data = dict(sample(), schema={"users/1": {"risk": "breaking", "file": "change.sql"}})

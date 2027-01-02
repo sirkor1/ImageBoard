@@ -34,28 +34,28 @@ def connection(env):
 
 
 def message(env):
+    if env["SCOPE"] != "staging":
+        raise ValueError("Недопустимый профиль выпуска")
     op = env["OPERATION"]
     data = dict(operation=op, run=env["GITHUB_RUN_ID"], sha=env["GITHUB_SHA"],
                 attempt=env["GITHUB_RUN_ATTEMPT"], target=env["SCOPE"])
     if env.get("IB_PERMIT"):
         data["permit"] = env["IB_PERMIT"]
-    if op == "install" and env["SCOPE"] == "staging":
+    if op == "install":
         data["request"] = env["INSTALL_ID"]
-    elif op == "status" and env["SCOPE"] == "staging" and re.fullmatch(r"[1-9][0-9]{0,19}", env["QUERY"]):
+    elif op == "status" and re.fullmatch(r"(?:[1-9][0-9]{0,19})?", env["QUERY"]):
         data["query"] = env["QUERY"]
-    elif op == "infrastructure":
-        data.update(role=env["ROLE"], action=env["ACTION"], plan=env["PLAN"], target=env["TARGET"])
-    elif op == "schema" and env["SCOPE"] == "staging":
+    elif op == "schema":
         data.update(action=env["ACTION"], version=env["VERSION"], checksum=env["EXPECTED"], report=env["REPORT"])
-    elif op == "promote" and env["SCOPE"] == "staging":
+    elif op == "promote":
         raw = json.dumps(json.loads(Path("plan.json").read_bytes())).encode()
         data.update(checksum=env["EXPECTED"], plan=base64.b64encode(raw).decode())
-    elif op in ("proof", "finalize") and env["SCOPE"] == "staging":
+    elif op in ("proof", "finalize"):
         data.update(version=env["VERSION"], caller=env["CALLER"], checksum=env["EXPECTED"])
     elif op == "rollback":
         data["version"] = env["VERSION"]
         if env.get("FAILED_RUN"):
-            if env["SCOPE"] != "staging" or not re.fullmatch(r"[1-9][0-9]{0,19}", env["FAILED_RUN"]):
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", env["FAILED_RUN"]):
                 raise ValueError("Неверный ID неудачного выпуска")
             data["failed_run"] = env["FAILED_RUN"]
     else:
@@ -71,6 +71,23 @@ def proof(env, cmd):
     auth = "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
     with urlopen(Request(url, headers={"Authorization": auth}), timeout=20) as response:
         return json.load(response)["value"]
+
+
+class ConnectionFailure(RuntimeError):
+    """Только фиксированный код причины, без адресов и вывода SSH."""
+
+
+def connection_failure(stderr, run, options):
+    if b"Host key verification failed" in stderr or b"no matching host key" in stderr:
+        return "ssh_host_key"
+    if b"Permission denied" in stderr or b"Load key " in stderr:
+        return "ssh_key_rejected"
+    # Интерфейс создаётся заново для каждой команды и содержит только одного пира.
+    result = run(["sudo", "-n", "wg", "show", DEVICE, "latest-handshakes"],
+                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    if not result.stdout.strip() or result.stdout.split()[1:] == [b"0"]:
+        return "vpn_unavailable"
+    return "ssh_unavailable"
 
 
 def transmit(env, run=subprocess.run):
@@ -104,9 +121,15 @@ def transmit(env, run=subprocess.run):
                    "-o", "ServerAliveCountMax=3", f"{user}@{SERVER}"]
             reporting = env["OPERATION"] == "status"
             exporting = env["OPERATION"] == "proof"
-            result = run(ssh + ["imageboard-check" if check else "imageboard"],
-                         input=payload, stdout=subprocess.PIPE if check or reporting or exporting else None,
-                         timeout=90 if reporting else 2700, **options)
+            try:
+                result = run(ssh + ["imageboard-check" if check else "imageboard"],
+                             input=payload, stdout=subprocess.PIPE if check or reporting or exporting else None,
+                             stderr=subprocess.PIPE if reporting or check else None,
+                             timeout=90 if reporting or check else 2700, **options)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode == 255 and (reporting or check):
+                    raise ConnectionFailure(connection_failure(exc.stderr, run, options)) from None
+                raise
             if exporting:
                 Path("proof.json").write_bytes(result.stdout)
             if check and result.stdout != f"imageboard {env['SCOPE']}\n".encode():
@@ -119,8 +142,16 @@ def transmit(env, run=subprocess.run):
                         or report["run"] != env["QUERY"]
                         or not all(re.fullmatch(r"[a-z0-9_.]{0,48}", item) for item in report.values())):
                     raise ValueError("Недопустимый отчёт")
+                if not env["QUERY"]:
+                    version = report["version"]
+                    if (report["operation"] != "status" or report["result"] != "connected"
+                            or report["next"] != "none" or rollback_run
+                            or (report["stage"] != "not_installed" if not version else
+                                report["stage"] not in ("published", "not_published")
+                                or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version))):
+                        raise ValueError("Недопустимый статус установки")
                 with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
-                    print("### staging · " + report["run"], file=out)
+                    print("### staging · " + (report["run"] or "Проверка подключения"), file=out)
                     for key in ("operation", "version", "stage", "result", "next"):
                         print(f"- {key} · {report[key]}", file=out)
                     if report["next"] == "retry_confirmation":
@@ -149,6 +180,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
     try:
         transmit(os.environ)
+    except ConnectionFailure as exc:
+        sys.exit(str(exc))
     except subprocess.CalledProcessError as exc:
         reason = {10: "command_rejected", 11: "oidc_rejected", 12: "github_forbidden",
                   13: "github_rate_limit", 14: "remote_timeout", 15: "environment_busy",

@@ -28,7 +28,8 @@ def trial(image):
     env = dict(os.environ, DB_IP="127.0.0.1", DB_NAME="imageboard_test", DB_PORT=port(),
                EXPORTER_PORT=port(), DB_VOLUME=volume)
     with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
+        root = Path(folder) / "staging"
+        root.mkdir()
         source = root / "secrets"
         source.mkdir()
         for file in ("compose.yml", "start.sh", "access.sh", "init.sql", "dump.sh"):

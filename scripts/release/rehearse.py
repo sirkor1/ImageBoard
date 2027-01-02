@@ -25,7 +25,7 @@ def sandbox():
                       "-U", "postgres", "-d", "imageboard", input=statement,
                       text=True, stdout=subprocess.PIPE).stdout.strip()
 
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(prefix="imageboard-rehearsal-") as folder:
         root = Path(folder)
         (root / "state").mkdir()
         docker("network", "create", network)

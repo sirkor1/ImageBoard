@@ -87,6 +87,24 @@ class ReleaseProgress(unittest.TestCase):
             with self.assertRaises(ValueError):
                 deploy.finish_install(self.root, self.data, "registry", self.data["schema"])
 
+    def test_empty_status_checks_installation_without_writing_or_publishing(self):
+        msg = dict(oidc="test", operation="status", target="staging", sha="a"*40, run="7",
+                   attempt="1", query="")
+        self.assertEqual(remote.parse("staging", "imageboard", io.BytesIO(json.dumps(msg).encode())), msg)
+        self.assertEqual(remote.status(self.root, "")["stage"], "not_installed")
+        self.assertEqual(list(self.state.iterdir()), [])
+        save(self.state / "current.json", self.data)
+        self.assertEqual(remote.status(self.root, "")["stage"], "not_published")
+        (self.state / "published").mkdir()
+        save(self.state / "published/v1.0.0.json", self.data)
+        self.assertEqual(remote.status(self.root, "")["stage"], "published")
+        save(self.state / "published/v1.0.0.json", dict(self.data, sha="5"*40))
+        with self.assertRaises(ValueError):
+            remote.status(self.root, "")
+        save(self.state / "current.json", dict(self.data, version="../other"))
+        with self.assertRaises(ValueError):
+            remote.status(self.root, "")
+
     def test_strict_read_only_status(self):
         msg = dict(oidc="test", operation="status", target="staging", sha="a"*40, run="7",
                    attempt="1", query="157")

@@ -18,7 +18,10 @@ class PlanTests(unittest.TestCase):
         current = manifest.build()
         old = deepcopy(current)
         old["scripts/release/check_environments.py"] = dict(unit="pipeline", nodes=[], sha256="d"*64)
-        for name in ("imageboard-java-http.yml", "imageboard-java-http-label.yml"):
+        ssh = "infrastructure/access/controller.ssh.example"
+        self.assertNotIn(ssh, current)
+        old[ssh] = dict(unit="transport", nodes=[], sha256="d"*64)
+        for name in ("imageboard-java-http.yml", "imageboard-java-http-label.yml", "check-access.yml"):
             path = ".github/workflows/" + name
             self.assertNotIn(path, current)
             old[path] = dict(unit="pipeline", nodes=[], sha256="d"*64)
@@ -31,6 +34,9 @@ class PlanTests(unittest.TestCase):
             unit, nodes = ("nginx", [APP]) if role == "application" else (role, manifest.ALL)
             old[path] = dict(unit=unit, nodes=nodes, sha256="d"*64)
         self.assertEqual(reconcile.review_files(old, current), [])
+        for name in (ssh, ".github/workflows/check-access.yml"):
+            with self.subTest(name=name), self.assertRaisesRegex(Blocked, "review_removed_or_reassigned"):
+                reconcile.review_files({**old, name: dict(old[name], nodes=[APP])}, current)
         old["infrastructure/ansible/roles/base/tasks/other.yml"] = dict(unit="base", nodes=[APP], sha256="e"*64)
         with self.assertRaisesRegex(Blocked, "review_removed_or_reassigned"):
             reconcile.review_files(old, current)

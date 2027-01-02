@@ -16,6 +16,8 @@ def audience(command):
 
 
 def credential_scope(scope, command, workflow):
+    if scope not in ("staging", "infra-plan", "infra-apply") or command["operation"] == "infrastructure":
+        raise ValueError("Недопустимый профиль или операция")
     if "permit" not in command:
         return scope
     if workflow != "create-release":
@@ -113,13 +115,8 @@ def decision_name(command, workflow):
         if op in ("lock", "grant", "agent") and command.get("plan") != plan:
             raise ValueError("План инфраструктуры изменился")
         return "release-approved-" + combined(command.get("candidate") or command["checksum"], plan)
-    if workflow == "infrastructure":
-        if op in ("lock", "grant", "agent"):
-            return "infra-approved-" + command["plan"]
-        if op == "infrastructure":
-            if not command["plan"]:
-                return None
-            return "control-approved-" + "-".join(command[k] for k in ("target", "role", "action", "plan"))
+    if workflow == "infrastructure" and op in ("lock", "grant", "agent"):
+        return "infra-approved-" + command["plan"]
     if op in ("proof", "finalize") and workflow == "publish-release":
         return "publish-approved-" + command["version"]
     if op == "rollback" and workflow == "rollback":

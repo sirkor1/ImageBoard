@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +46,51 @@ class Runner(unittest.TestCase):
         with self.assertRaises(ValueError):
             message(env(OPERATION="status", QUERY="45", SCOPE="infra-plan"))
 
+    @patch("runner.proof", return_value="offline")
+    def test_status_distinguishes_vpn_and_ssh_without_printing_diagnostics(self, _proof):
+        for handshake, stderr, reason in ((0, b"timeout", "vpn_unavailable"),
+                                           (None, b"no peer", "vpn_unavailable"),
+                                           (1, b"Host key verification failed.", "ssh_host_key"),
+                                           (1, b"Permission denied (publickey).", "ssh_key_rejected"),
+                                           (1, b"Connection refused", "ssh_unavailable")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                calls = []
+                def execute(argv, **kwargs):
+                    calls.append(argv)
+                    if argv[0] == "ssh":
+                        self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                        raise subprocess.CalledProcessError(255, argv, stderr=stderr + b" private-marker")
+                    if "latest-handshakes" in argv:
+                        row = b"" if handshake is None else f"peer\t{handshake}\n".encode()
+                        return subprocess.CompletedProcess(argv, 0, row)
+
+                with self.assertRaisesRegex(RuntimeError, "^" + reason + "$"):
+                    transmit(env(RUNNER_TEMP=folder, OPERATION="status", QUERY=""), execute)
+                self.assertIn("delete", calls[-1])
+                self.assertEqual(list(Path(folder).iterdir()), [])
+
+    @patch("runner.proof", return_value="offline")
+    def test_empty_status_emits_only_valid_current_state(self, _proof):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary"
+            report = dict(run="", operation="status", version="", stage="not_installed", result="connected", next="none")
+            def execute(argv, **kwargs):
+                if argv[0] == "ssh":
+                    data = json.loads(kwargs["input"])
+                    self.assertEqual((data["operation"], data["query"], data["target"]), ("status", "", "staging"))
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(report).encode())
+
+            cfg = env(RUNNER_TEMP=folder, OPERATION="status", QUERY="", GITHUB_STEP_SUMMARY=summary)
+            transmit(cfg, execute)
+            original = summary.read_text()
+            self.assertIn("not_installed", original)
+            for stage in ("private_marker", "published"):
+                report["stage"] = stage
+                with self.assertRaises(ValueError):
+                    transmit(cfg, execute)
+                self.assertEqual(summary.read_text(), original)
+
     def test_denies_fork_pr_branch_and_unknown_profile_before_vpn(self):
         for change in (dict(GITHUB_REPOSITORY="fork/ImageBoard"), dict(GITHUB_REF="refs/heads/dev"),
                        dict(GITHUB_EVENT_NAME="pull_request"), dict(SCOPE="other"),
@@ -65,12 +111,12 @@ class Runner(unittest.TestCase):
         msg = message(env(GH_TOKEN="unwanted", PLAN="bad"))
         self.assertEqual(set(msg), {"operation", "target", "run", "sha", "attempt", "version"})
         self.assertEqual(msg["target"], "staging")
-        msg = message(env(OPERATION="infrastructure", TARGET="demo", ACTION="backup",
-                          ROLE="database", PLAN="", SCOPE="infra-plan"))
-        self.assertEqual(msg["action"], "backup")
-        self.assertEqual(msg["operation"], "infrastructure")
-        self.assertEqual(msg["target"], "demo")
-        self.assertNotIn("token", msg)
+        for scope in ("production", "unknown", "infra-plan", "infra-apply"):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                message(env(SCOPE=scope))
+        with self.assertRaises(ValueError):
+            message(env(OPERATION="infrastructure", TARGET="demo", ACTION="backup",
+                        ROLE="database", PLAN="", SCOPE="infra-plan"))
 
     @patch("runner.proof", return_value="offline")
     def test_ssh_failure_always_cleans_up_only_owned_interface_and_keys(self, _proof):
@@ -97,5 +143,6 @@ class Runner(unittest.TestCase):
                 self.assertEqual(list(Path(folder).iterdir()), [])
                 self.assertEqual("delete" in calls[-1], fail != "add")
 
-    def test_distinct_routes(self):
-        self.assertEqual(len({connection(env(SCOPE=s))[0] for s in PEERS}), 4)
+    def test_release_only_connects_to_staging(self):
+        self.assertEqual(set(PEERS), {"staging"})
+        self.assertEqual(connection(env())[:2], ("10.20.0.3", "ib_release"))

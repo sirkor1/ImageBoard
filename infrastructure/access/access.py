@@ -7,9 +7,6 @@ import sys
 
 PEERS = {
     "staging": ("10.20.0.3", "ib_release"),
-    "production": ("10.20.0.4", "ib_release"),
-    "infra-plan": ("10.20.0.5", "ib_control"),
-    "infra-apply": ("10.20.0.6", "ib_control"),
 }
 
 

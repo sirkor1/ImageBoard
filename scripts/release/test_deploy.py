@@ -47,7 +47,7 @@ class Deploy(unittest.TestCase):
 
     def test_migrator_rejects_weaker_tls_for_an_individual_module(self):
         with tempfile.TemporaryDirectory() as folder, patch("schema.subprocess.run") as run:
-            root = Path(folder) / "production"
+            root = Path(folder) / "staging"
             root.mkdir()
             save(root / "config.json", {"network": "example"})
             (root / "roles.env").write_text(
@@ -62,19 +62,33 @@ class Deploy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("deploy.wait_http") as wait, \
                 patch("deploy.actual", return_value={}), patch("deploy.subprocess.run") as run, \
                 patch("deploy.compose"), patch("deploy.verify"):
-            for name in ("staging", "production"):
+            root = Path(folder) / "staging"
+            root.mkdir()
+            for login in ("http://127.0.0.1:3000/login", "https://localhost/login",
+                          "https://127.0.0.1/login", "https://example.org/other#/login"):
+                with self.subTest(login=login):
+                    save(root / "config.json", {"login": login, "apiPort": 8080,
+                                                "network": "test", "keys": "test-keys"})
+                    with self.assertRaisesRegex(ValueError, "адрес входа"):
+                        preflight(root, data, "ghcr.io/example/imageboard")
+                    with self.assertRaisesRegex(ValueError, "адрес входа"):
+                        confirm(root, data, {})
+            wait.assert_not_called()
+            run.assert_not_called()
+
+    def test_unknown_profile_cannot_use_local_http_tls_or_run_migrator(self):
+        from deploy import api_connection, checked_config
+        with tempfile.TemporaryDirectory() as folder, patch("schema.subprocess.run") as run:
+            for name in ("production", "other", "load-test"):
                 root = Path(folder) / name
                 root.mkdir()
-                for login in ("http://127.0.0.1:3000/login", "https://localhost/login",
-                              "https://127.0.0.1/login", "https://example.org/other#/login"):
-                    with self.subTest(environment=name, login=login):
-                        save(root / "config.json", {"login": login, "apiPort": 8080,
-                                                    "network": "test", "keys": "test-keys"})
-                        with self.assertRaisesRegex(ValueError, "адрес входа"):
-                            preflight(root, data, "ghcr.io/example/imageboard")
-                        with self.assertRaisesRegex(ValueError, "адрес входа"):
-                            confirm(root, data, {})
-            wait.assert_not_called()
+                save(root / "config.json", dict(login="http://127.0.0.1:3000/login", network="demo"))
+                (root / "api.env").write_text("PGPASSWORD=example")
+                (root / "roles.env").write_text(
+                    "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:pw@db/data?sslmode=disable")
+                for check in (api_connection, checked_config, lambda path: migrator(path, "image", "release")):
+                    with self.subTest(name=name, check=check), self.assertRaisesRegex(ValueError, "окружение"):
+                        check(root)
             run.assert_not_called()
 
     def test_lock_excludes_other_operation(self):
@@ -100,7 +114,8 @@ class Deploy(unittest.TestCase):
     def test_database_settings_have_one_owner(self):
         with tempfile.TemporaryDirectory() as folder:
             from deploy import api_connection
-            root = Path(folder)
+            root = Path(folder) / "staging"
+            root.mkdir()
             (root / "roles.env").write_text(
                 "IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:example@db.internal/imageboard?sslmode=verify-full")
             (root / "api.env").write_text("PGPASSWORD=example")

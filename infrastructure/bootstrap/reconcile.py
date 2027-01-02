@@ -394,6 +394,11 @@ def review_files(installed, files):
                "application/tasks/reconcile.yml", "monitoring/tasks/reconcile.yml")}
     retired.add("scripts/release/check_environments.py")
     retired.update({".github/workflows/imageboard-java-http.yml", ".github/workflows/imageboard-java-http-label.yml"})
+    for name, unit in ((".github/workflows/check-access.yml", "pipeline"),
+                       ("infrastructure/access/controller.ssh.example", "transport")):
+        old = installed.get(name)
+        if old and old["unit"] == unit and old["nodes"] == []:
+            retired.add(name)
     diff = [item for item in compare(installed, files)
             if item["action"] != "removed" or item["file"] not in retired]
     require(not any(item["review"] for item in diff), "review_removed_or_reassigned")

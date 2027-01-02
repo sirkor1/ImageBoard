@@ -3,6 +3,8 @@ import hashlib
 import os
 import re
 import ssl
+import tempfile
+from pathlib import Path
 
 CA_PATH = "/run/pg-ca.pem"
 
@@ -31,8 +33,18 @@ def postgres_ca(root):
     return path.resolve()
 
 
+def is_rehearsal(root):
+    """Исключения TLS разрешены только временному каталогу из rehearse.sandbox."""
+    if root.name == "staging":
+        return False
+    if (root.name.startswith("imageboard-rehearsal-") and not root.is_symlink()
+            and root.resolve().parent == Path(tempfile.gettempdir()).resolve()):
+        return True
+    raise ValueError("Неизвестное окружение выпуска")
+
+
 def check_migration_tls(root):
-    if root.name not in ("staging", "production"):
+    if is_rehearsal(root):
         return
     for line in (root / "roles.env").read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):

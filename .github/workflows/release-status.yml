@@ -4,16 +4,16 @@ on:
     inputs:
       run_id:
         type: string
-        description: ID запуска выпуска или отката в staging
-        required: true
+        description: ID выпуска или отката в staging. Оставьте пустым для проверки связи и наличия версии
+        required: false
 
 permissions: {}
 
 jobs:
   status:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && vars.IMAGEBOARD_DEPLOY_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IMAGEBOARD_APPROVED_CHANGE == 'DVP-138' && (inputs.run_id == '' || vars.IMAGEBOARD_DEPLOY_ENABLED == 'true') &&
       vars.IMAGEBOARD_DIRECT_ANSIBLE == 'true'
     runs-on: ubuntu-24.04
     environment: staging

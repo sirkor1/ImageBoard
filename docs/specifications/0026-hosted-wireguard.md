@@ -9,15 +9,15 @@
 | Действие | Где выполняется | Допуск |
 | --- | --- | --- |
 | PR, Run Tests и candidate | Ubuntu GitHub | Без доступа к VPN |
-| [Check VPN access](../../.github/workflows/check-access.yml) | Ubuntu → APP | main, DVP-138, профиль окружения. Только подтверждение имени профиля |
-| [Infrastructure](../../.github/workflows/infrastructure.yml) | Ubuntu → ib_control | main, DVP-138, infra-plan без контрольной суммы либо infra-apply с контрольной суммой |
+| [Release Status](../../.github/workflows/release-status.yml) | Ubuntu → ib_release | Защищённая main, DVP-138, Direct Ansible и staging. Без ID проверяется подключение и наличие версии. Для чтения журнала по ID дополнительно нужен включённый выпуск |
+| [Infrastructure](../../.github/workflows/infrastructure.yml) | Ubuntu → APP, DB, MON | Защищённая main, DVP-138 и Direct Ansible. План demo в infra-plan. Применение в infra-apply после успешной сборки и подтверждения изменений в approval |
 | [Install](../../.github/workflows/install.yml), [Create Release](../../.github/workflows/create-release.yml), [Publish Release](../../.github/workflows/publish-release.yml), [Rollback](../../.github/workflows/rollback.yml) | Ubuntu → ib_release | main, DVP-138, включённый выпуск, staging |
 
 ## Контракт
 
 [Общий шаг](../../.github/actions/wireguard/action.yml) устанавливает клиент. [Runner](../../infrastructure/access/runner.py) обращается только к 10.20.0.1 через WireGuard и проверяет ключ хоста SSH. Для операций он передаёт ограниченный JSON в стандартный ввод. Команда и назначение фиксированы. [Сервер](../../scripts/release/remote.py) проверяет подпись GitHub OIDC и привязку к конкретному заданию, включая профиль, операцию, поля, ветку, SHA, номер попытки, событие и путь выполняемого workflow. Для выпуска он получает артефакт этого запуска и сверяет оба файла, ссылки GHCR, схему и резерв версии до Migrate Up. Изменения хоста и приложения используют один flock для staging. При смене версии серверного кода оператор проверяет каталог и права до переключения.
 
-Защиту окружения применяет GitHub до запуска задания. Проба VPN проверяет доступ по ключам. Для изменяющих операций [защищённое задание](../../scripts/release/approval.py) проверяет решение владельца в истории запуска. APP проверяет активный запуск и чистоту установленного обработчика. Имя его физического каталога должно совпадать с локальным HEAD. Для Infrastructure требуется также совпадение с SHA workflow. Для подключения к PostgreSQL с собственным УЦ действует [порядок выпуска](0024-release.md).
+Защиту окружения применяет GitHub до запуска задания. Проверка соединения через Release Status требует OIDC. Служебная команда imageboard-check для проверки ключей возвращает только имя профиля staging. Для изменяющих операций [защищённое задание](../../scripts/release/approval.py) проверяет решение владельца в истории запуска. APP проверяет активный запуск и чистоту установленного обработчика. Имя его физического каталога должно совпадать с локальным HEAD. Для Infrastructure [прямые команды](../../infrastructure/ansible/README.md#прямой-доступ-заданий-github) проверяют вызывающий и вложенный workflow. Передача команд Ansible через APP отключена по [ADR-0014](../adr/0014-direct-infrastructure.md). Для подключения к PostgreSQL с собственным УЦ действует [порядок выпуска](0024-release.md).
 
 По [ADR-0012](../adr/0012-release-revisions.md) одна версия обработчика может выпускать несколько коммитов приложения. Для deploy сервер использует SHA подтверждённого запуска и получает данные миграций из этого коммита. Publish Release и Rollback работают с локальными доказательствами и состоянием выбранного окружения. Временное sudo для этих операций не требуется.
 

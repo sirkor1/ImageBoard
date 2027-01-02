@@ -47,7 +47,8 @@ class Rotate(unittest.TestCase):
         self.assertNotIn("b"*64, changed["roles.env"])
         self.assertIn("ib_posts=" + "a"*64, changed["roles.env"])
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "staging"
+            root.mkdir()
             (root/"roles.env").write_text("IMAGEBOARD_DSN_BOOTSTRAP=postgres://ib_bootstrap:pw@db/data?sslmode=verify-full")
             (root/"api.env").write_text(changed["api.env"])
             self.assertIn("Username=imageboard_api_b;", deploy.api_connection(root))

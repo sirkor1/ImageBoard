@@ -97,7 +97,8 @@ def exercise():
     before = acceptance.snapshot(profile())
     msg = dict(sha="1" * 40, operation="status", run="155", query="166", target="staging", attempt="1")
     with github({PREFIX + "actions/runs/155": run_record(msg, "release-status")}), connected() as nodes:
-        for scope in ("infra-plan", "staging"):
+        for scope, query in (("infra-plan", "166"), ("infra-plan", ""), ("staging", "166"), ("staging", "")):
+            msg["query"] = query
             request = dict(msg, oidc=signing.token(msg, workflow="release-status", scope=scope))
             raw = base64.b64encode(json.dumps(request).encode()).decode()
             actual = inspect(nodes[APP], f"""
@@ -110,10 +111,15 @@ echo "exit=$?" """, "status").strip().splitlines()
             else:
                 assert actual[-1] == "exit=0" and len(actual) == 2, actual[-1]
                 result = json.loads(actual[0])
-                assert result["run"] == "166" and result["result"] == "unknown"
+                assert result["run"] == query
+                if query:
+                    assert result["result"] == "unknown"
+                else:
+                    assert result["result"] == "connected" and result["version"]
+                    assert result["stage"] in ("published", "not_published")
                 assert set(result) == {"operation", "version", "stage", "result", "next", "run"}
     assert before == acceptance.snapshot(profile())
-    print("OK статус без изменений на APP DB MON, чужой профиль OIDC отклонён", flush=True)
+    print("OK статус с ID и без него, нет изменений на APP DB MON, чужой профиль OIDC отклонён", flush=True)
 
 
 if __name__ == "__main__":

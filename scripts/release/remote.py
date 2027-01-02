@@ -27,13 +27,13 @@ REGISTRY = "ghcr.io/" + REPO.lower()
 ROOT = Path("/srv/imageboard")
 INSTALLED = Path(__file__).resolve().parents[2]
 WORKFLOWS = dict(promote="create-release", status="release-status",
-                 rollback="rollback", infrastructure="infrastructure", schema="schema-approval")
+                 rollback="rollback", schema="schema-approval")
 HEX = r"[0-9a-f]{64}"
 
 
 def parse(scope, command, stream):
     raw = stream.read(65537)
-    if command != "imageboard" or len(raw) > 65536:
+    if scope != "staging" or command != "imageboard" or len(raw) > 65536:
         raise ValueError("Недопустимая команда")
     msg = json.loads(raw)
     if not isinstance(msg, dict) or any(not isinstance(v, str) for v in msg.values()):
@@ -42,23 +42,19 @@ def parse(scope, command, stream):
     number = r"[1-9][0-9]{0,19}"
     fields = dict(operation=r"[a-z]+", run=number, attempt=number, sha=r"[a-f0-9]{40}",
                   oidc=r"[a-zA-Z0-9_.-]{1,32768}")
-    if scope == "staging" and op == "status":
-        fields.update(target="staging", query=number)
-    elif scope == "staging" and op == "schema":
+    if op == "status":
+        fields.update(target=scope, query=f"(?:{number})?")
+    elif op == "schema":
         fields.update(target=scope, action="hold|approve|cancel|reconcile", version=VERSION, checksum=HEX,
                       report=r"[a-zA-Z0-9+/]{1,4096}={0,2}" if msg.get("action") in ("approve", "reconcile") else "")
-    elif scope == "staging" and op == "promote":
+    elif op == "promote":
         fields.update(target=scope, checksum=HEX, plan=r"[a-zA-Z0-9+/]{1,54000}={0,2}")
-    elif scope == "staging" and op in ("proof", "finalize"):
+    elif op in ("proof", "finalize"):
         fields.update(target=scope, caller="create-release|publish-release", version=VERSION,
                       checksum=HEX if op == "finalize" or msg.get("caller") == "create-release" else "")
-    elif scope in ("infra-plan", "infra-apply") and op == "infrastructure":
-        fields.update(role="application|database|monitoring", target="demo|load-test",
-                      action="address|bootstrap|restrict|maintain|database|application|monitoring|backup",
-                      plan=HEX if scope == "infra-apply" else "")
-    elif scope in ("staging", "production") and op == "rollback":
+    elif op == "rollback":
         fields.update(target=scope, version=VERSION)
-        if scope == "staging" and "failed_run" in msg:
+        if "failed_run" in msg:
             fields["failed_run"] = number
     else:
         raise ValueError("Недопустимая область")
@@ -83,7 +79,9 @@ def public(path):
 
 
 def operation_lock(base, scope):
-    root = base / ("staging" if scope.startswith("infra-") else scope)
+    if scope != "staging":
+        raise ValueError("Недопустимый профиль")
+    root = base / scope
     if not (root / "environment.lock").is_file():
         raise ValueError("Отсутствует общая блокировка")
     return locked(root)
@@ -105,20 +103,25 @@ def check_revision(required_sha=None):
         raise ValueError("Неверная ревизия или изменённая установка APP")
 
 
-def control(msg):
-    # Установленный контроллер независимо сверяет git HEAD, параметры и план.
-    env = dict(os.environ, GITHUB_REF="refs/heads/main", GITHUB_SHA=msg["sha"],
-               TARGET=msg["target"], ROLE=msg["role"], OPERATION=msg["action"],
-               PLAN=msg["plan"], APPROVED_CHANGE="DVP-138", ANSIBLE_HOST_KEY_CHECKING="True",
-               ANSIBLE_NOCOLOR="1", ANSIBLE_STDOUT_CALLBACK="default",
-               ANSIBLE_DISPLAY_OK_HOSTS="true", ANSIBLE_DISPLAY_SKIPPED_HOSTS="true",
-               PATH="/srv/ib-control/venv/bin:/usr/bin:/bin")
-    subprocess.run(["/srv/ib-control/venv/bin/python", "-B", "infrastructure/ansible/control.py"],
-                   env=env, check=True, timeout=2600)
-
-
 def status(root, query):
     """Запрос читает только существующие записи и никогда не возвращает текст журнала."""
+    if query == "":
+        state = root / "state"
+        current = state / "current.json"
+        version, stage = "", "not_installed"
+        if current.exists():
+            installed = read(current)
+            version = installed["version"]
+            if not re.fullmatch(VERSION, version):
+                raise ValueError("Недопустимая версия")
+            publication = state / "published" / (version + ".json")
+            stage = "not_published"
+            if publication.exists():
+                recorded = read(publication)
+                if (recorded["version"], recorded["sha"]) != (version, installed["sha"]):
+                    raise ValueError("Публикация не совпадает с установленной версией")
+                stage = "published"
+        return dict(run="", operation="status", version=version, stage=stage, result="connected", next="none")
     if not re.fullmatch(r"[1-9][0-9]{0,19}", query):
         raise ValueError("Неверный ID")
     run = f"https://github.com/{REPO}/actions/runs/{query}"
@@ -325,10 +328,8 @@ def dispatch(scope, msg):
             raise
         except Exception as exc:
             raise PermissionError("OIDC") from exc
-        check_revision(msg["sha"] if msg["operation"] == "infrastructure" else None)
+        check_revision()
         check_run(msg, public("actions/runs/" + msg["run"]))
-        if msg["operation"] == "infrastructure":
-            return control(msg)
         root = ROOT / scope
         if msg["operation"] == "status":
             return status(root, msg["query"])
@@ -347,6 +348,8 @@ def dispatch(scope, msg):
 
 
 def main(scope):
+    if scope != "staging":
+        raise ValueError("Недопустимый профиль")
     os.umask(0o077)
     os.chdir(INSTALLED)
     if os.getenv("SSH_ORIGINAL_COMMAND") == "imageboard-check":
@@ -356,23 +359,19 @@ def main(scope):
     if msg["operation"] == "status":
         print(json.dumps(dispatch(scope, msg)))
         return
-    # На публичный runner выдаём только план контроллера и исход, диагностику оставляем у оператора.
-    if scope.startswith("infra-"):
-        dispatch(scope, msg)
-    else:
-        log = ROOT / scope / "state/remote.log"
-        response = os.dup(1) if msg["operation"] == "proof" else None
-        with log.open("a", encoding="utf-8") as out:
-            os.dup2(out.fileno(), 1)
-            os.dup2(out.fileno(), 2)
-            print("Запуск", msg["run"], msg["operation"], flush=True)
-            result = dispatch(scope, msg)
-            if msg["operation"] in ("finalize", "rollback"):
-                # Обработчик копии берёт общую блокировку только после освобождения environment.lock.
-                wait_recovery(result)
-            if response is not None:
-                with os.fdopen(response, "w") as stream:
-                    print(json.dumps(result), file=stream)
+    log = ROOT / scope / "state/remote.log"
+    response = os.dup(1) if msg["operation"] == "proof" else None
+    with log.open("a", encoding="utf-8") as out:
+        os.dup2(out.fileno(), 1)
+        os.dup2(out.fileno(), 2)
+        print("Запуск", msg["run"], msg["operation"], flush=True)
+        result = dispatch(scope, msg)
+        if msg["operation"] in ("finalize", "rollback"):
+            # Обработчик копии берёт общую блокировку только после освобождения environment.lock.
+            wait_recovery(result)
+        if response is not None:
+            with os.fdopen(response, "w") as stream:
+                print(json.dumps(result), file=stream)
 
 
 if __name__ == "__main__":

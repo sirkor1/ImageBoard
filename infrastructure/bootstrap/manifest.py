@@ -72,7 +72,8 @@ register("sql", [APP, DB], "infrastructure/release", "migrations.json")
 register("build", [], "infrastructure/release", "api.Dockerfile migrator.Dockerfile web.Dockerfile")
 register("release", [APP], "scripts/release",
          "candidate.py deploy.py identity.py images.py postgres.py preview.py publish.py remote.py revision.py rollback.py schema.py stand.py traffic.py")
-register("pipeline", [], "scripts/release", "approval.py pr_gate.py reports.py build_record.py promote.py recovery_proof.py")
+register("pipeline", [], "scripts/release",
+         "approval.py pr_gate.py pr_evidence.py reports.py build_record.py promote.py recovery_proof.py")
 register("pipeline", [], ".github/actions", "build-images/action.yml check-infrastructure/action.yml wireguard/action.yml")
 register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")

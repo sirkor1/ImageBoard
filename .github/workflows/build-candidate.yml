@@ -7,12 +7,37 @@ permissions:
   contents: read
 
 jobs:
+  origin:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      proof: ${{ steps.pr.outputs.proof }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: pr
+        name: Подтвердить слияние, дерево и verify одного запуска PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 -B scripts/release/build_record.py origin
+
   tests:
+    if: github.run_attempt > 1
     uses: ./.github/workflows/run-tests.yml
     with:
       sha: ${{ github.sha }}
 
   infrastructure:
+    if: github.run_attempt > 1
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -27,7 +52,11 @@ jobs:
         run: echo "receipt=infrastructure:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [tests, infrastructure]
+    needs: [origin, tests, infrastructure]
+    if: >-
+      ${{ !cancelled() &&
+          ((github.run_attempt == 1 && needs.origin.result == 'success') ||
+           (github.run_attempt > 1 && needs.tests.result == 'success' && needs.infrastructure.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -35,26 +64,33 @@ jobs:
       packages: write
     outputs:
       images: ${{ steps.images.outputs.images }}
+      receipt: ${{ steps.images.outputs.receipt }}
     steps:
-      - name: Проверить полноту этой попытки
-        env:
-          CHECKS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }}
-        run: |
-          for group in verify sql docs web java infrastructure; do
-            grep -Fwq "$group:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" <<< "$CHECKS"
-          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
+      - name: Проверить допуск до публикации образов
+        env:
+          PR_PROOF: ${{ needs.origin.outputs.proof }}
+          CHECKS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }}
+        run: python3 -B scripts/release/build_record.py authorize
       - uses: ./.github/actions/build-images
         with:
           token: ${{ github.token }}
       - id: images
-        run: echo "images=$(jq -c . images.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "images=$(jq -c . images.json)" >> "$GITHUB_OUTPUT"
+          echo "receipt=build:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   candidate:
-    needs: [tests, infrastructure, build]
+    needs: [origin, tests, infrastructure, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    env:
+      PR_PROOF: ${{ needs.origin.outputs.proof }}
+      CHECKS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }}
+      BUILD_RECEIPT: ${{ needs.build.outputs.receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -67,6 +103,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - name: Проверить три образа по digest и метке ревизии
         env:
@@ -109,7 +146,7 @@ jobs:
           echo "receipt=migrations:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Зафиксировать проверенный комплект без резерва версии
         env:
-          RECEIPTS: ${{ needs.tests.outputs.receipts }} ${{ needs.infrastructure.outputs.receipt }} ${{ steps.stand.outputs.receipt }} ${{ steps.migrations.outputs.receipt }}
+          RECEIPTS: ${{ steps.stand.outputs.receipt }} ${{ steps.migrations.outputs.receipt }}
           EXPECTED: ${{ needs.build.outputs.images }}
         run: |
           test "$(cat images.json)" = "$EXPECTED"

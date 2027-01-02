@@ -126,7 +126,12 @@ class Workflows(unittest.TestCase):
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertNotIn("secrets.", str(wf))
         jobs = wf["jobs"]
-        self.assertEqual(set(jobs), {"tests", "infrastructure", "build", "candidate"})
+        self.assertEqual(set(jobs), {"origin", "tests", "infrastructure", "build", "candidate"})
+        self.assertEqual(jobs["origin"]["if"], "github.run_attempt == 1")
+        self.assertEqual(jobs["origin"]["permissions"],
+                         {"actions": "read", "pull-requests": "read", "contents": "read"})
+        for job in ("tests", "infrastructure"):
+            self.assertEqual(jobs[job]["if"], "github.run_attempt > 1")
         self.assertEqual(jobs["tests"]["uses"], "./.github/workflows/run-tests.yml")
         for name, job in jobs.items():
             rights = job.get("permissions", wf["permissions"])
@@ -134,8 +139,13 @@ class Workflows(unittest.TestCase):
             self.assertEqual(rights["contents"], "read")
             self.assertEqual(rights.get("packages") == "write", name == "build")
             self.assertNotIn("id-token", rights)
-        self.assertEqual(set(jobs["build"]["needs"]), {"tests", "infrastructure"})
-        self.assertEqual(set(jobs["candidate"]["needs"]), {"tests", "infrastructure", "build"})
+        self.assertEqual(set(jobs["build"]["needs"]), {"origin", "tests", "infrastructure"})
+        self.assertEqual(set(jobs["candidate"]["needs"]), {"origin", "tests", "infrastructure", "build"})
+        self.assertIn("needs.build.result == 'success'", jobs["candidate"]["if"])
+        build = str(jobs["build"]["steps"])
+        self.assertLess(build.index("build_record.py authorize"), build.index("actions/build-images"))
+        self.assertNotIn("download-artifact", str(wf))
+        self.assertNotIn("rerun", str(wf))
         steps = str(jobs["candidate"]["steps"])
         self.assertLess(steps.index("build_record.py check"), steps.index("stand.py"))
         self.assertLess(steps.index("rehearse.py"), steps.index("build_record.py record"))

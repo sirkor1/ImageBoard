@@ -37,6 +37,8 @@
 
 В [DVP-208](https://sirkor.atlassian.net/browse/DVP-208) [Java HTTP](specifications/0007-java-tests.md) входит в [семь обязательных групп PR](specifications/0027-cicd-operations.md#проверка-pr-и-полномочий). Ручной запуск доступен через Run Tests. Gatling запускается отдельно.
 
+В [DVP-211](https://sirkor.atlassian.net/browse/DVP-211) [сборка main](specifications/0024-release.md#сборка-main) сверяет попытку PR и проверяет журнал собранного Web при отказе API. На локальном стенде проверены три образа, Chromium и повтор SQL. [Замеры](superpowers/plans/2027-01-02-dvp-211.md) новой сборки и полного повтора на GitHub остаются до приёмки после слияния.
+
 1. Identity и Users — реализованы [регистрация](specifications/0005-account-registration.md), [вход и выход](specifications/0006-identity-session.md) и [публичный профиль с редактированием владельцем](specifications/0008-user-profile.md).
 2. Communities и Posts — реализованы [создание и просмотр сообщества](specifications/0009-communities.md) с назначением владельца, [вступление, выход и проверка права публикации](specifications/0011-community-membership.md), [публикация в сообществе или без него, все доступные посты автора в профиле и чтение по ссылке](specifications/0013-text-posts.md).
 3. Feed и веб-клиент — реализованы [«Свежее» с курсором](specifications/0014-fresh-feed.md) и [«Горячее» с учётом голосов и возраста](specifications/0018-hot-feed.md). При переключении меняется порядок постов, при догрузке сохраняется [снимок](adr/0006-hot-feed-snapshots.md).

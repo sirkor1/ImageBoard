@@ -10,7 +10,11 @@
 
 ## Приёмка проекта CI/CD
 
-Для DVP-189 в [проверках workflow](../infrastructure/ansible/test_workflows.py) сверьте единственный прогон тестов выпуска в каждом сценарии. В PR и при push в main он входит в check-infrastructure. В Infrastructure чтение работает без сборки, а для записи требуется успешный Build Candidate того же SHA. В ручном Run Tests с группой docs или all его выполняет docs. Новый коммит отменяет CI только своего PR. Сверьте результат обязательных заданий и отчёты.
+Для DVP-189 в [проверках workflow](../infrastructure/ansible/test_workflows.py) сверьте единственный прогон тестов выпуска в PR и при полном повторе main. Он входит в check-infrastructure. В Infrastructure чтение работает без сборки, а для записи требуется успешный Build Candidate того же SHA. В ручном Run Tests с группой docs или all его выполняет docs. Новый коммит отменяет CI только своего PR.
+
+Для [DVP-211](specifications/0024-release.md#сборка-main) проверьте [допуск](../scripts/release/test_build_record.py), [выбор](../scripts/release/test_promote.py) и [Install](../infrastructure/bootstrap/test_install.py). Сверьте отказ при чужом workflow, другой базе SQL, несовпадении дерева, пропуске verify и смешивании попыток. На [временном стенде](specifications/0024-release.md#временный-стенд) после двух тестов Chromium нужны 500 и одна строка WebProxyFailed. Проверьте отсутствие маркера в сохранённых журналах.
+
+После слияния проверьте в Jobs API первую попытку Build Candidate. Выполняются только origin, build и candidate. Убедитесь, что при **Re-run all jobs** повторяются все группы на том же SHA и выдаётся отдельный комплект. Для каждой попытки запишите время до завершения и сумму длительностей выполненных заданий в секундах, делённую на 60. Не учитывайте пропущенные задания и не округляйте отдельные длительности.
 
 Для DVP-162 проверьте [два последовательных выпуска и откат](../scripts/release/test_revision.py) с одним установленным обработчиком. Убедитесь, что [входы контроллера](../infrastructure/bootstrap/test_actions.py) дают разные коды при сбое чтения, OIDC и таймауте. В графе совместного выпуска нет установки, у inspect, configure и завершения конфигурации по одному заданию. В сводке успех публикации требует завершения finalize. Для отдельного [Install](../.github/workflows/install.yml) проверьте привязку решения к этому workflow и запрет записи в репозиторий.
 

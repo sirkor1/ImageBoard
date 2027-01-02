@@ -1,5 +1,5 @@
 """Временный проект Compose. Все команды ограничены одним уникальным проектом."""
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -62,6 +62,9 @@ def proxy_failure(compose, origin):
                            headers={"Cookie": "session=PrivateMarker"})
         response = connection.getresponse()
         response.read()
+    except (OSError, HTTPException):
+        # В traceback сетевого исключения видна строка запроса с маркером.
+        raise ValueError("Нет ответа Web при проверке отказа API") from None
     finally:
         connection.close()
     # Дождаться и второй записи роутера, даже если ответ уже отправлен.

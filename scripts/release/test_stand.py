@@ -1,4 +1,5 @@
 import subprocess
+import traceback
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -10,6 +11,16 @@ from stand import check, wait_http, browser_count, proxy_failure
 
 
 class Stand(unittest.TestCase):
+    def test_unreachable_web_does_not_expose_probe_in_runner_traceback(self):
+        with patch("stand.HTTPConnection") as client:
+            client.return_value.request.side_effect = ConnectionRefusedError("ECONNREFUSED")
+            try:
+                proxy_failure(Mock(), "http://127.0.0.1:1234")
+            except (OSError, ValueError):
+                self.assertNotRegex(traceback.format_exc(), "PrivateMarker|cursor=|session=|ECONNREFUSED")
+            else:
+                self.fail("Недоступный Web должен остановить сборку")
+
     def test_only_one_clean_proxy_failure_is_accepted(self):
         for status, output in [(500, "WebProxyFailed\n"), (502, "WebProxyFailed\n"),
                                (500, ""), (500, "WebProxyFailed\nWebProxyFailed\n"),

@@ -77,8 +77,8 @@ register("pipeline", [], ".github/actions", "build-images/action.yml check-infra
 register("pipeline", [], ".github/workflows", "direct-ansible.yml build-candidate.yml release-status.yml schema-approval.yml")
 register("controller", [], "infrastructure/ansible", "actions.sh")
 register("pipeline", [], ".github/workflows",
-         "check-access.yml create-release.yml imageboard-ci.yml imageboard-java-http-label.yml "
-         "imageboard-java-http.yml imageboard-load.yml infrastructure.yml install.yml java-http-checks.yml "
+         "check-access.yml create-release.yml imageboard-ci.yml imageboard-load.yml "
+         "infrastructure.yml install.yml java-http-checks.yml "
          "publish-release.yml rollback.yml run-tests.yml")
 register("controller", [], "infrastructure/bootstrap",
          "backup_tasks.py inputs.py adoption.py adoption_probe.py manifest.py operations.py preflight.py run.py first_access.py material.py install.py promotion.py health.py reconcile.py replace.py recovery.py restore_db.py Start.ps1")

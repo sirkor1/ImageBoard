@@ -12,11 +12,9 @@
 
 Скрипт собирает API, запускает его на свободном локальном порту и ждёт `200 Healthy` от `/health/live` перед запуском Maven. По завершении процесс останавливается. Текст системного журнала для старта не используется. Для диагностики достаточно API без PostgreSQL.
 
-В открытом PR добавь метку `run-java-http-checks` в разделе **Labels**. Результат `Java HTTP checks` появится во вкладке **Checks** для текущего коммита PR. GitHub снимет метку после завершения прогона. Для повторного запуска или проверки нового коммита добавь её снова.
+В каждом PR [ImageBoard CI](../../.github/workflows/imageboard-ci.yml) автоматически запускает `Java HTTP checks`. Результат виден во вкладке **Checks**. Итоговый `verify` требует успешных проверок и непустого отчёта JUnit.
 
-Для запуска на выбранной ветке открой **Actions → ImageBoard Java HTTP → Run workflow**. Оба способа используют тот же скрипт и публикуют отчёт JUnit в артефакте `java-http-results` на странице прогона.
-
-Чтобы вернуть автозапуск на PR, в [ImageBoard Java HTTP](../../.github/workflows/imageboard-java-http.yml) задай `types: [opened, synchronize, reopened]` и удали условие `if` у задания `java-request`. Вместе с запуском по метке убери [workflow снятия метки](../../.github/workflows/imageboard-java-http-label.yml).
+Для запуска на выбранной ветке открой **Actions → Run Tests → Run workflow**. Выбери `java` для одних HTTP-проверок или `all` для всех групп. Оба режима и PR используют [один сценарий](../../.github/workflows/java-http-checks.yml). На странице прогона скачай артефакт `java-http-results-<номер попытки>`.
 
 Для проверки функций запусти отдельный экземпляр [через Aspire](../../README.md#локальный-запуск) с собственной базой, передай HTTP-адрес API и запусти Maven напрямую:
 

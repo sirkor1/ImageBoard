@@ -39,6 +39,68 @@ class Workflows(unittest.TestCase):
             "group": "ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
             "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"})
 
+    def test_pr_gate_requires_parallel_java_on_the_merge_revision(self):
+        ci = yaml.load((WORKFLOWS / "imageboard-ci.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(ci["on"]["pull_request"], "")
+        jobs = ci["jobs"]
+        gate, = [job for name, job in jobs.items() if job.get("name", name) == "verify"]
+        self.assertEqual(gate["if"], "always() && github.event_name == 'pull_request'")
+        self.assertCountEqual(gate["needs"], ["verify", "sql", "docs", "web", "infrastructure", "images", "java"])
+        self.assertEqual(jobs["java"], {
+            "if": "github.event_name == 'pull_request'",
+            "uses": "./.github/workflows/java-http-checks.yml",
+            "with": {"sha": "${{ github.sha }}"}})
+        java = yaml.load((WORKFLOWS / "java-http-checks.yml").read_text(), Loader=yaml.BaseLoader)
+        checks, = java["jobs"].values()
+        steps = checks["steps"]
+        run, = [s for s in steps if "test-java.ps1 -Suite Fast" in s.get("run", "")]
+        report, = [s for s in steps if "reports.py Java-HTTP" in s.get("run", "")]
+        self.assertIn("surefire-reports/TEST-*.xml", report["run"])
+        for step in (run, report):
+            self.assertNotIn("if", step)
+            self.assertNotIn("continue-on-error", step)
+        self.assertLess(steps.index(run), steps.index(report))
+        self.assertLess(steps.index(report), next(i for i, s in enumerate(steps) if s.get("id") == "complete"))
+
+    def test_pr_has_no_privileged_label_handler_or_deployment_access(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            wf = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+            self.assertFalse({"pull_request_target", "workflow_run"} & wf["on"].keys(), path.name)
+            if "pull_request" in wf["on"]:
+                self.assertEqual(path.name, "imageboard-ci.yml")
+            for entry in [wf, *wf["jobs"].values()]:
+                self.assertNotEqual(entry.get("permissions", {}).get("pull-requests"), "write", path.name)
+            if path.name not in ("imageboard-ci.yml", "java-http-checks.yml", "run-tests.yml"):
+                continue
+            self.assertEqual(wf["permissions"], {"contents": "read"})
+            self.assertNotIn("secrets.", str(wf))
+            for job in wf["jobs"].values():
+                self.assertFalse({"environment", "secrets", "permissions", "continue-on-error"} & job.keys())
+                for step in job.get("steps", []):
+                    if step.get("uses", "").startswith("actions/checkout@"):
+                        self.assertEqual(step["with"]["persist-credentials"], "false")
+
+    def test_run_tests_keeps_one_java_call_for_java_and_all(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        manual = yaml.load((WORKFLOWS / "run-tests.yml").read_text(), Loader=yaml.BaseLoader)
+        jobs = manual["jobs"]
+        java, = [j for j in jobs.values() if j.get("uses") == "./.github/workflows/java-http-checks.yml"]
+        self.assertEqual(java["if"], "!inputs.suite || inputs.suite == 'all' || inputs.suite == 'java'")
+        self.assertEqual(jobs["checks"]["if"], "inputs.suite != 'java'")
+        self.assertEqual(java["with"]["sha"], jobs["checks"]["with"]["sha"])
+        self.assertCountEqual(jobs["report"]["needs"], ["checks", "java"])
+        report, = jobs["report"]["steps"]
+        with TemporaryDirectory() as folder:
+            for suite, checks in (("java", "skipped"), ("all", "success")):
+                self.assertIn(suite, manual["on"]["workflow_dispatch"]["inputs"]["suite"]["options"])
+                for result in ("success", "failure", "skipped", "cancelled"):
+                    with self.subTest(suite=suite, java=result):
+                        env = dict(SUITE=suite, CHECKS=checks, JAVA=result, GITHUB_STEP_SUMMARY=folder + "/summary")
+                        proc = subprocess.run(["bash", "-ec", report["run"]], env=env)
+                        self.assertEqual(proc.returncode == 0, result == "success")
+
     def test_release_suite_runs_once_in_automatic_and_manual_checks(self):
         ci = yaml.load((WORKFLOWS / "imageboard-ci.yml").read_text(), Loader=yaml.BaseLoader)
         suite = "unittest discover -s scripts/release"
